@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Planned minor release: 0.7.0 (provisional).
+
 ## [0.6.0] - 2026-10-24
 
 ### RaiPlaySound CLI
