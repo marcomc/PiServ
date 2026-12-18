@@ -36,6 +36,27 @@ ssh "admin@${PISERV_IP}" 'hostname && id && sudo -n true && echo sudo-ok'
 - `id` returns the `admin` user identity.
 - `sudo-ok` prints without an interactive password prompt.
 
+## Configure the mDNS interface
+
+Set `piserv_mdns_interface` in `ansible/group_vars/piserv.yml` to the
+interface connected to Domotica. The default is `eth0`. Check the interface
+name on PiServ with `ip -brief link` before running the base playbook:
+
+```sh
+ansible-playbook ansible/playbooks/piserv-base.yml
+```
+
+After an authorized live run, verify the selected interface and daemon:
+
+```sh
+sudo grep '^allow-interfaces=' /etc/avahi/avahi-daemon.conf
+systemctl is-active avahi-daemon
+```
+
+Resolve `PiServ.local` from a client on Domotica. Avahi does not switch
+interfaces automatically. This policy does not change `home.arpa`, IP
+connections, or DNS resolvers.
+
 ## Observed Results
 
 | Date | Target | Result |

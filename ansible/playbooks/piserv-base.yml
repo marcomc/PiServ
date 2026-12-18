@@ -26,6 +26,7 @@
         journald_max_retention_sec: 14day
     - role: base
       vars:
+        base_mdns_interface: "{{ piserv_mdns_interface }}"
         base_ssh_dropin_comment: "Managed by PiServ hardening."
         base_manage_kernel_reboot_mode: true
         base_kernel_reboot_mode: cold

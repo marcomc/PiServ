@@ -1,4 +1,8 @@
 ---
+base_manage_mdns: true
+base_mdns_interface: eth0
+base_mdns_config_path: /etc/avahi/avahi-daemon.conf
+
 base_manage_ssh: true
 base_ssh_service_name: ssh.service
 base_sshd_binary: /usr/sbin/sshd
