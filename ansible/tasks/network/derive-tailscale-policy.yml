@@ -1,0 +1,11 @@
+---
+- name: Validate gateway networks advertised by Tailscale
+  ansible.builtin.include_tasks: validate-cidrs.yml
+  vars:
+    network_policy_cidrs: "{{ piserv_tailscale_gateway_ipv4_cidrs }}"
+    network_policy_label: Advertised gateway networks
+
+- name: Resolve Tailscale advertised routes
+  ansible.builtin.set_fact:
+    piserv_tailscale_advertised_routes: >-
+      {{ (piserv_discovered_ipv4_cidrs + piserv_tailscale_gateway_ipv4_cidrs) | unique | list }}

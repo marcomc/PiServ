@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+fixture_dir=${TS_FIXTURE_DIR:?TS_FIXTURE_DIR is required}
+
+case "$*" in
+  'debug prefs') cat "${fixture_dir}/prefs.json" ;;
+  'get netfilter-mode') cat "${fixture_dir}/mode" ;;
+  'set --netfilter-mode=on') printf '%s\n' on > "${fixture_dir}/mode" ;;
+  *) printf 'Unexpected Tailscale command: %s\n' "$*" >&2; exit 1 ;;
+esac
+exit 0

@@ -4,6 +4,15 @@
 
 Planned minor release: 0.7.0 (provisional).
 
+### Firewall
+
+- Support automatic or manual trusted IPv4 host networks, with additions and
+  exclusions in automatic mode. Discover selected physical and VLAN networks
+  while rejecting Docker bridges; manage subnet routes through Tailscale
+  advertisements, route approvals, and Tailnet grants.
+- Preview firewall bootstrap in Ansible check mode on hosts without UFW, and
+  identify incomplete existing installations before evaluating their policy.
+
 ## [0.6.0] - 2026-10-24
 
 ### RaiPlaySound CLI

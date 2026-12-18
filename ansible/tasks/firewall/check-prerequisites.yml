@@ -1,0 +1,109 @@
+---
+- name: Inspect UFW check-mode prerequisites
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /usr/sbin/ufw
+    - /etc/ansible/facts.d
+  register: piserv_firewall_check_prerequisites
+  when: ansible_check_mode
+
+- name: Validate existing UFW check-mode prerequisites
+  ansible.builtin.assert:
+    that:
+      - >-
+        not piserv_firewall_check_prerequisites.results[0].stat.exists or
+        piserv_firewall_check_prerequisites.results[0].stat.isreg | default(false)
+      - >-
+        not piserv_firewall_check_prerequisites.results[0].stat.exists or
+        piserv_firewall_check_prerequisites.results[0].stat.executable | default(false)
+      - >-
+        not piserv_firewall_check_prerequisites.results[1].stat.exists or
+        piserv_firewall_check_prerequisites.results[1].stat.isdir | default(false)
+    fail_msg: UFW binary or Ansible facts path is invalid; repair the installation.
+  when: ansible_check_mode
+
+- name: Inspect package state when the UFW binary is absent
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, '-f=${db:Status-Status}', ufw]
+  register: piserv_firewall_check_package
+  changed_when: false
+  failed_when: piserv_firewall_check_package.rc not in [0, 1]
+  check_mode: false
+  when:
+    - ansible_check_mode
+    - not piserv_firewall_check_prerequisites.results[0].stat.exists
+
+- name: Reject an installed UFW package with no binary
+  ansible.builtin.assert:
+    that:
+      - piserv_firewall_check_package.stdout | trim != 'installed'
+    fail_msg: UFW is installed but its binary is missing; repair the installation.
+  when:
+    - ansible_check_mode
+    - not piserv_firewall_check_prerequisites.results[0].stat.exists
+
+- name: Inspect installed UFW configuration in check mode
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /etc/default/ufw
+    - /etc/ufw/ufw.conf
+    - /etc/ufw/before.rules
+    - /etc/ufw/before6.rules
+  register: piserv_firewall_check_configuration
+  when:
+    - ansible_check_mode
+    - piserv_firewall_check_prerequisites.results[0].stat.exists
+
+- name: Validate installed UFW configuration in check mode
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.isreg | default(false)
+    fail_msg: >-
+      Installed UFW has a missing or invalid configuration file:
+      {{ item.item }}. Repair the installation before running check mode.
+  loop: "{{ piserv_firewall_check_configuration.results | default([]) }}"
+  when:
+    - ansible_check_mode
+    - piserv_firewall_check_prerequisites.results[0].stat.exists
+
+- name: Inspect UFW service availability in check mode
+  ansible.builtin.command:
+    argv: [systemctl, show, --property=LoadState, --value, ufw.service]
+  register: piserv_firewall_check_service
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - ansible_check_mode
+    - piserv_firewall_check_prerequisites.results[0].stat.exists
+
+- name: Validate UFW service availability in check mode
+  ansible.builtin.assert:
+    that:
+      - piserv_firewall_check_service.rc == 0
+      - piserv_firewall_check_service.stdout | trim == 'loaded'
+    fail_msg: Installed UFW has no usable systemd unit; repair the installation.
+  when:
+    - ansible_check_mode
+    - piserv_firewall_check_prerequisites.results[0].stat.exists
+
+- name: Identify a pending UFW bootstrap in check mode
+  ansible.builtin.set_fact:
+    piserv_firewall_check_bootstrap_pending: >-
+      {{ piserv_firewall_check_prerequisites.results
+         | selectattr('stat.exists', 'equalto', false) | list | length > 0 }}
+  when: ansible_check_mode
+
+- name: Report the pending UFW bootstrap and policy application
+  ansible.builtin.debug:
+    msg: >-
+      UFW or its Ansible facts directory is absent. A real application will
+      install or prepare the prerequisites and apply the firewall policy;
+      detailed UFW changes cannot be evaluated until they exist.
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - piserv_firewall_check_bootstrap_pending

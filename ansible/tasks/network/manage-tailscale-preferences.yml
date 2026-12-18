@@ -1,0 +1,138 @@
+---
+- name: Manage Tailscale subnet-router preferences
+  when: piserv_tailscale_preferences_runtime_available
+  block:
+    - name: Read Tailscale preferences
+      ansible.builtin.command:
+        argv:
+          - tailscale
+          - debug
+          - prefs
+      become: true
+      changed_when: false
+      check_mode: false
+      register: piserv_tailscale_preferences
+
+    - name: Read Tailscale netfilter mode
+      ansible.builtin.command:
+        argv:
+          - tailscale
+          - get
+          - netfilter-mode
+      become: true
+      changed_when: false
+      check_mode: false
+      register: piserv_tailscale_netfilter_mode
+
+    - name: Assess pending Tailscale preferences
+      ansible.builtin.import_tasks: assess-tailscale-preferences.yml
+
+    - name: Report pending Tailscale preference changes in check mode
+      ansible.builtin.debug:
+        msg: Tailscale subnet-router preferences would be updated.
+      changed_when: true
+      when:
+        - ansible_check_mode
+        - piserv_tailscale_preferences_change_pending | bool
+
+    - name: Enable the Tailscale netfilter mode
+      ansible.builtin.command:
+        argv:
+          - tailscale
+          - set
+          - --netfilter-mode=on
+      become: true
+      changed_when: true
+      when: piserv_tailscale_netfilter_mode.stdout | trim != 'on'
+
+    - name: Advertise the selected IPv4 networks
+      ansible.builtin.command:
+        argv:
+          - tailscale
+          - set
+          - >-
+            --advertise-routes={{ piserv_tailscale_advertised_routes_argument }}
+      become: true
+      changed_when: true
+      when: >-
+        ((piserv_tailscale_preferences.stdout | from_json).AdvertiseRoutes
+        | default([], true)
+        | sort)
+        != (piserv_tailscale_advertised_routes | sort)
+
+    - name: Disable acceptance of advertised subnet routes
+      ansible.builtin.command:
+        argv:
+          - tailscale
+          - set
+          - --accept-routes=false
+      become: true
+      changed_when: true
+      when: >-
+        (piserv_tailscale_preferences.stdout | from_json).RouteAll
+        | default(false)
+        | bool
+
+    - name: Enable subnet-route source NAT
+      ansible.builtin.command:
+        argv:
+          - tailscale
+          - set
+          - --snat-subnet-routes=true
+      become: true
+      changed_when: true
+      when: >-
+        (piserv_tailscale_preferences.stdout | from_json).NoSNAT
+        | default(false)
+        | bool
+
+    - name: Validate enforced Tailscale preferences
+      when: >-
+        not ansible_check_mode
+        or not piserv_tailscale_preferences_change_pending
+      block:
+        - name: Read enforced Tailscale preferences
+          ansible.builtin.command:
+            argv:
+              - tailscale
+              - debug
+              - prefs
+          become: true
+          changed_when: false
+          check_mode: false
+          register: piserv_tailscale_enforced_preferences
+
+        - name: Read enforced Tailscale netfilter mode
+          ansible.builtin.command:
+            argv:
+              - tailscale
+              - get
+              - netfilter-mode
+          become: true
+          changed_when: false
+          check_mode: false
+          register: piserv_tailscale_enforced_netfilter_mode
+
+        - name: Assert advertised subnet routes are not accepted
+          vars:
+            piserv_tailscale_enforced_state: >-
+              {{ piserv_tailscale_enforced_preferences.stdout | from_json }}
+          ansible.builtin.assert:
+            that:
+              - piserv_tailscale_enforced_netfilter_mode.stdout | trim == 'on'
+              - >-
+                (piserv_tailscale_enforced_state.RouteAll
+                | default(false)
+                | bool) == false
+              - >-
+                (piserv_tailscale_enforced_state.AdvertiseRoutes
+                | default([], true)
+                | sort)
+                == (piserv_tailscale_advertised_routes | sort)
+              - >-
+                (piserv_tailscale_enforced_state.NoSNAT
+                | default(false)
+                | bool) == false
+            fail_msg: >-
+              PiServ subnet-router preferences do not match the required
+              selected network routing policy. Apply the Tailscale playbook again.

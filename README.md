@@ -159,11 +159,14 @@ Active implementation tracks:
 ### Full PiServ installation
 
 Use `scripts/run-piserv-install.sh` as the repeatable PiServ installation and
-convergence entry point after the required manual bootstrap:
+convergence entry point after the required manual bootstrap. Activate the
+controller Python environment containing `ansible-playbook` before installing
+its Python dependencies:
 
 ```sh
 ansible-galaxy role install -r ansible/requirements.yml --roles-path .ansible/roles --force
 ansible-galaxy collection install -r ansible/requirements.yml --force
+python -m pip install -r ansible/controller-requirements.txt
 scripts/run-piserv-install.sh
 ```
 
@@ -259,14 +262,19 @@ scripts/check-pcloudcc-health.sh
 ansible-playbook ansible/playbooks/pcloudcc-health-check.yml
 ```
 
-Install the pinned external role and collection dependencies:
+Install the pinned external role and collection dependencies. Activate the
+controller Python environment containing `ansible-playbook` first:
 
 ```sh
 ansible-galaxy role install -r ansible/requirements.yml --roles-path .ansible/roles --force
 ansible-galaxy collection install -r ansible/requirements.yml --force
+python -m pip install -r ansible/controller-requirements.txt
 ```
 
-Install Tailscale and start `tailscaled`:
+Before installing Tailscale, copy `ansible/vars/tailscale-network.yml.example`
+to `ansible/vars/tailscale-network.yml` and set the gateway networks, or `[]`
+when none are needed. See the [subnet routing runbook](docs/runbooks/tailscale-ha-subnet-routing.md).
+Then install Tailscale and start `tailscaled`:
 
 ```sh
 ansible-playbook ansible/playbooks/tailscale.yml
@@ -275,9 +283,9 @@ ansible-playbook ansible/playbooks/tailscale.yml
 The Tailscale playbook uses the `artis3n.tailscale.machine` Galaxy collection
 role to install `tailscale` and enable `tailscaled`. Tailnet login remains a
 manual runbook step unless a private runtime auth key is supplied. PiServ uses
-standard OpenSSH; Tailscale SSH is not enabled. PiServ advertises its local IPv4
-LAN as a high-availability subnet router, while rejecting imported subnet routes
-so local replies remain on the physical LAN.
+standard OpenSSH; Tailscale SSH is not enabled. PiServ advertises networks
+discovered on trusted interfaces and configured gateway networks as a
+high-availability subnet router, while rejecting imported subnet routes.
 
 Configure and enable the PiServ firewall:
 
@@ -289,12 +297,16 @@ The firewall playbook uses a commit-pinned PiServ fork of `oefenweb.ufw` for
 generic UFW configuration. PiServ-owned imported tasks verify prerequisites,
 enforce the UFW service state, and assert the applied runtime policy. The role
 remains the source of truth for its managed UFW configuration, policies, and
-rules. PiServ permits SSH, VNC, Cockpit HTTPS, and mDNS from its current IPv4
-LAN; the Glances API from the same LAN; all ingress through `tailscale0`; and
-UDP port `41641` for direct Tailscale peer connections. It permits routed
-tailnet traffic only to its local IPv4 LAN. Other LAN IPv6 ingress remains
-denied by default. Docker-published services use separate `DOCKER-USER` rules
-because Docker port forwarding bypasses UFW's normal input chain.
+rules. PiServ permits host ingress from IPv4 networks discovered on selected
+interfaces or from an explicit manual list, configured in
+`ansible/group_vars/piserv.yml`, plus ingress on `tailscale0` and UDP `41641`
+for direct Tailscale connections. Tailscale advertises discovered interface
+networks and configured gateway networks. Route approvals and Tailnet grants govern their use. Automatic host
+selection and Tailscale discovery require IPv4 addresses on the selected
+interfaces. Other
+IPv6 ingress remains denied by default. Docker-published services use separate
+`DOCKER-USER` rules because Docker port forwarding bypasses UFW's normal input
+chain.
 
 Deploy Jackett and FlareSolverr:
 

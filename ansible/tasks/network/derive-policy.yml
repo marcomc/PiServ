@@ -1,0 +1,29 @@
+---
+- name: Validate discovery interface configuration
+  ansible.builtin.assert:
+    that:
+      - piserv_network_discovery_interfaces is sequence
+      - piserv_network_discovery_interfaces is not string
+      - piserv_network_discovery_interfaces is not mapping
+      - piserv_network_discovery_interfaces | length > 0
+      - >-
+        piserv_network_discovery_interfaces | select('string') | list | length
+        == piserv_network_discovery_interfaces | length
+      - >-
+        piserv_network_discovery_interfaces | unique | list | length
+        == piserv_network_discovery_interfaces | length
+    fail_msg: Configure a unique non-empty discovery interface list.
+
+- name: Reset discovered interface networks
+  ansible.builtin.set_fact:
+    piserv_discovered_ipv4_cidrs: []
+
+- name: Discover each selected interface network
+  ansible.builtin.include_tasks: discover-interface.yml
+  loop: "{{ piserv_network_discovery_interfaces }}"
+  loop_control:
+    loop_var: network_interface_name
+
+- name: Normalize discovered networks
+  ansible.builtin.set_fact:
+    piserv_discovered_ipv4_cidrs: "{{ piserv_discovered_ipv4_cidrs | unique | sort | list }}"

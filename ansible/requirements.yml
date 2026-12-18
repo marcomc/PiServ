@@ -7,6 +7,8 @@ roles:
     version: c332b4be2d8557ba4a0532d43998c87d5dd90e59
 
 collections:
+  - name: ansible.utils
+    version: "6.1.1"
   - name: artis3n.tailscale
     version: "1.2.1"
   - name: community.general

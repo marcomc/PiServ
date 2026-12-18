@@ -1,0 +1,26 @@
+---
+- name: Verify the interface snapshot includes addressless links
+  hosts: piserv
+  gather_facts: false
+  tasks:
+    - name: Resolve networks from the live snapshot
+      ansible.builtin.import_tasks: ../tasks/network/resolve-policy.yml
+
+    - name: Read all Linux link identities
+      ansible.builtin.command:
+        argv: [/usr/sbin/ip, -json, link, show]
+      register: network_links
+      changed_when: false
+      check_mode: false
+
+    - name: Require every link in the address snapshot
+      vars:
+        address_indices: >-
+          {{ (piserv_network_interface_discovery.stdout | from_json)
+             | map(attribute='ifindex') | list }}
+        link_indices: >-
+          {{ (network_links.stdout | from_json) | map(attribute='ifindex') | list }}
+      ansible.builtin.assert:
+        that:
+          - link_indices | difference(address_indices) | length == 0
+        fail_msg: The discovery snapshot omitted links that may be VLAN parents.

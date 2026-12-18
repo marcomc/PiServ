@@ -1,0 +1,17 @@
+---
+- name: Read IPv4 addresses and interface types
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ip
+      - -details
+      - -json
+      - address
+      - show
+  register: piserv_network_interface_discovery
+  changed_when: false
+  check_mode: false
+
+- name: Derive network policies from the interface snapshot
+  ansible.builtin.include_tasks: derive-policy.yml
+  vars:
+    network_interface_records: "{{ piserv_network_interface_discovery.stdout | from_json }}"

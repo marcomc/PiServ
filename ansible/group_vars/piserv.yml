@@ -6,6 +6,18 @@ piserv_glances_bind_address: 0.0.0.0
 piserv_glances_validation_address: 127.0.0.1
 piserv_glances_port: 61208
 
+# Interface addresses are discovered at each Ansible run. Bridge, veth, and
+# tunnel devices are rejected even if accidentally listed here.
+# auto uses discovered networks with optional exact exclusions and additions.
+# manual uses only the explicit list; inactive mode settings are ignored.
+piserv_firewall_trusted_networks_mode: auto
+piserv_firewall_manual_trusted_cidrs: []
+piserv_firewall_excluded_cidrs: []
+piserv_firewall_additional_trusted_cidrs: []
+piserv_network_discovery_interfaces:
+  - eth0
+  - wlan0
+
 # PiServ is the consumer of the reusable cgroup_memory_controller role. These
 # values retain the already-applied boot artifacts while keeping the role free
 # of PiServ-specific paths and kernel assumptions.
