@@ -57,6 +57,13 @@ Resolve `PiServ.local` from a client on Domotica. Avahi does not switch
 interfaces automatically. This policy does not change `home.arpa`, IP
 connections, or DNS resolvers.
 
+On 2026-12-18, the targeted Ansible deployment selected `eth0`. The commands
+above reported `allow-interfaces=eth0` and `active`. The Avahi journal showed
+IPv4 and IPv6 multicast registration on `eth0`. A second Ansible run reported
+`changed=0`, and `dns-sd -G v4v6 PiServ.local` returned the Ethernet address
+from the Mac.
+If the interface changes, update the group variable and repeat the checks.
+
 ## Observed Results
 
 | Date | Target | Result |
