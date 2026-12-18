@@ -1,0 +1,9 @@
+---
+- name: Configure pcloudcc authentication notifications
+  hosts: piserv
+  gather_facts: false
+  tasks:
+    - name: Manage only pcloudcc authentication notifications
+      ansible.builtin.import_role:
+        name: pcloudcc
+        tasks_from: notification

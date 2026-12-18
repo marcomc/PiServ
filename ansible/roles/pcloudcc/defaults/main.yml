@@ -33,3 +33,6 @@ pcloudcc_apt_packages:
   - libpthread-stubs0-dev
   - libudev-dev
   - pkg-config
+
+pcloudcc_auth_notification_enabled: true
+pcloudcc_auth_notification_recipient: root

@@ -86,6 +86,14 @@ argument_specs:
         type: int
         default: 15
         description: Restart delay for the pcloudcc user service.
+      pcloudcc_auth_notification_enabled:
+        type: bool
+        default: true
+        description: Whether to monitor the user-service journal and email token failures.
+      pcloudcc_auth_notification_recipient:
+        type: str
+        default: root
+        description: Mail recipient passed to the system sendmail transport.
       pcloudcc_build_jobs:
         type: str
         default: "{{ ansible_facts['processor_vcpus'] | default(ansible_facts['processor_nproc'] | default(2)) }}"

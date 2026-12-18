@@ -18,6 +18,11 @@ Planned minor release: 0.7.0 (provisional).
 - Configured the PiServ Jackett Search playbook to update from upstream `main`
   on each run instead of pinning a release version.
 
+### pCloud
+
+- Add a periodic authentication failure notification with manual recovery
+  instructions through the system mail transport.
+
 ### mDNS
 
 - Manage Avahi on a single interface selected in PiServ group vars, defaulting

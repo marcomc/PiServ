@@ -31,6 +31,8 @@ This role automates the validated pcloudcc installation path:
 - prepare the pCloud mount root directory
 - harden the runtime user's saved pCloud state directory
 - optionally manage a user-scoped systemd service after manual login
+- monitor token failures and send recovery instructions through system mail
+  by default
 
 The role intentionally does not perform credential bootstrap. Use a separate
 runbook for interactive `pcloudcc -p -s -t` login before enabling service
@@ -71,6 +73,8 @@ ansible-playbook --syntax-check tests/test.yml
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `pcloudcc_auth_notification_enabled` | `true` | Enable the journal monitor and timer |
+| `pcloudcc_auth_notification_recipient` | `root` | System mail recipient |
 | `pcloudcc_runtime_user` | `ansible_user`, with a remote fact or `root` fallback | User that owns the checkout and mount root |
 | `pcloudcc_install_root` | `/opt/pcloudcc` | Parent directory for pcloudcc source |
 | `pcloudcc_source_dir` | `/opt/pcloudcc/console-client` | Official source checkout path |

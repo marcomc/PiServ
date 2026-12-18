@@ -22,3 +22,6 @@
 
 - name: Configure pcloudcc user service
   ansible.builtin.import_tasks: user-service.yml
+
+- name: Configure pcloudcc authentication notifications
+  ansible.builtin.import_tasks: notification.yml

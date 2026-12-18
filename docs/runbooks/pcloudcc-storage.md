@@ -97,6 +97,32 @@ recovery-code entry.
 After manual credential bootstrap, the role can harden saved pCloud state and
 manage the user-scoped mount service. It does not store credentials.
 
+## Authentication monitoring
+
+The notification timer checks the pcloudcc user-service journal every five
+minutes. On `BAD_LOGIN_TOKEN` it sends the recovery commands through the
+system sendmail transport to the local `root` alias. Verify that the alias
+routes to the intended inbox before deployment. An alert is sent once until
+a healthy client status is observed. Delivery failures are retried on the next
+check. An absent journal status does not establish authentication health.
+
+Install only the notification components with
+
+```sh
+ansible-playbook ansible/playbooks/pcloudcc-notification.yml
+```
+
+Inspect the timer and its last execution with
+
+```sh
+systemctl status pcloudcc-auth-notify.timer
+journalctl -u pcloudcc-auth-notify.service
+```
+
+The monitor reads journal status only. It never starts the client or changes
+its database. A stopped service with a retained last token error can trigger
+an alert. Journal rotation can remove the evidence before a check.
+
 ## Credential Bootstrap
 
 The official `pcloudcc` client documents `-s` / `--savepassword` as the

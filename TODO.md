@@ -50,6 +50,15 @@
 
 ## Propositions
 
+- [ ] **Evaluate rclone for pCloud storage**
+  - Assess OAuth setup, FUSE behavior, VFS cache and write durability in an
+    isolated mount. Preserve the existing pcloudcc database, cache and queue
+    until a migration plan is validated.
+- [ ] **Evaluate the pCloud console client v3**
+  - Assess the official ARM64 preview, authentication, service behavior and
+    compatibility with existing state in an isolated environment. Do not
+    point the preview at the production database or cache.
+
 - [ ] **Automate ASM246X USB 3 link recovery before mount**
   - Priority: **High**
   - Assessment: The external ASM246X bridge can enumerate on the same physical
