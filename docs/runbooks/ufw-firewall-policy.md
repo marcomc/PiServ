@@ -22,21 +22,22 @@ Tailscale administration access.
 | --- | --- |
 | Established connections | Allowed by UFW state tracking |
 | Outgoing host traffic | Allowed |
-| Routed traffic | Denied except Tailscale to the local IPv4 LAN |
-| IPv4 LAN TCP `22` | Allowed for SSH |
-| IPv4 LAN TCP `5900` | Allowed for VNC |
-| IPv4 LAN TCP `9090` | Allowed for Cockpit HTTPS |
-| IPv4 LAN TCP `61208` | Allowed for Glances API |
-| Jackett TCP `9117` | Allowed by Docker only from the IPv4 LAN and `tailscale0` |
-| IPv4 LAN UDP `5353` | Allowed for multicast and unicast mDNS queries |
+| Routed traffic | Default denied; Tailscale and Docker may accept packets before UFW |
+| Trusted IPv4 host ingress | Allowed on all ports and protocols, regardless of ingress interface |
+| Jackett TCP `9117` | Docker permits only the default-route IPv4 LAN and `tailscale0` |
 | IPv6 LAN ingress | Denied by default |
 | Ingress on `tailscale0` | Allowed |
-| Routed from `tailscale0` | Allowed only to the local IPv4 LAN |
+| Routed from `tailscale0` | Tailscale evaluates grants; current `ts-forward` accepts before UFW |
 | UDP `41641` | Allowed for direct Tailscale connections |
 | Other unsolicited ingress | Denied |
 
 Tailscale stays in netfilter mode `on`; tailnet grants and ACLs remain the
 identity-level access control for traffic arriving through `tailscale0`.
+
+PiServ uses Tailscale netfilter mode `on`. Its `ts-forward` chain handles
+Tailnet forwarding before UFW. Tailscale route advertisements, admin-console
+approvals, and Tailnet grants govern access to routed networks. The Tailscale
+HA runbook records the observed approvals and current grants.
 
 Docker-published ports bypass UFW's normal input chain. The Jackett playbook
 therefore manages a persistent `DOCKER-USER` rule set that allows TCP `9117`
@@ -64,13 +65,22 @@ sudo sysctl -n net.ipv4.ip_forward
 
 ## Apply
 
-Install role and collection dependencies, then run the playbook:
+Activate the controller Python environment containing `ansible-playbook`, then
+install its dependencies and run the playbook:
 
 ```sh
 ansible-galaxy role install -r ansible/requirements.yml --roles-path .ansible/roles --force
 ansible-galaxy collection install -r ansible/requirements.yml --force
+python -m pip install -r ansible/controller-requirements.txt
 ansible-playbook ansible/playbooks/firewall.yml
 ```
+
+Run the playbook with `--check` to preview changes. The runtime policy
+assertions verify the resulting firewall after a real application.
+When UFW or `/etc/ansible/facts.d` is absent, check mode reports the pending
+bootstrap and policy application; detailed UFW changes become available once
+those prerequisites exist. If UFW is present but its configuration files or
+systemd unit are missing, check mode asks for the installation to be repaired.
 
 The role dependency is pinned to the reviewed PiServ fork commit of
 `oefenweb.ufw`. The role remains the source of truth for its managed UFW files.
@@ -81,40 +91,40 @@ before applying configuration changes.
 The `--force` flags make a changed pin or collection version take effect on a
 controller that already has the dependencies installed.
 
-`piserv_firewall_lan_ipv4_cidr` is derived from the default IPv4 route rather
-than a fixed physical interface. A Wi-Fi-to-Ethernet change on the same LAN
-therefore needs no policy change. Override the IPv4 CIDR when the permitted
-management LAN is different:
+Configure `piserv_network_discovery_interfaces` and
+`piserv_firewall_trusted_networks_mode` in `ansible/group_vars/piserv.yml`.
+In `auto` mode, discovered CIDRs form the host policy, minus exact matches in
+`piserv_firewall_excluded_cidrs`, plus `piserv_firewall_additional_trusted_cidrs`.
+An exclusion must match a discovered network and cannot overlap any remaining
+trusted network. This prevents a stale exclusion or a broader allow rule from
+silently reopening it. In `manual` mode, only
+`piserv_firewall_manual_trusted_cidrs` is used; an empty list authorizes no IPv4
+host ingress. Inactive mode settings are ignored, including a populated manual
+list in `auto` mode. Tailscale discovery is independent of the host selection.
 
-```sh
-ansible-playbook ansible/playbooks/firewall.yml \
-  -e piserv_firewall_lan_ipv4_cidr=192.0.2.0/24
-```
+IPv4 prefixes are calculated from each selected interface, including multiple
+addresses and VLAN interfaces backed by physical links. Docker bridges, veth
+pairs, tunnels, and VLANs backed by those devices are rejected. Automatic host
+selection and Tailscale discovery require every selected interface to have a
+global IPv4 address. If Wi-Fi is temporarily offline, restore it before those
+operations rather than silently withdrawing its network. Manual host selection
+uses its configured CIDRs independently of interface discovery.
+
+Gateway-reachable networks are configured once in the ignored
+`ansible/vars/tailscale-network.yml` as `piserv_tailscale_gateway_ipv4_cidrs`
+and included in Tailscale route advertisements. Tailscale grants and
+admin-console approvals manage access to those advertised routes. Reconcile
+the gateway list with any other subnet-router changes before integrating them.
+
+Changes to discovered networks alter the role-managed facts and trigger the
+role's UFW reset and rebuild on the next playbook run. Verify Tailscale
+management first. This also removes unmanaged UFW rules; inventory them before
+applying. Discovery is not continuous: after an address or topology change,
+rerun the firewall and Tailscale playbooks to converge the policies.
 
 IPv6 support remains enabled in UFW, but this policy intentionally permits no
 IPv6 LAN ingress. Add IPv6 management rules only through a separately reviewed
 and live-validated dual-stack policy.
-
-The first live application used the equivalent UFW commands before the state
-was codified:
-
-```sh
-sudo apt-get install -y ufw
-sudo ufw default deny incoming
-sudo ufw default allow outgoing
-sudo ufw default deny routed
-sudo ufw allow from LAN_IPV4_CIDR to any port 22 proto tcp
-sudo ufw allow from LAN_IPV4_CIDR to any port 5900 proto tcp
-sudo ufw allow from LAN_IPV4_CIDR to any port 9090 proto tcp
-sudo ufw allow from LAN_IPV4_CIDR to any port 61208 proto tcp
-sudo ufw allow from LAN_IPV4_CIDR to any port 5353 proto udp
-sudo ufw allow in on tailscale0
-sudo ufw route allow in on tailscale0 from 100.64.0.0/10 to LAN_IPV4_CIDR
-sudo ufw allow 41641/udp
-sudo ufw logging low
-sudo ufw --force enable
-sudo systemctl enable --now ufw.service
-```
 
 ## Verify
 
@@ -166,19 +176,16 @@ Re-run the playbook. The steady-state result must be `changed=0`.
 
 ## Change Rules
 
-Add host-specific desired rules to `piserv_firewall_rules` in
-`ansible/playbooks/firewall.yml`.
+Set the desired mode, interfaces, exclusions, additions, and manual CIDRs in
+`ansible/group_vars/piserv.yml`. The playbook resolves these inputs into
+`piserv_firewall_rules` during each run. Review the current UFW status and the
+intended changes before applying the playbook; when the role-managed rule facts
+change, the role rebuilds the policy. Verify the resulting UFW status afterward.
 
-Rule-only UFW runs are additive. Removing a rule from the list does not remove
-it from the host. To withdraw a rule:
-
-1. Keep the matching rule in the playbook and add `delete: true`.
-2. Run the playbook and verify the rule is absent.
-3. Remove the bounded deletion entry from the steady-state playbook.
-
-When Ethernet is added, verify whether it uses the same IPv4 LAN CIDR. Add an
-explicit additional rule set if it introduces a different trusted network.
-IPv6 management access requires a separately reviewed dual-stack policy.
+Update `piserv_tailscale_gateway_ipv4_cidrs` when gateway-route prefixes change,
+then reconcile the advertised routes and Tailnet approvals. The separate
+Jackett Docker policy remains managed by its own playbook. IPv6 management
+access requires a separately reviewed dual-stack policy.
 
 ## Recovery
 
@@ -204,6 +211,58 @@ the same playbook run.
 
 ## Observed PiServ State
 
+On 2026-12-18, `ansible-playbook ansible/playbooks/firewall.yml -e
+ansible_host=$PISERV_TAILSCALE_IP` rebuilt the UFW policy with `changed=7`; a second
+run returned `changed=0`. From a trusted local client, new SSH
+connections to the Ethernet, Wi-Fi, and Tailscale addresses succeeded. The
+interfaces' receive counters increased during the respective Ethernet and
+Wi-Fi tests. UFW showed both trusted IPv4 networks, `tailscale0`, and UDP
+`41641`, with default incoming and routed deny. The four previous UFW
+forwarding rules were removed; Tailscale netfilter mode and the Jackett Docker
+chain remained unchanged. The shared listener preflight passed. A separate
+client in the other trusted network and routed Tailnet destinations still need
+testing.
+
+The post-apply `mountpoint /mnt/pcloud` check reported that the directory was
+not mounted, while `pcloudcc.service` was active. Its state was not captured
+immediately before this run, so the cause and timing remain unknown; inspect
+the pCloud service separately before relying on that mount.
+
+On 2026-12-18, `ansible-playbook ansible/playbooks/firewall.yml -e
+ansible_host=$PISERV_TAILSCALE_IP` converged in `auto` mode with `changed=0`.
+Fresh SSH connections to the Ethernet, Wi-Fi, and Tailscale addresses succeeded.
+The Tailscale playbook check also returned `changed=0`; its advertised routes
+were unchanged. Keep the existing route and Docker-policy validations when
+changing mode or prefixes. Manual mode and exclusions were tested with local
+fixtures, not applied to the live host.
+
+On 2026-12-17, the dynamic-interface firewall playbook detected the Ethernet
+and Wi-Fi prefixes and converged with `changed=0` against the existing policy.
+The Tailscale check run likewise returned `changed=0` with four advertised
+routes. SSH to both interface addresses and the Tailscale address succeeded;
+the shared listener preflight passed. Docker's Jackett policy was unchanged.
+
+On 2026-12-17, the previous firewall policy rebuilt UFW and a
+second run returned `changed=0`. New SSH connections from the Default network
+to the Ethernet and Wi-Fi addresses and to the Tailscale address succeeded.
+`ufw status verbose` showed both selected host ingress networks and all four
+selected Tailscale forwarding destinations. The Tailscale playbook check run
+reported `changed=0` and confirmed the four existing route advertisements.
+The shared listener preflight passed. Docker's Jackett chain remained unchanged;
+a separate client on the Domotica network and end-to-end forwarding to every
+advertised destination remain to be tested.
+
+On 2026-12-17, `ansible-playbook ansible/playbooks/firewall.yml -e
+ansible_host=$PISERV_TAILSCALE_IP` rebuilt UFW after a role-managed facts file changed.
+`sudo ufw status verbose` showed both unrestricted IPv4 subnet rules, incoming
+and routed defaults denied, `tailscale0` allowed, and UDP `41641` allowed.
+SSH from a trusted local client and over Tailscale both succeeded. The rebuild
+removed three unmanaged Hermes host-specific rules; access from an outside
+network is no longer permitted by those rules. `iptables -S DOCKER-USER` and
+`iptables -S PISERV-JACKETT-SEARCH` showed the existing Jackett Docker policy
+still permits the default-route LAN and `tailscale0` only. Validate access
+from a separate client on the other trusted network when one is available.
+
 Validated on 2026-07-13:
 
 | Check | Result |
@@ -225,7 +284,7 @@ Validated on 2026-07-13:
 
 On 2026-07-27, a fresh macOS mDNS query was observed as unicast UDP from a LAN
 client to PiServ on port `5353`. The former destination-specific multicast rule
-dropped that query. The steady-state rule now allows UDP `5353` from the LAN
+dropped that query. The rule applied at that time allowed UDP `5353` from the LAN
 CIDR to any destination so both multicast discovery and valid unicast mDNS
 queries work. The applied
 `ansible/playbooks/firewall.yml` configured the generic LAN rule and removed
@@ -233,16 +292,15 @@ UFW's default mDNS pre-rules;
 `dns-sd -Q PiServ.local A` and
 `dig @"${PISERV_IP}" -p 5353 PiServ.local A +norecurse +short` both returned the
 current PiServ IPv4 address. The playbook also removes UFW's unrestricted IPv4
-and IPv6 default mDNS pre-rules, making the declared LAN-scoped rule
-authoritative.
+and IPv6 default mDNS pre-rules. The current trusted-network host rules
+cover the same traffic.
 
 The same validation found that PiServ accepted an overlapping Tailscale LAN
 route. That sent replies to local clients through `tailscale0`, so direct LAN
 connections could not complete. Disabling accepted routes restored LAN access.
-The default routed policy remains deny. The explicit Tailscale-to-LAN route rule
-is required for PiServ's HA subnet-router participation.
+Tailscale uses its managed forwarding chain for HA subnet-router participation.
 
 The firewall automation was applied on 2026-07-13. A second playbook run
-returned `changed=0`; LAN and Tailscale SSH remained available. The routed rule
-is ready for PiServ's advertised subnet route after Tailscale admin-console
-approval.
+returned `changed=0`; LAN and Tailscale SSH remained available. At that time,
+the subnet route awaited approval; see the Tailscale HA runbook for its current
+status.

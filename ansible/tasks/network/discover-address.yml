@@ -1,0 +1,23 @@
+---
+- name: Validate discovered IPv4 host address
+  vars:
+    host_cidr: "{{ network_address.local | default('') }}/{{ network_address.prefixlen | default('') }}"
+  ansible.builtin.assert:
+    that:
+      - (host_cidr | ansible.utils.ipv4('host')) != false
+      # A default route would trust every IPv4 source, not a local network.
+      - (host_cidr | ansible.utils.ipv4('network/prefix')) != '0.0.0.0/0'
+      # Loopback addresses identify the local host, not a reachable network.
+      - not (network_address.local | ansible.utils.ipaddr('127.0.0.0/8'))
+      # IPv4 link-local addresses are not stable routed network identities.
+      - not (network_address.local | ansible.utils.ipaddr('169.254.0.0/16'))
+      # Multicast addresses identify groups, not unicast host networks.
+      - not (network_address.local | ansible.utils.ipaddr('224.0.0.0/4'))
+    fail_msg: Invalid or unsupported discovered IPv4 host address.
+
+- name: Add discovered IPv4 network
+  ansible.builtin.set_fact:
+    piserv_discovered_ipv4_cidrs: >-
+      {{ piserv_discovered_ipv4_cidrs +
+         [(network_address.local ~ '/' ~ network_address.prefixlen
+           | string) | ansible.utils.ipv4('network/prefix')] }}

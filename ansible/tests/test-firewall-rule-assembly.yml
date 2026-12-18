@@ -1,0 +1,32 @@
+---
+- name: Verify repeated firewall rule assembly
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Set two trusted networks
+      ansible.builtin.set_fact:
+        piserv_firewall_trusted_ipv4_cidrs: [192.0.2.0/24, 198.51.100.0/24]
+
+    - name: Assemble first host policy
+      ansible.builtin.import_tasks: ../tasks/firewall/build-host-rules.yml
+
+    - name: Verify both networks and shared Tailscale rules
+      ansible.builtin.assert:
+        that:
+          - piserv_firewall_host_rules | length == 2
+          - piserv_firewall_rules | length == 4
+          - piserv_firewall_rules | selectattr('route', 'defined') | list | length == 0
+
+    - name: Set an empty manual host policy
+      ansible.builtin.set_fact:
+        piserv_firewall_trusted_ipv4_cidrs: []
+
+    - name: Reassemble host policy in the same process
+      ansible.builtin.import_tasks: ../tasks/firewall/build-host-rules.yml
+
+    - name: Verify no prior host networks remain
+      ansible.builtin.assert:
+        that:
+          - piserv_firewall_host_rules == []
+          - piserv_firewall_rules | length == 2
+          - piserv_firewall_rules | selectattr('from_ip', 'defined') | list | length == 0

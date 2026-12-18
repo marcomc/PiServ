@@ -1,0 +1,21 @@
+---
+- name: Initialize trusted IPv4 ingress rules
+  ansible.builtin.set_fact:
+    piserv_firewall_host_rules: []
+
+- name: Build trusted IPv4 ingress rules
+  ansible.builtin.set_fact:
+    piserv_firewall_host_rules: >-
+      {{ piserv_firewall_host_rules +
+         [{'rule': 'allow', 'from_ip': item,
+           'comment': 'PiServ trusted IPv4 ingress'}] }}
+  loop: "{{ piserv_firewall_trusted_ipv4_cidrs }}"
+
+- name: Assemble PiServ firewall policy
+  ansible.builtin.set_fact:
+    piserv_firewall_rules: >-
+      {{ piserv_firewall_host_rules +
+         [{'rule': 'allow', 'direction': 'in', 'interface': 'tailscale0',
+           'comment': 'PiServ Tailscale ingress'},
+          {'rule': 'allow', 'to_port': '41641', 'protocol': 'udp',
+           'comment': 'Tailscale direct UDP'}] }}

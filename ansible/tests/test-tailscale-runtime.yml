@@ -1,0 +1,15 @@
+---
+- name: Test actual Tailscale preference tasks with a local fixture
+  hosts: localhost
+  gather_facts: false
+  vars:
+    ansible_connection: local
+    piserv_tailscale_preferences_runtime_available: true
+    piserv_tailscale_advertised_routes: [192.0.2.0/24]
+    piserv_tailscale_advertised_routes_argument: 192.0.2.0/24
+  tasks:
+    - name: Run Tailscale preference lifecycle
+      ansible.builtin.import_tasks: ../tasks/network/manage-tailscale-preferences.yml
+      environment:
+        PATH: "{{ tailscale_fixture_dir }}:/usr/bin:/bin:/usr/sbin:/sbin"
+        TS_FIXTURE_DIR: "{{ tailscale_fixture_dir }}"

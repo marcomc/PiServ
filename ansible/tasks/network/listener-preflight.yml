@@ -1,0 +1,14 @@
+---
+- name: Resolve trusted network policies for a network listener
+  ansible.builtin.import_tasks: resolve-policy.yml
+  when:
+    - network_listener_bind_address == '0.0.0.0'
+    - piserv_firewall_trusted_networks_mode == 'auto'
+
+- name: Derive trusted host policy for a network listener
+  ansible.builtin.import_tasks: derive-host-policy.yml
+  when: network_listener_bind_address == '0.0.0.0'
+
+- name: Validate trusted ingress for a network listener
+  ansible.builtin.import_tasks: validate-ingress.yml
+  when: network_listener_bind_address == '0.0.0.0'

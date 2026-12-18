@@ -2,6 +2,7 @@ vendor/freenove/
 .ansible/
 ansible/vars/external-storage.yml
 ansible/vars/hermes-agent.yml
+ansible/vars/tailscale-network.yml
 ansible/vars/wifi-watchdog.yml
 scripts/hermes-home-apple-home.local.json
 artifacts/hermes-home-apple-home/

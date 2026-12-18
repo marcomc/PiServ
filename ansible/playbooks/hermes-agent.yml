@@ -4,8 +4,6 @@
   gather_facts: true
   become: true
   vars:
-    piserv_hermes_agent_lan_ipv4_cidr: >-
-      {{ ansible_facts.default_ipv4.network ~ '/' ~ ansible_facts.default_ipv4.prefix }}
     piserv_hermes_agent_enabled_toolsets:
       - memory
       - skills
@@ -21,39 +19,10 @@
     - name: Validate concrete external backup storage identity and layout
       ansible.builtin.include_tasks: ../tasks/external-storage-preflight.yml
 
-    - name: Validate firewall policy for the network Hermes dashboard
-      when: piserv_hermes_agent_dashboard_host == '0.0.0.0'
-      block:
-        - name: Read UFW policy before enabling the network Hermes dashboard
-          ansible.builtin.command:
-            argv:
-              - /usr/sbin/ufw
-              - status
-              - verbose
-          register: piserv_hermes_agent_ufw_status
-          changed_when: false
-          check_mode: false
-
-        - name: Require the PiServ firewall policy before enabling the network Hermes dashboard
-          ansible.builtin.assert:
-            that:
-              - "'Status: active' in piserv_hermes_agent_ufw_status.stdout"
-              - "'Default: deny (incoming)' in piserv_hermes_agent_ufw_status.stdout"
-              - >-
-                piserv_hermes_agent_ufw_status.stdout is regex(
-                  '(?m)^9119/tcp\\s+ALLOW IN\\s+'
-                  ~ (piserv_hermes_agent_lan_ipv4_cidr | regex_escape)
-                  ~ '\\s+# PiServ LAN Hermes dashboard$'
-                )
-              - >-
-                piserv_hermes_agent_ufw_status.stdout is regex(
-                  '(?m)^Anywhere\\s+on\\s+tailscale0\\s+ALLOW IN\\s+Anywhere'
-                  ~ '\\s+# PiServ Tailscale ingress$'
-                )
-            fail_msg: >-
-              Apply ansible/playbooks/firewall.yml before exposing Hermes. UFW
-              must have default incoming deny, a source-scoped LAN dashboard
-              rule, and PiServ Tailscale ingress policy.
+    - name: Validate firewall policy for the Hermes dashboard
+      ansible.builtin.import_tasks: ../tasks/network/listener-preflight.yml
+      vars:
+        network_listener_bind_address: "{{ piserv_hermes_agent_dashboard_host }}"
 
     - name: Authenticate and create the Hermes policy parent chain
       ansible.builtin.include_tasks: ../tasks/hermes-policy-parent-chain.yml

@@ -2,15 +2,11 @@
 - name: Install Tailscale on PiServ
   hosts: piserv
   gather_facts: true
+  vars_files:
+    -
+      - ../vars/tailscale-network.yml
+      - ../vars/tailscale-network.yml.example
   vars:
-    piserv_tailscale_lan_ipv4_cidr: >-
-      {{
-        ansible_facts.default_ipv4.network
-        ~ '/'
-        ~ ansible_facts.default_ipv4.prefix
-      }}
-    piserv_tailscale_advertised_routes:
-      - "{{ piserv_tailscale_lan_ipv4_cidr }}"
     piserv_tailscale_advertised_routes_argument: >-
       {{ piserv_tailscale_advertised_routes | join(',') }}
     piserv_tailscale_up_args: >-
@@ -18,6 +14,22 @@
       --advertise-routes={{ piserv_tailscale_advertised_routes_argument }}
       --accept-routes=false
       --snat-subnet-routes=true
+      --netfilter-mode=on
+  pre_tasks:
+    - name: Require explicit gateway route configuration
+      ansible.builtin.assert:
+        that:
+          - piserv_tailscale_gateway_ipv4_cidrs is sequence
+          - piserv_tailscale_gateway_ipv4_cidrs is not string
+          - piserv_tailscale_gateway_ipv4_cidrs is not mapping
+        fail_msg: >-
+          Set piserv_tailscale_gateway_ipv4_cidrs in
+          ansible/vars/tailscale-network.yml; use [] when none are required.
+    - name: Resolve trusted network policies
+      ansible.builtin.import_tasks: ../tasks/network/resolve-policy.yml
+    - name: Derive Tailscale advertised routes
+      ansible.builtin.import_tasks: ../tasks/network/derive-tailscale-policy.yml
+
   roles:
     - role: artis3n.tailscale.machine
       # The upstream role parses the output of a command Ansible skips in check
@@ -30,23 +42,6 @@
         tailscale_args: "{{ piserv_tailscale_up_args }}"
 
   tasks:
-    - name: Read current IPv4 forwarding state for check-mode modeling
-      ansible.builtin.command:
-        argv:
-          - /usr/sbin/sysctl
-          - -n
-          - net.ipv4.ip_forward
-      register: piserv_tailscale_ipv4_forwarding
-      changed_when: false
-      check_mode: false
-      become: true
-
-    - name: Record pending IPv4 forwarding change
-      ansible.builtin.set_fact:
-        piserv_tailscale_ipv4_forwarding_pending: >-
-          {{ ansible_check_mode and
-             (piserv_tailscale_ipv4_forwarding.stdout | trim) != '1' }}
-
     - name: Enable IPv4 forwarding for the PiServ subnet router
       ansible.posix.sysctl:
         name: net.ipv4.ip_forward
@@ -92,116 +87,4 @@
           }}
 
     - name: Manage Tailscale subnet-router preferences
-      when: piserv_tailscale_preferences_runtime_available
-      block:
-        - name: Read Tailscale preferences
-          ansible.builtin.command:
-            argv:
-              - tailscale
-              - debug
-              - prefs
-          become: true
-          changed_when: false
-          check_mode: false
-          register: piserv_tailscale_preferences
-
-        - name: Determine whether Tailscale preference changes are pending
-          vars:
-            piserv_tailscale_current_state: >-
-              {{ piserv_tailscale_preferences.stdout | from_json }}
-          ansible.builtin.set_fact:
-            piserv_tailscale_preferences_change_pending: >-
-              {{
-                ((piserv_tailscale_current_state.AdvertiseRoutes
-                  | default([], true)
-                  | sort)
-                 != (piserv_tailscale_advertised_routes | sort))
-                or
-                (piserv_tailscale_current_state.RouteAll
-                  | default(false)
-                  | bool)
-                or
-                (piserv_tailscale_current_state.NoSNAT
-                  | default(false)
-                  | bool)
-              }}
-
-        - name: Advertise the PiServ local IPv4 LAN
-          ansible.builtin.command:
-            argv:
-              - tailscale
-              - set
-              - >-
-                --advertise-routes={{ piserv_tailscale_advertised_routes_argument }}
-          become: true
-          changed_when: true
-          when: >-
-            ((piserv_tailscale_preferences.stdout | from_json).AdvertiseRoutes
-            | default([], true)
-            | sort)
-            != (piserv_tailscale_advertised_routes | sort)
-
-        - name: Disable acceptance of advertised subnet routes
-          ansible.builtin.command:
-            argv:
-              - tailscale
-              - set
-              - --accept-routes=false
-          become: true
-          changed_when: true
-          when: >-
-            (piserv_tailscale_preferences.stdout | from_json).RouteAll
-            | default(false)
-            | bool
-
-        - name: Enable subnet-route source NAT
-          ansible.builtin.command:
-            argv:
-              - tailscale
-              - set
-              - --snat-subnet-routes=true
-          become: true
-          changed_when: true
-          when: >-
-            (piserv_tailscale_preferences.stdout | from_json).NoSNAT
-            | default(false)
-            | bool
-
-        - name: Validate enforced Tailscale preferences
-          when: >-
-            not ansible_check_mode
-            or not piserv_tailscale_preferences_change_pending
-          block:
-            - name: Read enforced Tailscale preferences
-              ansible.builtin.command:
-                argv:
-                  - tailscale
-                  - debug
-                  - prefs
-              become: true
-              changed_when: false
-              check_mode: false
-              register: piserv_tailscale_enforced_preferences
-
-            - name: Assert advertised subnet routes are not accepted
-              vars:
-                piserv_tailscale_enforced_state: >-
-                  {{ piserv_tailscale_enforced_preferences.stdout | from_json }}
-              ansible.builtin.assert:
-                that:
-                  - >-
-                    (piserv_tailscale_enforced_state.RouteAll
-                    | default(false)
-                    | bool) == false
-                  - >-
-                    (piserv_tailscale_enforced_state.AdvertiseRoutes
-                    | default([], true)
-                    | sort)
-                    == (piserv_tailscale_advertised_routes | sort)
-                  - >-
-                    (piserv_tailscale_enforced_state.NoSNAT
-                    | default(false)
-                    | bool) == false
-                fail_msg: >-
-                  PiServ subnet-router preferences do not match the required
-                  local-LAN routing policy. Apply the Tailscale playbook again.
+      ansible.builtin.import_tasks: ../tasks/network/manage-tailscale-preferences.yml

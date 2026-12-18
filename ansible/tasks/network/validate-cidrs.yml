@@ -1,0 +1,19 @@
+---
+- name: Validate CIDR list structure
+  ansible.builtin.assert:
+    that:
+      - network_policy_cidrs is sequence
+      - network_policy_cidrs is not string
+      - network_policy_cidrs is not mapping
+      - network_policy_cidrs | select('string') | list | length == network_policy_cidrs | length
+      - network_policy_cidrs | unique | list | length == network_policy_cidrs | length
+    fail_msg: "{{ network_policy_label }} must be a list of unique IPv4 CIDRs."
+
+- name: Validate each canonical IPv4 CIDR
+  ansible.builtin.assert:
+    that:
+      - item is match('^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+/[0-9]+$')
+      - (item | ansible.utils.ipv4('network/prefix')) == item
+      - item != '0.0.0.0/0'
+    fail_msg: "{{ network_policy_label }} must contain canonical IPv4 CIDRs other than 0.0.0.0/0."
+  loop: "{{ network_policy_cidrs }}"

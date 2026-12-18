@@ -1,0 +1,30 @@
+---
+- name: Test Tailscale preference convergence
+  hosts: localhost
+  gather_facts: false
+  vars:
+    piserv_tailscale_advertised_routes: [192.0.2.0/24]
+  tasks:
+    - name: Check unchanged and pending preference combinations
+      ansible.builtin.include_tasks: tailscale-preference-case.yml
+      loop:
+        - mode: "on"
+          state: {AdvertiseRoutes: [192.0.2.0/24], RouteAll: false, NoSNAT: false}
+          pending: false
+        - mode: nodivert
+          state: {AdvertiseRoutes: [192.0.2.0/24], RouteAll: false, NoSNAT: false}
+          pending: true
+        - mode: "off"
+          state: {AdvertiseRoutes: [192.0.2.0/24], RouteAll: false, NoSNAT: false}
+          pending: true
+        - mode: "on"
+          state: {AdvertiseRoutes: [], RouteAll: false, NoSNAT: false}
+          pending: true
+        - mode: "on"
+          state: {AdvertiseRoutes: [192.0.2.0/24], RouteAll: true, NoSNAT: false}
+          pending: true
+        - mode: "on"
+          state: {AdvertiseRoutes: [192.0.2.0/24], RouteAll: false, NoSNAT: true}
+          pending: true
+      loop_control:
+        loop_var: preference_case

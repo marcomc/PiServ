@@ -1,0 +1,7 @@
+---
+- name: Derive interface networks
+  ansible.builtin.include_tasks: ../tasks/network/derive-policy.yml
+  when: piserv_firewall_trusted_networks_mode == 'auto'
+
+- name: Derive trusted host policy
+  ansible.builtin.include_tasks: ../tasks/network/derive-host-policy.yml

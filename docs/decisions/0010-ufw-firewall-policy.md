@@ -2,9 +2,9 @@
 
 ## Status
 
-Accepted and applied on 2026-07-13, including the PiServ subnet-router
-forwarding rule. Reaffirmed on 2026-07-28: unsolicited IPv6 LAN management
-access remains denied.
+Accepted on 2026-07-13 and updated for trusted-network host ingress. The
+2026-12-18 Tailscale control-boundary revision is prepared in the firewall
+branch; live convergence of that revision remains pending.
 
 ## Context
 
@@ -27,22 +27,22 @@ default netfilter mode.
 | Outgoing default | Allow |
 | Routed default | Deny |
 | Logging | Low |
-| LAN IPv4 SSH | Allow TCP `22` from the current IPv4 LAN CIDR |
-| LAN IPv4 VNC | Allow TCP `5900` from the current IPv4 LAN CIDR |
-| LAN IPv4 Cockpit | Allow TCP `9090` from the current IPv4 LAN CIDR |
-| LAN IPv4 Glances | Allow TCP `61208` from the current IPv4 LAN CIDR |
-| Jackett Docker ingress | Allow TCP `9117` from the current IPv4 LAN and `tailscale0` only |
-| LAN IPv4 mDNS | Allow UDP `5353` from the current IPv4 LAN CIDR, including multicast and unicast mDNS queries |
+| Trusted IPv4 host ingress | Allow all ports and protocols from selected networks on any interface |
+| Jackett Docker ingress | Allow TCP `9117` from the default-route IPv4 LAN and `tailscale0` only |
 | LAN IPv6 ingress | Deny by default |
 | Tailnet ingress | Allow traffic arriving on `tailscale0` |
-| Tailscale subnet routing | Allow forwarded tailnet IPv4 traffic only to the local IPv4 LAN |
+| Tailscale subnet routing | Advertised routes, approvals and Tailnet grants govern routed access |
 | Tailscale direct path | Allow UDP `41641` |
-| Other LAN ingress | Deny by default |
+| Other unsolicited host ingress | Deny by default, except UDP `41641` |
 
-The PiServ playbook derives the current IPv4 LAN CIDR from the default IPv4
-route, not a fixed physical interface. Moving the default route from Wi-Fi to
-Ethernet on the same LAN therefore needs no policy change. Additional IPv4 LAN
-ranges must be configured explicitly when the network topology changes.
+Physical and VLAN discovery interfaces are selected in project group variables.
+Host ingress uses either discovered networks with explicit additions and
+exclusions, or a separately configured manual list. Missing interfaces and
+virtual bridges fail closed. Tailscale discovers interface networks
+independently of host mode and adds configured gateway networks to its route
+advertisements. Host rules do not
+bind an ingress interface. Glances and Hermes verify those rules before
+exposing their listeners.
 
 UFW IPv6 support remains enabled, but PiServ has no IPv6 LAN allow rules. This
 keeps unsolicited IPv6 LAN traffic denied until an explicitly scoped dual-stack
@@ -51,8 +51,8 @@ add that dual-stack management policy unless the operational requirement
 changes.
 
 The fork integration of `oefenweb.ufw` owns generic UFW package, policy, rule,
-and logging behavior. PiServ-specific ranges, ports, interfaces, and comments
-remain in `ansible/playbooks/firewall.yml`. Project task files own the
+and logging behavior. PiServ-specific network selections live in `ansible/group_vars/piserv.yml`;
+`ansible/playbooks/firewall.yml` assembles the host rules. Project task files own the
 preflight assertion, explicit UFW service state, and post-apply validation.
 PiServ also removes UFW's package-default mDNS pre-rules from `before.rules`
 and `before6.rules`; otherwise multicast UDP `5353` bypasses the declared LAN
@@ -79,33 +79,23 @@ Tailnet grants and ACLs therefore control which tailnet identities may connect;
 the explicit UFW interface rule records that PiServ accepts authenticated
 tailnet ingress.
 
-The default routed policy remains deny. One explicit routed rule permits only
-Tailscale CGNAT source traffic arriving on `tailscale0` to reach PiServ's local
-IPv4 LAN. Kernel forwarding and Tailscale SNAT are configured by the Tailscale
-playbook. See decision 0011 for the high-availability router policy.
+Tailscale manages its own netfilter chains in `on` mode. On PiServ its
+`ts-forward` chain runs before UFW and accepts traffic arriving on
+`tailscale0`. Route advertisement, approval, and Tailnet grants determine
+Tailscale subnet access. Kernel forwarding and Tailscale SNAT are configured
+by the Tailscale playbook. See decision 0011 for the high-availability router
+policy.
 
 ## Consequences
 
-- SSH, VNC, and Cockpit remain available from the IPv4 LAN and tailnet.
-- Jackett remains available from the IPv4 LAN and Tailnet through its Tailscale
-  hostname/domain, but not from other Docker-published ingress sources.
-- The HTTP Basic-authenticated Glances API is available to the current IPv4 LAN
-  and to tailnet identities allowed by Tailnet ACLs; IPv6 LAN ingress remains
-  denied.
-- IPv4 mDNS remains available on the current LAN. The rule intentionally does
-  not restrict the destination to `224.0.0.251`: Apple mDNS clients may send
-  cache-refresh or question-response queries directly to the host's UDP `5353`
-  address.
-- IPv6 LAN ingress remains denied by default.
-- pCloud and other incidental listeners are blocked from unsolicited LAN
-  access but remain reachable to permitted tailnet identities.
-- Tailscale can continue using direct UDP peer connections.
-- Adding a network service now requires an explicit IPv4 or IPv6 LAN rule, or a
-  deliberate decision to expose it only through Tailscale.
-- Rule-only UFW runs are additive. Removing a desired rule requires a bounded
-  `delete: true` step before the rule definition is removed.
-- The fork role supports bounded rule deletion and explicit insertion order;
-  PiServ does not use those controls in its steady-state policy today.
+- Host listeners are reachable on all ports and protocols from both trusted
+  IPv4 subnets, subject to service binding and upstream network policy.
+- Jackett's Docker policy remains limited to the default-route LAN and
+  `tailscale0`; host UFW rules do not extend Docker-published access.
+- IPv6 LAN ingress remains denied by default; `tailscale0` is separate.
+- UDP `41641` remains allowed from any source for Tailscale's direct path.
+- Changes to the generated rule facts trigger the UFW role to rebuild its
+  declared policy; review unmanaged rules before applying changes.
 
 ## Validation
 

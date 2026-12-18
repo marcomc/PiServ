@@ -2,8 +2,9 @@
 
 ## Status
 
-Accepted. PiServ automation is implemented; tailnet route approval and
-cross-router failover validation remain pending.
+Accepted. The 2026-12-18 policy update is prepared in the firewall branch.
+Route approvals and cross-router failover validation are recorded in the
+Tailscale HA runbook.
 
 ## Context
 
@@ -17,20 +18,20 @@ LAN ICMP and SSH.
 
 ## Decision
 
-PiServ participates in a high-availability subnet-router group. Every member
-advertises the exact same local IPv4 prefix. Tailscale selects one router and
-fails over to another available member when necessary.
+PiServ participates in a high-availability subnet-router group. Members
+advertise matching IPv4 prefixes for routes requiring failover. Tailscale
+selects a router and fails over to another available member when necessary.
 
 PiServ automation enforces the following policy:
 
 | Area | Policy |
 | --- | --- |
-| Advertised routes | Current IPv4 prefix of the default route only |
+| Advertised routes | Networks discovered on selected interfaces and configured gateway networks |
 | IPv4 forwarding | Enabled persistently |
 | Source NAT | Tailscale default SNAT enabled |
 | Imported routes | Rejected with `--accept-routes=false` |
-| UFW forwarding | Allow from `tailscale0` to the local IPv4 LAN only |
-| Default routed policy | Deny |
+| Tailnet access | Tailscale grants and approved routes govern forwarded traffic |
+| Netfilter ordering | Tailscale `ts-forward` processes Tailnet traffic before UFW |
 | IPv6 subnet routing | Not configured |
 
 Route approval and tailnet access grants remain administrative controls outside

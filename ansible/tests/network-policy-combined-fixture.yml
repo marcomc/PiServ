@@ -1,0 +1,9 @@
+---
+- name: Derive interface networks
+  ansible.builtin.include_tasks: ../tasks/network/derive-policy.yml
+
+- name: Derive trusted host policy
+  ansible.builtin.include_tasks: ../tasks/network/derive-host-policy.yml
+
+- name: Derive Tailscale advertised routes
+  ansible.builtin.include_tasks: ../tasks/network/derive-tailscale-policy.yml

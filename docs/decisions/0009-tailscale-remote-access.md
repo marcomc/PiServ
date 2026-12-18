@@ -57,8 +57,8 @@ interface, preventing direct LAN connections from completing.
 - Device key expiry should be reviewed in the Tailscale operator console after
   login. Disabling key expiry improves server continuity but increases exposure
   if the device or node key is compromised.
-- PiServ subnet-router policy, including forwarding, route advertisement, SNAT,
-  and UFW forwarding rules, is defined by decision 0011.
+- PiServ subnet-router policy, including route advertisement, SNAT, forwarding,
+  and Tailnet grants, is defined by decision 0011.
 - Tailnet grants and ACLs govern which tailnet identities may use the accepted
   `tailscale0` ingress path.
 

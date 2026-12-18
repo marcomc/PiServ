@@ -20,11 +20,13 @@ existing roles and playbooks remain the implementation of each policy.
 
 ## Prerequisites
 
-Install the pinned Galaxy dependencies:
+Activate the controller Python environment containing `ansible-playbook`, then
+install the pinned Galaxy and controller Python dependencies:
 
 ```sh
 ansible-galaxy role install -r ansible/requirements.yml --roles-path .ansible/roles --force
 ansible-galaxy collection install -r ansible/requirements.yml --force
+python -m pip install -r ansible/controller-requirements.txt
 ```
 
 Ensure the inventory can reach PiServ as `admin`. For a first installation,
@@ -44,8 +46,10 @@ complete the required manual bootstrap before running the full entry point:
 4. Restore the non-empty `/etc/ha-mqtt-agent/config.toml` from the approved
    secure source, as required by the
    [Home Assistant MQTT Agent runbook](ha-mqtt-agent.md).
-5. Apply `ansible/playbooks/tailscale.yml`, then complete the Tailscale login
-   described in the [Tailscale access runbook](tailscale-access.md).
+5. Configure the ignored gateway network list as described in the
+   [subnet routing runbook](tailscale-ha-subnet-routing.md), apply
+   `ansible/playbooks/tailscale.yml`, then complete the Tailscale login described
+   in the [Tailscale access runbook](tailscale-access.md).
 6. Apply `ansible/playbooks/pcloudcc-install.yml` to install the client. It
    stops before user-service management until a saved pCloud session exists.
 7. Complete the pCloud credential bootstrap in the

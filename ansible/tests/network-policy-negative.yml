@@ -1,0 +1,21 @@
+---
+- name: Reject an unsafe or unavailable trusted interface
+  block:
+    - name: Run interface discovery with invalid input
+      ansible.builtin.include_tasks: ../tasks/network/discover-interface.yml
+      vars:
+        network_interface_records: "{{ network_fixture }}"
+        network_interface_name: "{{ network_case }}"
+
+    - name: Fail if invalid interface was accepted
+      ansible.builtin.fail:
+        msg: Network validation unexpectedly succeeded.
+  rescue:
+    - name: Verify the interface validator rejected the input
+      ansible.builtin.assert:
+        that:
+          - >-
+            ansible_failed_task.name in [
+              'Require a safe physical or VLAN interface',
+              'Require a global IPv4 address on the selected interface',
+              'Locate selected network interface']

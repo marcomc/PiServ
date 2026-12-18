@@ -1,0 +1,15 @@
+---
+- name: Determine whether Tailscale preference changes are pending
+  vars:
+    piserv_tailscale_current_state: >-
+      {{ piserv_tailscale_preferences.stdout | from_json }}
+  ansible.builtin.set_fact:
+    piserv_tailscale_preferences_change_pending: >-
+      {{
+        ((piserv_tailscale_current_state.AdvertiseRoutes
+          | default([], true) | sort)
+         != (piserv_tailscale_advertised_routes | sort))
+        or (piserv_tailscale_current_state.RouteAll | default(false) | bool)
+        or (piserv_tailscale_current_state.NoSNAT | default(false) | bool)
+        or (piserv_tailscale_netfilter_mode.stdout | trim != 'on')
+      }}
