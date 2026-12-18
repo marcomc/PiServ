@@ -1,0 +1,42 @@
+---
+- name: Validate mDNS interface policy
+  ansible.builtin.assert:
+    that:
+      - base_mdns_interface is string
+      - base_mdns_interface == (base_mdns_interface | trim)
+      - base_mdns_interface is match('^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$')
+      - base_mdns_interface != 'lo'
+    fail_msg: Specify one network interface name for mDNS.
+
+- name: Check that the selected network interface exists
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ip
+      - link
+      - show
+      - dev
+      - "{{ base_mdns_interface }}"
+  changed_when: false
+  check_mode: false
+
+- name: Install Avahi without starting it before configuration
+  ansible.builtin.apt:
+    name: avahi-daemon
+    state: present
+    policy_rc_d: 101
+  become: true
+  register: base_mdns_package
+
+- name: Configure the existing Avahi configuration file
+  ansible.builtin.import_tasks: mdns-config.yml
+  when: not ansible_check_mode or not base_mdns_package.changed
+
+- name: Enable Avahi and apply interface changes
+  ansible.builtin.systemd_service:
+    name: avahi-daemon.service
+    enabled: true
+    state: >-
+      {{ 'restarted' if (base_mdns_allow_config.changed | default(false) or
+                         base_mdns_deny_config.changed | default(false)) else 'started' }}
+  become: true
+  when: not ansible_check_mode or not base_mdns_package.changed

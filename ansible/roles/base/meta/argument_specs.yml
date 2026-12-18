@@ -6,6 +6,18 @@ argument_specs:
       - Manages baseline SSH policy, disabled services, unattended upgrades, and cloud-init state.
       - Intended for this PiServ project rather than standalone Galaxy publication.
     options:
+      base_manage_mdns:
+        type: bool
+        default: true
+        description: Whether to manage Avahi mDNS interface policy.
+      base_mdns_interface:
+        type: str
+        default: eth0
+        description: Single network interface permitted for Avahi.
+      base_mdns_config_path:
+        type: path
+        default: /etc/avahi/avahi-daemon.conf
+        description: Existing Avahi daemon configuration file.
       base_manage_ssh:
         type: bool
         default: true

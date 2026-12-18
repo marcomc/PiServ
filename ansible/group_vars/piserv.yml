@@ -1,4 +1,7 @@
 ---
+# Set this to the interface connected to the Domotica network for this host.
+piserv_mdns_interface: eth0
+
 # PiServ service endpoints shared by the base and firewall playbooks.
 # Risk accepted in decision 0015: publish Glances directly only to the trusted
 # LAN and Tailnet identities allowed by ACLs while Debian security updates apply.

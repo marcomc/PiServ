@@ -4,6 +4,11 @@
 
 Planned minor release: 0.7.0 (provisional).
 
+### mDNS
+
+- Manage Avahi on a single interface selected in PiServ group vars, defaulting
+  to `eth0`. Preserve other Avahi settings and restart only on changes.
+
 ### Firewall
 
 - Support automatic or manual trusted IPv4 host networks, with additions and
