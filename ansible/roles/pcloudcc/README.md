@@ -20,23 +20,14 @@ Debian.
 
 ## Purpose
 
-This role automates the validated pcloudcc installation path:
+The role installs either the legacy pcloudcc v2 client from source or the
+official pcloud-cli v3 ARM64 Debian package. It can manage a user systemd mount,
+install an interactive recovery helper and enable authentication notifications.
+Notifications are enabled by default and use the system mail transport.
 
-- install Debian build dependencies
-- check out the official pCloud console-client source
-- apply the Debian arm64 compatibility patch
-- apply the CLI TOTP prompt patch
-- build the FUSE-enabled pcloudcc client
-- install `pcloudcc` and its shared library under `/usr/local`
-- prepare the pCloud mount root directory
-- harden the runtime user's saved pCloud state directory
-- optionally manage a user-scoped systemd service after manual login
-- monitor token failures and send recovery instructions through system mail
-  by default
-
-The role intentionally does not perform credential bootstrap. Use a separate
-runbook for interactive `pcloudcc -p -s -t` login before enabling service
-management.
+Login remains an operator action. The role never stores a password or performs
+an interactive login. V3 uses a separate state home and does not migrate the
+v2 database, cache or pending uploads.
 
 ## Requirements
 
@@ -73,14 +64,20 @@ ansible-playbook --syntax-check tests/test.yml
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `pcloudcc_major_version` | `2` | Client generation, `2` or `3` |
+| `pcloudcc_release_channel` | `stable` | `stable` or `preview`; v2 supports stable only |
+| `pcloudcc_release_version` | `latest` | Version constraint, exact v3 tag, or full v2 commit SHA |
+| `pcloudcc_v3_sha256` | empty | Optional package checksum override |
+| `pcloudcc_v3_queue_reviewed` | `false` | Confirm queue disposition before enabling the v3 service |
+| `pcloudcc_v3_home` | `/var/lib/pcloud-cli/<user>` | Isolated v3 state home |
+| `pcloudcc_login_command` | `/usr/local/bin/pcloudcc-login` | Interactive recovery helper |
 | `pcloudcc_auth_notification_enabled` | `true` | Enable the journal monitor and timer |
 | `pcloudcc_auth_notification_recipient` | `root` | System mail recipient |
 | `pcloudcc_runtime_user` | `ansible_user`, with a remote fact or `root` fallback | User that owns the checkout and mount root |
 | `pcloudcc_install_root` | `/opt/pcloudcc` | Parent directory for pcloudcc source |
-| `pcloudcc_source_dir` | `/opt/pcloudcc/console-client` | Official source checkout path |
+| `pcloudcc_source_dir` | `/opt/pcloudcc/console-client-<revision>` | Official source checkout path |
 | `pcloudcc_repo_url` | pCloud console-client GitHub repository | Upstream source repository |
-| `pcloudcc_repo_version` | `980d2cadf670f1b14642c7dbe015f95bd2306175` | pCloud source revision |
-| `pcloudcc_version` | `2.0.1` | Expected pcloudcc client version after install |
+| `pcloudcc_version` | Resolved v2 version | Expected pcloudcc client version after install |
 | `pcloudcc_repo_update` | `false` | Fetch or refresh an existing checkout |
 | `pcloudcc_repo_force` | `false` | Allow Git to discard local checkout changes during updates |
 | `pcloudcc_mount_root` | `/mnt/pcloud` | Mount point prepared for later pcloudcc use |
@@ -131,42 +128,84 @@ Override the source checkout path:
 
 ## Behavior
 
-The role pins the pCloud source revision validated for Debian 13 `arm64`.
-Upstream Git updates are disabled by default after the initial clone so repeat
-runs do not depend on GitHub availability. Existing checkouts at a different
-pinned commit fail closed instead of silently building stale source.
+The default `latest` selects the highest version in the selected generation
+and channel. Set `pcloudcc_major_version` to `2` or `3` to select the client.
+The selector stays within that generation. V3 preview releases require the
+`preview` channel.
 
-`pcloudcc_version` is the expected installed client version. `pcloudcc_repo_version`
-is the exact upstream Git ref used to build that client. When changing the
-desired client version, update both values and set `pcloudcc_repo_update: true`
-on hosts that already have a source checkout.
+| Selector | Meaning |
+| --- | --- |
+| `latest` | Highest available version |
+| `2.x` or `2` | Highest version in the 2.x series |
+| `2.1` or `2.1.x` | Highest version in the 2.1 series |
+| `2.1.4` | Exact version |
+| `latest <=2.3` | Highest version through 2.3.x |
+| `>=2.1 <2.3` | Versions from 2.1.0 through 2.2.x |
+| `^2.1.4` or `~2.1` | Compatible major or minor range |
 
-The role applies `files/pcloudcc-debian13-arm64.patch` because the official
-source currently ships x86 tuning flags and legacy C constructs that Debian 13
-GCC rejects on `arm64`.
+Quote selectors in YAML, especially numeric versions and comparison operators.
+V2 has no upstream release tags. The resolver reads the version declarations
+in the first-parent history of `2.x` and selects the latest revision for the
+matching version. Ansible creates and removes a temporary checkout on the
+controller. The filter compares versions and selects the revision boundary.
+Resolution also runs in check mode and requires access to the upstream Git
+repository. A full commit SHA can also be selected. Versions absent from
+that history fail clearly. Each revision has a separate checkout. The Debian
+arm64 and TOTP patches must apply, and the installed version is checked against
+the resolved source version.
 
-The role applies `files/pcloudcc-cli-totp.patch` because the upstream sync
-library supports two-factor authentication, but the console-client wrapper does
-not expose an operator prompt for TOTP or recovery codes.
+For v3 the same constraints apply to official releases. An exact tag can be used, such as
+`v3.0.0-preview-06`. The role verifies the ARM64 Debian package against the
+release SHA-256 digest or the supplied override. Notifications currently support
+only the verified preview-06 IPC protocol. Disable them explicitly for other
+v3 releases until their protocol is validated. A stable v3 release must exist
+to select `3` with `stable`. The preview uses browser-based authentication.
 
-The role does not configure a pCloud account email and does not store a pCloud
-password. First login remains an operator action:
+For an initial installation or a generation change, set
+`pcloudcc_manage_user_service: false` and install the selected client. Run
+the initial login as the runtime user. V2 requires the account email:
 
 ```sh
 pcloudcc -u "PCLOUD_ACCOUNT_EMAIL" -p -s -t -m /mnt/pcloud
 ```
 
-With `pcloudcc_manage_user_service: true`, the role requires an existing
-`~/.pcloud/data.db` for `pcloudcc_runtime_user`, installs a user unit, enables
-linger when requested, and starts:
+For v3, use the configured isolated home (substitute the configured user):
 
 ```sh
-/usr/local/bin/pcloudcc -m /mnt/pcloud
+HOME=/var/lib/pcloud-cli/USER pcloud-cli auth login
 ```
 
-The service command intentionally contains no account email, password, TOTP, or
-recovery code. It depends on the saved auth token created by manual login. If
-pCloud invalidates that token, rerun the manual login and restart the service.
+Complete the password and TOTP prompts for v2 or open the URL printed by v3
+within the login timeout. Stop any foreground mount before enabling the service.
+The v2 recovery helper requires an existing saved user. Enable
+service management only after checking the selected state and setting
+`pcloudcc_v3_queue_reviewed: true` for v3. Stop the previous
+service and verify the mount and queue before switching generations. A v2
+rebuild or v3 package change also requires the running client to be stopped. V3 does not
+consume the v2 queue. Keep the old state and recovery backups until migration
+has been independently verified.
+
+When a matching managed service exists, the helper stops it, performs login
+and starts it again after successful login. For v2, it makes a private SQLite
+backup and removes only the auth row when the last service status is
+`BAD_LOGIN_TOKEN` and the operator confirms replacement. Historical status
+cannot establish that the current token is still rejected. It refuses to clear auth when the evidence is missing or
+inconsistent. On a failed login the helper restores the old auth row if no new
+row was saved, leaving the service stopped for operator review. A hard crash
+may require inspecting the private backup.
+The helper never stores a password. Notifications use this helper for recovery.
+
+Example opt-in selection:
+
+```yaml
+pcloudcc_major_version: 3
+pcloudcc_release_channel: preview
+pcloudcc_release_version: latest
+pcloudcc_manage_user_service: false
+```
+
+Persist the same selection in inventory for the notification-only playbook.
+Do not enable both generations on the same mount point.
 
 ## Task Layout
 
@@ -177,7 +216,10 @@ task files:
 | --- | --- |
 | `validate-target.yml` | Debian-family `arm64` assertion |
 | `packages.yml` | Build dependency packages |
-| `source.yml` | Source checkout, patch application, and mount root |
+| `resolve-version.yml` | Resolve the selected generation and release |
+| `source.yml` | V2 source checkout, patches, and mount root |
+| `install-v3.yml` | Verified v3 package and isolated state home |
+| `login-helper.yml` | Install the interactive recovery helper |
 | `build.yml` | pcloudcc build and install |
 | `validate-install.yml` | Installed binary, library, and mount root validation |
 | `credentials.yml` | Runtime user's `.pcloud` permission hardening |

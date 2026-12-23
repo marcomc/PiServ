@@ -1,80 +1,95 @@
 ---
-- name: Configure pcloudcc user service
+- name: Inspect saved pCloud auth database
+  ansible.builtin.stat:
+    path: >-
+      {{ pcloudcc_v3_home ~ '/.pcloud' if pcloudcc_major_version | int == 3
+         else pcloudcc_runtime_user_home ~ '/.pcloud' }}/data.db
+  register: pcloudcc_saved_auth_db_stat
   when: pcloudcc_manage_user_service | bool
+
+- name: Report pending interactive login in check mode
+  ansible.builtin.debug:
+    msg: >-
+      Service configuration requires a completed interactive login. The
+      service and mount cannot be verified until the saved database exists.
+  when:
+    - pcloudcc_manage_user_service | bool
+    - ansible_check_mode
+    - not pcloudcc_saved_auth_db_stat.stat.exists
+
+- name: Configure pcloudcc user service
+  when:
+    - pcloudcc_manage_user_service | bool
+    - not ansible_check_mode or pcloudcc_saved_auth_db_stat.stat.exists
   block:
-    - name: Require saved pcloudcc auth database before service management
-      ansible.builtin.stat:
-        path: "{{ pcloudcc_runtime_user_home }}/.pcloud/data.db"
-      register: pcloudcc_saved_auth_db_stat
+    - name: Require explicit review of v3 queue disposition
+      ansible.builtin.assert:
+        that:
+          - pcloudcc_v3_queue_reviewed | bool
+        fail_msg: >-
+          V3 does not migrate the v2 queue. Review the old queue and choose an
+          isolated mount or an explicit migration plan before enabling v3.
+      when: pcloudcc_major_version | int == 3
 
     - name: Assert pcloudcc saved auth database exists
       ansible.builtin.assert:
         that:
           - pcloudcc_saved_auth_db_stat.stat.exists
         fail_msg: >-
-          pcloudcc user service requires a completed manual login first. Run
-          pcloudcc -u "PCLOUD_ACCOUNT_EMAIL" -p -s -t -m {{ pcloudcc_mount_root }}
-          as {{ pcloudcc_runtime_user }} before enabling the service.
+          Complete the selected client's initial interactive login as
+          {{ pcloudcc_runtime_user }} before enabling the service. See the
+          role README for the bootstrap command.
 
-    - name: Ensure pcloudcc user systemd directory exists
-      ansible.builtin.file:
-        path: "{{ pcloudcc_runtime_user_home }}/.config/systemd/user"
-        state: directory
-        owner: "{{ pcloudcc_runtime_user }}"
-        group: "{{ pcloudcc_runtime_user }}"
-        mode: "0755"
-      become: true
-
-    - name: Install pcloudcc user service
-      ansible.builtin.template:
-        src: pcloudcc.service.j2
-        dest: "{{ pcloudcc_runtime_user_home }}/.config/systemd/user/{{ pcloudcc_user_service_name }}"
-        owner: "{{ pcloudcc_runtime_user }}"
-        group: "{{ pcloudcc_runtime_user }}"
-        mode: "0644"
-      become: true
-
-    - name: Read pcloudcc runtime user linger state
+    - name: Verify saved auth exists without exposing its value
       ansible.builtin.command:
         argv:
-          - /usr/bin/loginctl
-          - show-user
-          - "{{ pcloudcc_runtime_user }}"
-          - -p
-          - Linger
-      register: pcloudcc_linger_state
+          - /usr/bin/python3
+          - -c
+          - >-
+            import sqlite3, sys; from pathlib import Path;
+            db = sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True);
+            sys.exit(0 if db.execute("SELECT 1 FROM setting WHERE id='auth' AND length(value)>0").fetchone() else 1)
+          - "{{ pcloudcc_saved_auth_db_stat.stat.path }}"
+      become: true
+      become_user: "{{ pcloudcc_runtime_user }}"
       changed_when: false
       check_mode: false
 
-    - name: Enable pcloudcc runtime user linger
-      when:
-        - pcloudcc_enable_linger | bool
-        - "'Linger=yes' not in pcloudcc_linger_state.stdout"
-      ansible.builtin.command:
-        argv:
-          - /usr/bin/loginctl
-          - enable-linger
-          - "{{ pcloudcc_runtime_user }}"
-      become: true
+    - name: Inspect the installed pCloud user unit
+      ansible.builtin.stat:
+        path: "{{ pcloudcc_runtime_user_home }}/.config/systemd/user/{{ pcloudcc_user_service_name }}"
+      register: pcloudcc_user_unit_stat
+
+    - name: Report pending user unit installation in check mode
+      ansible.builtin.debug:
+        msg: The user unit would be installed after interactive login.
       changed_when: true
+      when: ansible_check_mode and not pcloudcc_user_unit_stat.stat.exists
 
-    - name: Manage pcloudcc user service
-      ansible.builtin.systemd_service:
-        name: "{{ pcloudcc_user_service_name }}"
-        scope: user
-        daemon_reload: true
-        enabled: "{{ pcloudcc_user_service_enabled }}"
-        state: "{{ pcloudcc_user_service_state }}"
-      become: true
-      become_user: "{{ pcloudcc_runtime_user }}"
-      environment:
-        XDG_RUNTIME_DIR: "{{ pcloudcc_runtime_dir }}"
-        DBUS_SESSION_BUS_ADDRESS: "unix:path={{ pcloudcc_runtime_dir }}/bus"
-
-    - name: Validate started pcloudcc user service and mount
-      when: pcloudcc_user_service_state == "started"
+    - name: Configure the available pCloud user unit
+      when: not ansible_check_mode or pcloudcc_user_unit_stat.stat.exists
       block:
-        - name: Validate pcloudcc user service is active
+        - name: Inspect active user service before changing client generation
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/systemctl
+              - --user
+              - show
+              - "{{ pcloudcc_user_service_name }}"
+              - -p
+              - ExecStart
+              - --value
+          become: true
+          become_user: "{{ pcloudcc_runtime_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "{{ pcloudcc_runtime_dir }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path={{ pcloudcc_runtime_dir }}/bus"
+          register: pcloudcc_current_exec
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: Read current user service activity
           ansible.builtin.command:
             argv:
               - /usr/bin/systemctl
@@ -85,16 +100,125 @@
           become_user: "{{ pcloudcc_runtime_user }}"
           environment:
             XDG_RUNTIME_DIR: "{{ pcloudcc_runtime_dir }}"
-            DBUS_SESSION_BUS_ADDRESS: >-
-              unix:path={{ pcloudcc_runtime_dir }}/bus
+            DBUS_SESSION_BUS_ADDRESS: "unix:path={{ pcloudcc_runtime_dir }}/bus"
+          register: pcloudcc_current_active
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: Require an explicit stop before switching client generations
+          ansible.builtin.assert:
+            that:
+              - >-
+                pcloudcc_current_active.stdout != 'active'
+                or (('pcloud-cli' if pcloudcc_major_version | int == 3 else 'pcloudcc')
+                    in pcloudcc_current_exec.stdout)
+            fail_msg: >-
+              Stop the existing pCloud user service and verify its mount and queue
+              before switching client generations.
+
+        - name: Ensure pcloudcc user systemd directory exists
+          ansible.builtin.file:
+            path: "{{ pcloudcc_runtime_user_home }}/.config/systemd/user"
+            state: directory
+            owner: "{{ pcloudcc_runtime_user }}"
+            group: "{{ pcloudcc_runtime_user }}"
+            mode: "0755"
+          become: true
+
+        - name: Install pcloudcc user service
+          ansible.builtin.template:
+            src: "{{ 'pcloud-cli.service.j2' if pcloudcc_major_version | int == 3 else 'pcloudcc.service.j2' }}"
+            dest: "{{ pcloudcc_runtime_user_home }}/.config/systemd/user/{{ pcloudcc_user_service_name }}"
+            owner: "{{ pcloudcc_runtime_user }}"
+            group: "{{ pcloudcc_runtime_user }}"
+            mode: "0644"
+          become: true
+          register: pcloudcc_service_template
+
+        - name: Read pcloudcc runtime user linger state
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/loginctl
+              - show-user
+              - "{{ pcloudcc_runtime_user }}"
+              - -p
+              - Linger
+          register: pcloudcc_linger_state
+          failed_when: pcloudcc_linger_state.rc not in [0, 1]
           changed_when: false
           check_mode: false
 
-        - name: Validate pcloudcc mount is active
+        - name: Enable pcloudcc runtime user linger
+          when:
+            - pcloudcc_enable_linger | bool
+            - "'Linger=yes' not in pcloudcc_linger_state.stdout"
           ansible.builtin.command:
             argv:
-              - /usr/bin/findmnt
-              - --mountpoint
-              - "{{ pcloudcc_mount_root }}"
-          changed_when: false
-          check_mode: false
+              - /usr/bin/loginctl
+              - enable-linger
+              - "{{ pcloudcc_runtime_user }}"
+          become: true
+          changed_when: true
+
+        - name: Report pending user service activation in check mode
+          ansible.builtin.debug:
+            msg: The user unit or user manager must be updated before service activation can be checked.
+          when: >-
+            ansible_check_mode and (pcloudcc_service_template.changed
+            or (pcloudcc_enable_linger | bool and 'Linger=yes' not in pcloudcc_linger_state.stdout))
+
+        - name: Manage pcloudcc user service
+          when: >-
+            not ansible_check_mode or (not pcloudcc_service_template.changed
+            and (not pcloudcc_enable_linger | bool or 'Linger=yes' in pcloudcc_linger_state.stdout))
+          ansible.builtin.systemd_service:
+            name: "{{ pcloudcc_user_service_name }}"
+            scope: user
+            daemon_reload: true
+            enabled: "{{ pcloudcc_user_service_enabled }}"
+            state: >-
+              {{ 'restarted' if pcloudcc_service_template.changed
+                 and pcloudcc_user_service_state == 'started'
+                 else pcloudcc_user_service_state }}
+          become: true
+          become_user: "{{ pcloudcc_runtime_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "{{ pcloudcc_runtime_dir }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path={{ pcloudcc_runtime_dir }}/bus"
+
+        - name: Validate started pcloudcc user service and mount
+          when:
+            - pcloudcc_user_service_state == "started"
+            - not ansible_check_mode
+          block:
+            - name: Validate pcloudcc user service is active
+              ansible.builtin.command:
+                argv:
+                  - /usr/bin/systemctl
+                  - --user
+                  - is-active
+                  - "{{ pcloudcc_user_service_name }}"
+              become: true
+              become_user: "{{ pcloudcc_runtime_user }}"
+              environment:
+                XDG_RUNTIME_DIR: "{{ pcloudcc_runtime_dir }}"
+                DBUS_SESSION_BUS_ADDRESS: >-
+                  unix:path={{ pcloudcc_runtime_dir }}/bus
+              changed_when: false
+              retries: 15
+              delay: 2
+              register: pcloudcc_service_ready
+              until: pcloudcc_service_ready.rc == 0
+
+            - name: Validate pcloudcc mount is active
+              ansible.builtin.command:
+                argv:
+                  - /usr/bin/findmnt
+                  - --mountpoint
+                  - "{{ pcloudcc_mount_root }}"
+              changed_when: false
+              register: pcloudcc_mount_ready
+              until: pcloudcc_mount_ready.rc == 0
+              retries: 30
+              delay: 2

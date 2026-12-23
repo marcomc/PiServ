@@ -1,0 +1,9 @@
+---
+- name: Assert pcloudcc build and service settings are in range
+  ansible.builtin.assert:
+    that:
+      - pcloudcc_build_jobs | string is match('^[1-9][0-9]{0,3}$')
+      - pcloudcc_build_jobs | int <= 1024
+      - pcloudcc_user_service_restart_sec | string is match('^[1-9][0-9]{0,4}$')
+      - pcloudcc_user_service_restart_sec | int <= 86400
+    fail_msg: Build jobs must be 1–1024 and restart seconds must be 1–86400.

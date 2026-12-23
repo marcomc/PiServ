@@ -13,6 +13,7 @@ class NotificationTests(unittest.TestCase):
     def setUp(self):
         source = TEMPLATE.read_text()
         for expression, value in {
+            "pcloudcc_login_command": '"/usr/local/bin/pcloudcc-login"',
             "pcloudcc_runtime_user": '"admin"',
             "pcloudcc_user_service_name": '"pcloudcc.service"',
             "pcloudcc_mount_root": '"/mnt/pcloud"',
@@ -46,6 +47,8 @@ class NotificationTests(unittest.TestCase):
             self.assertIsNone(module.query_status(1000, module.HEALTHY_PATTERN, after="bad1"))
             self.assertIn("--lines=+1", run.call_args.args[0])
             self.assertIn("--after-cursor=bad1", run.call_args.args[0])
+            run.return_value = subprocess.CompletedProcess([], 1, "", "")
+            self.assertIsNone(module.query_status(1000, module.HEALTHY_PATTERN, after="bad1"))
             run.return_value = subprocess.CompletedProcess([], 1, "", "permission denied")
             with self.assertRaises(subprocess.CalledProcessError):
                 module.query_status(1000, "[A-Z_]+")

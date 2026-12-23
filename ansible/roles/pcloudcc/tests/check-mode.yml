@@ -1,0 +1,166 @@
+---
+- name: Exercise pcloudcc service bootstrap in check mode
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_become: false
+    pcloudcc_manage_user_service: true
+    pcloudcc_v3_queue_reviewed: true
+    pcloudcc_runtime_user: testuser
+    pcloudcc_runtime_user_home: "{{ pcloudcc_test_fixture.path }}/v2"
+    pcloudcc_v3_home: "{{ pcloudcc_test_fixture.path }}/v3"
+    pcloudcc_build_jobs: 4
+    pcloudcc_user_service_restart_sec: 42
+    pcloudcc_mount_root: /mnt/pcloud
+  tasks:
+    - name: Require check mode
+      ansible.builtin.assert:
+        that: ansible_check_mode
+
+    - name: Create isolated fixture directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: pcloudcc-check-
+      register: pcloudcc_test_fixture
+      check_mode: false
+
+    - name: Test fresh and incomplete login states
+      block:
+        - name: Read the local fixture revision
+          ansible.builtin.command:
+            argv: [git, rev-parse, HEAD]
+            chdir: "{{ playbook_dir }}/../../../.."
+          register: pcloudcc_test_head
+          changed_when: false
+          check_mode: false
+
+        - name: Preview a fresh legacy source installation
+          ansible.builtin.include_role:
+            name: pcloudcc
+            tasks_from: source
+          vars:
+            pcloudcc_install_root: "{{ pcloudcc_test_fixture.path }}/legacy"
+            pcloudcc_source_dir: "{{ pcloudcc_test_fixture.path }}/legacy/source"
+            pcloudcc_repo_url: "{{ playbook_dir }}/../../../.."
+            pcloudcc_resolved_revision: "{{ pcloudcc_test_head.stdout }}"
+            pcloudcc_runtime_user: "{{ lookup('ansible.builtin.env', 'USER') }}"
+            pcloudcc_mount_root: "{{ pcloudcc_test_fixture.path }}/mount"
+
+        - name: Validate non-default build and service settings
+          ansible.builtin.include_role:
+            name: pcloudcc
+            tasks_from: validate-settings
+
+        - name: Verify the restart setting reaches both service units
+          ansible.builtin.assert:
+            that:
+              - "'RestartSec=42' in lookup('ansible.builtin.template', playbook_dir ~ '/../templates/pcloudcc.service.j2')"
+              - "'RestartSec=42' in lookup('ansible.builtin.template', playbook_dir ~ '/../templates/pcloud-cli.service.j2')"
+              - "(pcloudcc_v3_home ~ '/.pcloud/data.db') in lookup('ansible.builtin.template', playbook_dir ~ '/../templates/pcloud-cli.service.j2')"
+
+        - name: Reject an invalid restart interval
+          block:
+            - name: Validate a nonnumeric restart interval
+              ansible.builtin.include_role:
+                name: pcloudcc
+                tasks_from: validate-settings
+              vars:
+                pcloudcc_user_service_restart_sec: invalid
+
+            - name: Fail if invalid settings were accepted
+              ansible.builtin.fail:
+                msg: Invalid settings were unexpectedly accepted.
+          rescue:
+            - name: Verify settings validation rejected the interval
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name.endswith('Assert pcloudcc build and service settings are in range')
+
+        - name: Preview service setup before interactive login
+          ansible.builtin.include_role:
+            name: pcloudcc
+            tasks_from: user-service
+          vars:
+            pcloudcc_major_version: "{{ item }}"
+          loop: [2, 3]
+
+        - name: Create an incomplete v2 database directory
+          ansible.builtin.file:
+            path: "{{ pcloudcc_test_fixture.path }}/v2/.pcloud"
+            state: directory
+            mode: "0700"
+          check_mode: false
+
+        - name: Create a database without a saved token
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - -c
+              - >-
+                import sqlite3, sys;
+                db = sqlite3.connect(sys.argv[1]);
+                db.execute('CREATE TABLE setting (id TEXT, value TEXT)'); db.close()
+              - "{{ pcloudcc_test_fixture.path }}/v2/.pcloud/data.db"
+          changed_when: false
+          check_mode: false
+
+        - name: Reject an incomplete saved login
+          block:
+            - name: Preview service setup with an incomplete database
+              ansible.builtin.include_role:
+                name: pcloudcc
+                tasks_from: user-service
+              vars:
+                pcloudcc_major_version: 2
+
+            - name: Fail if incomplete login was accepted
+              ansible.builtin.fail:
+                msg: Incomplete login was unexpectedly accepted.
+          rescue:
+            - name: Verify the saved auth check rejected the fixture
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name == 'Verify saved auth exists without exposing its value'
+
+        - name: Add a synthetic saved token to the fixture
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - -c
+              - >-
+                import sqlite3, sys;
+                db = sqlite3.connect(sys.argv[1]);
+                db.execute("INSERT INTO setting VALUES ('auth', 'fixture')"); db.commit(); db.close()
+              - "{{ pcloudcc_test_fixture.path }}/v2/.pcloud/data.db"
+          changed_when: false
+          check_mode: false
+
+        - name: Create the isolated v3 fixture directory
+          ansible.builtin.file:
+            path: "{{ pcloudcc_test_fixture.path }}/v3/.pcloud"
+            state: directory
+            mode: "0700"
+          check_mode: false
+
+        - name: Copy the synthetic database to the v3 location
+          ansible.builtin.copy:
+            src: "{{ pcloudcc_test_fixture.path }}/v2/.pcloud/data.db"
+            dest: "{{ pcloudcc_test_fixture.path }}/v3/.pcloud/data.db"
+            remote_src: true
+            mode: "0600"
+          check_mode: false
+
+        - name: Preview service setup with saved auth and no installed unit
+          ansible.builtin.include_role:
+            name: pcloudcc
+            tasks_from: user-service
+          vars:
+            pcloudcc_major_version: "{{ item }}"
+          loop: [2, 3]
+      always:
+        - name: Remove isolated fixture directory
+          ansible.builtin.file:
+            path: "{{ pcloudcc_test_fixture.path }}"
+            state: absent
+          check_mode: false

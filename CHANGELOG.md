@@ -20,6 +20,9 @@ Planned minor release: 0.7.0 (provisional).
 
 ### pCloud
 
+- Resolve pCloud client versions from `latest` by default and support version
+  constraints and explicit pins for both client generations.
+
 - Add a periodic authentication failure notification with manual recovery
   instructions through the system mail transport.
 
@@ -36,6 +39,11 @@ Planned minor release: 0.7.0 (provisional).
   advertisements, route approvals, and Tailnet grants.
 - Preview firewall bootstrap in Ansible check mode on hosts without UFW, and
   identify incomplete existing installations before evaluating their policy.
+
+- Add selectable pcloudcc v2 and opt-in v3 release channels and version
+  selectors, with isolated v3 state and an interactive recovery helper.
+- Route authentication notifications through the helper and preserve the
+  legacy database with a private backup before clearing a rejected auth token.
 
 ## [0.6.0] - 2026-10-24
 

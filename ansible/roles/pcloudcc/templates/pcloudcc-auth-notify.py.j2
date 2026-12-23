@@ -41,8 +41,9 @@ def query_status(uid, pattern, after=None):
     if after:
         command.append(f"--after-cursor={after}")
     result = subprocess.run(command, capture_output=True, text=True, timeout=20)
-    # journalctl --grep returns 1 and prints this marker for no matches.
-    if result.returncode == 1 and result.stdout.strip() == "-- No entries --" and not result.stderr:
+    # JSON output may be empty when --grep finds no entries.
+    if (result.returncode == 1 and result.stdout.strip() in ("", "-- No entries --")
+            and not result.stderr):
         return None
     result.check_returncode()
     return latest_status(json.loads(line) for line in result.stdout.splitlines())
@@ -57,13 +58,9 @@ def notify():
         "pcloudcc reported BAD_LOGIN_TOKEN. The mount may be unavailable.",
         f"Connect as {USER} and run",
         "",
-        shlex.join(["systemctl", "--user", "stop", SERVICE]),
-        shlex.join(["pcloudcc", "-u", "PCLOUD_ACCOUNT_EMAIL", "-p", "-s", "-t", "-m", MOUNT]),
+        shlex.join([{{ pcloudcc_login_command | to_json }}]),
         "",
-        "Replace PCLOUD_ACCOUNT_EMAIL with your account email.",
-        "Complete the password and two-factor prompts. After confirming the",
-        "mount, stop the foreground client with Ctrl-C, then run",
-        shlex.join(["systemctl", "--user", "start", SERVICE]),
+        "The helper prompts for the password and any required two-factor code.",
         "",
         "Preserve ~/.pcloud and its cache. Do not unlink or reset the client.",
         "",

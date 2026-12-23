@@ -1,10 +1,9 @@
 ---
 pcloudcc_runtime_user: "{{ ansible_user | default(ansible_facts['user_id'] | default('root')) }}"
 pcloudcc_install_root: /opt/pcloudcc
-pcloudcc_source_dir: "{{ pcloudcc_install_root }}/console-client"
+pcloudcc_source_dir: "{{ pcloudcc_install_root }}/console-client-{{ pcloudcc_resolved_revision }}"
 pcloudcc_repo_url: "https://github.com/pcloudcom/console-client.git"
-pcloudcc_repo_version: "980d2cadf670f1b14642c7dbe015f95bd2306175"
-pcloudcc_version: "2.0.1"
+pcloudcc_version: "{{ pcloudcc_resolved_version }}"
 pcloudcc_repo_update: false
 pcloudcc_repo_force: false
 pcloudcc_mount_root: /mnt/pcloud
@@ -36,3 +35,12 @@ pcloudcc_apt_packages:
 
 pcloudcc_auth_notification_enabled: true
 pcloudcc_auth_notification_recipient: root
+
+# Select a client generation and release channel explicitly.
+pcloudcc_major_version: 2
+pcloudcc_release_channel: stable
+pcloudcc_release_version: latest
+pcloudcc_v3_sha256: ""
+pcloudcc_v3_home: "/var/lib/pcloud-cli/{{ pcloudcc_runtime_user }}"
+pcloudcc_login_command: /usr/local/bin/pcloudcc-login
+pcloudcc_v3_queue_reviewed: false

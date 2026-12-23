@@ -3,6 +3,33 @@
   hosts: piserv
   gather_facts: false
   tasks:
+    - name: Load pcloudcc runtime user facts
+      ansible.builtin.import_role:
+        name: pcloudcc
+        tasks_from: runtime-user
+
+    - name: Inspect installed pCloud user unit
+      ansible.builtin.stat:
+        path: "{{ pcloudcc_runtime_user_home }}/.config/systemd/user/{{ pcloudcc_user_service_name }}"
+      register: pcloudcc_notification_unit
+      become: true
+
+    - name: Read installed pCloud user unit
+      ansible.builtin.slurp:
+        src: "{{ pcloudcc_notification_unit.stat.path }}"
+      register: pcloudcc_notification_unit_content
+      when: pcloudcc_notification_unit.stat.exists
+      become: true
+
+    - name: Require notification settings to match the installed client
+      ansible.builtin.assert:
+        that:
+          - >-
+            ('/usr/bin/pcloud-cli' if pcloudcc_major_version | int == 3 else '/usr/local/bin/pcloudcc')
+            in (pcloudcc_notification_unit_content.content | b64decode)
+        fail_msg: Set pcloudcc_major_version to the installed client generation in inventory.
+      when: pcloudcc_notification_unit.stat.exists
+
     - name: Manage only pcloudcc authentication notifications
       ansible.builtin.import_role:
         name: pcloudcc

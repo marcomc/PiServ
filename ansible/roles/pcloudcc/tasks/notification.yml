@@ -7,12 +7,43 @@
       - pcloudcc_user_service_name is match('^[a-zA-Z0-9_.@-]+[.]service$')
       - pcloudcc_runtime_user is match('^[a-z_][a-z0-9_-]*$')
 
+- name: Verify installed v3 notification protocol
+  when:
+    - pcloudcc_auth_notification_enabled
+    - pcloudcc_major_version | int == 3
+    - >-
+      not (ansible_check_mode and pcloudcc_v3_before is defined
+           and (pcloudcc_v3_before.rc != 0
+                or pcloudcc_v3_before.stdout != pcloudcc_v3_release.name.split('_')[1]))
+  block:
+    - name: Read pcloud-cli package version
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/dpkg-query
+          - -W
+          - '-f=${Version}'
+          - pcloud-cli
+      register: pcloudcc_notification_version
+      changed_when: false
+      check_mode: false
+
+    - name: Require preview-06 for v3 notifications
+      ansible.builtin.assert:
+        that:
+          - pcloudcc_notification_version.stdout == '3.0.0~preview-06-1'
+        fail_msg: The installed v3 version has no verified notification protocol.
+
 - name: Configure pcloudcc authentication notifications
   when: pcloudcc_auth_notification_enabled
   block:
+    - name: Install interactive pCloud login helper
+      ansible.builtin.import_tasks: login-helper.yml
+
     - name: Install pcloudcc authentication notification helper
       ansible.builtin.template:
-        src: pcloudcc-auth-notify.py.j2
+        src: >-
+          {{ 'pcloudcc-v3-auth-notify.py.j2' if pcloudcc_major_version | int == 3
+             else 'pcloudcc-auth-notify.py.j2' }}
         dest: /usr/local/sbin/pcloudcc-auth-notify
         owner: root
         group: root
@@ -33,12 +64,19 @@
       register: pcloudcc_notification_units
 
     - name: Enable pcloudcc authentication notification timer
+      when: not ansible_check_mode or not pcloudcc_notification_units.changed
       ansible.builtin.systemd_service:
         name: pcloudcc-auth-notify.timer
         daemon_reload: "{{ pcloudcc_notification_units.changed }}"
         enabled: true
         state: started
       become: true
+
+    - name: Report pending notification timer activation in check mode
+      ansible.builtin.debug:
+        msg: The notification timer will be activated after installing its units.
+      changed_when: true
+      when: ansible_check_mode and pcloudcc_notification_units.changed
 
 - name: Remove disabled pcloudcc authentication notifications
   when: not pcloudcc_auth_notification_enabled

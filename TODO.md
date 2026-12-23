@@ -55,9 +55,10 @@
     isolated mount. Preserve the existing pcloudcc database, cache and queue
     until a migration plan is validated.
 - [ ] **Evaluate the pCloud console client v3**
-  - Assess the official ARM64 preview, authentication, service behavior and
-    compatibility with existing state in an isolated environment. Do not
-    point the preview at the production database or cache.
+  - Role support is implemented. Validate browser login, service and mount
+    behavior on ARM64 in the isolated state home. Plan queue migration separately
+    before switching production. Do not point the preview at the production
+    database or cache.
 
 - [ ] **Automate ASM246X USB 3 link recovery before mount**
   - Priority: **High**

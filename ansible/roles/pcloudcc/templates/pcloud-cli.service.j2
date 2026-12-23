@@ -1,0 +1,17 @@
+[Unit]
+Description=pCloud CLI FUSE mount
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists={{ pcloudcc_v3_home }}/.pcloud/data.db
+ConditionPathIsDirectory={{ pcloudcc_mount_root }}
+
+[Service]
+Type=simple
+Environment={{ ('HOME=' ~ pcloudcc_v3_home) | to_json }}
+ExecStart=/usr/bin/pcloud-cli start --foreground {{ pcloudcc_mount_root | quote }}
+ExecStop=/usr/bin/pcloud-cli stop
+Restart=on-failure
+RestartSec={{ pcloudcc_user_service_restart_sec | int }}
+
+[Install]
+WantedBy=default.target

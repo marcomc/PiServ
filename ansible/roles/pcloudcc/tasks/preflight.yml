@@ -1,0 +1,60 @@
+---
+- name: Inspect existing pCloud user service
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/systemctl
+      - --user
+      - show
+      - "{{ pcloudcc_user_service_name }}"
+      - -p
+      - ExecStart
+      - --value
+  become: true
+  become_user: "{{ pcloudcc_runtime_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "{{ pcloudcc_runtime_dir }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path={{ pcloudcc_runtime_dir }}/bus"
+  register: pcloudcc_preflight_exec
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Inspect pCloud user service activity
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/systemctl
+      - --user
+      - is-active
+      - "{{ pcloudcc_user_service_name }}"
+  become: true
+  become_user: "{{ pcloudcc_runtime_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "{{ pcloudcc_runtime_dir }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path={{ pcloudcc_runtime_dir }}/bus"
+  register: pcloudcc_preflight_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Inspect pCloud mount before installation
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/findmnt
+      - --mountpoint
+      - "{{ pcloudcc_mount_root }}"
+  register: pcloudcc_preflight_mount
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Require an explicit stop before switching a mounted client
+  ansible.builtin.assert:
+    that:
+      - >-
+        (pcloudcc_preflight_mount.rc != 0 and pcloudcc_preflight_active.stdout != 'active')
+        or (pcloudcc_preflight_active.stdout == 'active'
+            and ('pcloud-cli' if pcloudcc_major_version | int == 3 else 'pcloudcc')
+            in pcloudcc_preflight_exec.stdout)
+    fail_msg: >-
+      Stop the existing pCloud mount and verify its queue before switching
+      client generations. No client installation has been performed.

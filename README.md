@@ -248,12 +248,15 @@ Install the pCloud console client:
 ansible-playbook ansible/playbooks/pcloudcc-install.yml
 ```
 
-The pCloud playbook installs the source-built `pcloudcc` binary, applies the
-Debian 13 `arm64` build patch and CLI TOTP prompt patch, prepares
-`/mnt/pcloud`, and validates the installed client against the role's
-`pcloudcc_version` default. After manual `pcloudcc -p -s -t` login, it also
-hardens `~admin/.pcloud` and manages a credential-free user service for the
-mount. It does not perform pCloud credential login.
+The pCloud playbook defaults to the latest v2 source, applies the Debian 13
+`arm64` and CLI TOTP patches, and validates the installed version against the
+resolved source. Set `pcloudcc_release_version` to an exact version or a
+constraint such as `"2.1.x"` to control updates. V3 is opt in through
+`pcloudcc_major_version: 3` and the selected release channel. See the role
+README for supported selectors.
+
+The role prepares `/mnt/pcloud`, hardens the v2 state and can manage the user
+service after interactive login. The login helper is `pcloudcc-login`.
 
 Validate the pCloud mount before scheduled podcast work:
 
