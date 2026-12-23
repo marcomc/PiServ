@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Unmount only the pCloud FUSE filesystem at the configured path."""
+import os
+import subprocess
+
+MOUNT = {{ pcloudcc_mount_root | to_json }}
+
+def main():
+    result = subprocess.run(
+        ["/usr/bin/findmnt", "-rn", "--mountpoint", MOUNT, "-o", "SOURCE,FSTYPE"],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode == 1 and not result.stdout.strip():
+        return
+    fields = result.stdout.split()
+    if (result.returncode or len(fields) != 2 or fields[0] != "pCloud.fs"
+            or not fields[1].startswith("fuse")):
+        raise SystemExit("Refusing to unmount a filesystem not identified as pCloud")
+    os.execv("/usr/bin/fusermount", ["fusermount", "-u", MOUNT])
+
+
+if __name__ == "__main__":
+    main()

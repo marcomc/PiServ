@@ -65,3 +65,7 @@ piserv_external_storage_directories:
   - name: backups
     mode: "2770"
     other_permissions: "---"
+# Both clients share this application-facing mount, one at a time.
+pcloudcc_mount_root: /mnt/pcloud
+pcloudcc_switching_enabled: true
+pcloudcc_v3_queue_reviewed: true

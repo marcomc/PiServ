@@ -1,19 +1,20 @@
 ---
 pcloudcc_runtime_user: "{{ ansible_user | default(ansible_facts['user_id'] | default('root')) }}"
 pcloudcc_install_root: /opt/pcloudcc
-pcloudcc_source_dir: "{{ pcloudcc_install_root }}/console-client-{{ pcloudcc_resolved_revision }}"
+pcloudcc_source_dir: "{{ pcloudcc_install_root }}/console-client-{{ pcloudcc_resolved_revision | default('unresolved') }}"
 pcloudcc_repo_url: "https://github.com/pcloudcom/console-client.git"
-pcloudcc_version: "{{ pcloudcc_resolved_version }}"
+pcloudcc_version: "{{ pcloudcc_resolved_version | default('') }}"
 pcloudcc_repo_update: false
 pcloudcc_repo_force: false
 pcloudcc_mount_root: /mnt/pcloud
 pcloudcc_patch_files:
   - pcloudcc-debian13-arm64.patch
   - pcloudcc-cli-totp.patch
+  - pcloudcc-region.patch
 pcloudcc_force_rebuild: false
 pcloudcc_harden_credentials: true
 pcloudcc_manage_user_service: false
-pcloudcc_user_service_name: pcloudcc.service
+pcloudcc_user_service_name: "{{ 'pcloud-cli.service' if pcloudcc_major_version | int == 3 else 'pcloudcc.service' }}"
 pcloudcc_user_service_enabled: true
 pcloudcc_user_service_state: started
 pcloudcc_enable_linger: true
@@ -37,10 +38,16 @@ pcloudcc_auth_notification_enabled: true
 pcloudcc_auth_notification_recipient: root
 
 # Select a client generation and release channel explicitly.
-pcloudcc_major_version: 2
-pcloudcc_release_channel: stable
+pcloudcc_major_version: 3
+pcloudcc_region: eu
+pcloudcc_release_channel: "{{ 'preview' if pcloudcc_major_version | int == 3 else 'stable' }}"
 pcloudcc_release_version: latest
 pcloudcc_v3_sha256: ""
 pcloudcc_v3_home: "/var/lib/pcloud-cli/{{ pcloudcc_runtime_user }}"
 pcloudcc_login_command: /usr/local/bin/pcloudcc-login
 pcloudcc_v3_queue_reviewed: false
+pcloudcc_switching_enabled: false
+pcloudcc_switch_v2_release_version: latest
+pcloudcc_switch_state_file: >-
+  {{ pcloudcc_runtime_user_home | default('/home/' ~ pcloudcc_runtime_user) }}/.local/state/pcloudcc/selected-version
+pcloudcc_v3_previous_mount_roots: []

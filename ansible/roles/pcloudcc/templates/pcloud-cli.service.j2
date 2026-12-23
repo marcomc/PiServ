@@ -2,7 +2,7 @@
 Description=pCloud CLI FUSE mount
 After=network-online.target
 Wants=network-online.target
-ConditionPathExists={{ pcloudcc_v3_home }}/.pcloud/data.db
+ConditionPathExists={{ pcloudcc_v3_home }}/.pcloud-cli/data.db
 ConditionPathIsDirectory={{ pcloudcc_mount_root }}
 
 [Service]

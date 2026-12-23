@@ -54,11 +54,11 @@
   - Assess OAuth setup, FUSE behavior, VFS cache and write durability in an
     isolated mount. Preserve the existing pcloudcc database, cache and queue
     until a migration plan is validated.
-- [ ] **Evaluate the pCloud console client v3**
-  - Role support is implemented. Validate browser login, service and mount
-    behavior on ARM64 in the isolated state home. Plan queue migration separately
-    before switching production. Do not point the preview at the production
-    database or cache.
+- [ ] **Complete the pCloud console client v3 rollout**
+  - V3 preview is the role default and provides the shared mount on PiServ.
+    Plan legacy queue reconciliation separately. Preserve the legacy database
+    and cache.
+  - Revisit the release channel when upstream publishes stable v3.
 
 - [ ] **Automate ASM246X USB 3 link recovery before mount**
   - Priority: **High**

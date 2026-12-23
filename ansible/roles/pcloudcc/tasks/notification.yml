@@ -13,8 +13,8 @@
     - pcloudcc_major_version | int == 3
     - >-
       not (ansible_check_mode and pcloudcc_v3_before is defined
-           and (pcloudcc_v3_before.rc != 0
-                or pcloudcc_v3_before.stdout != pcloudcc_v3_release.name.split('_')[1]))
+           and (pcloudcc_v3_before.rc != 0 or pcloudcc_v3_release.tag != 'v3.0.0-preview-06'
+                or pcloudcc_v3_before.stdout != '3.0.0~preview-06-1'))
   block:
     - name: Read pcloud-cli package version
       ansible.builtin.command:
@@ -38,12 +38,14 @@
   block:
     - name: Install interactive pCloud login helper
       ansible.builtin.import_tasks: login-helper.yml
+      when: not pcloudcc_switching_enabled | bool
 
     - name: Install pcloudcc authentication notification helper
       ansible.builtin.template:
         src: >-
-          {{ 'pcloudcc-v3-auth-notify.py.j2' if pcloudcc_major_version | int == 3
-             else 'pcloudcc-auth-notify.py.j2' }}
+          {{ 'pcloudcc-notify-dispatch.py.j2' if pcloudcc_switching_enabled | bool
+             else ('pcloudcc-v3-auth-notify.py.j2' if pcloudcc_major_version | int == 3
+             else 'pcloudcc-auth-notify.py.j2') }}
         dest: /usr/local/sbin/pcloudcc-auth-notify
         owner: root
         group: root

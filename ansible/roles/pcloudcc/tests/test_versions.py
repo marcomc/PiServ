@@ -176,7 +176,7 @@ class LoginTests(unittest.TestCase):
         result = type("Result", (), {"returncode": 0, "stdout": json.dumps(
             {"MESSAGE": "Down: x| Up: y, status is BAD_LOGIN_TOKEN"})})()
         with patch.object(self.module.subprocess, "run", return_value=result), \
-                patch("builtins.input", return_value="REAUTHENTICATE"):
+                patch("builtins.input", return_value="y"):
             username, backup = self.module.prepare_legacy()
         self.assertEqual(username, "test@example.invalid")
         self.assertTrue(Path(backup).is_file())
@@ -219,6 +219,20 @@ class LoginTests(unittest.TestCase):
             db.execute("DELETE FROM setting WHERE id='auth'")
         self.assertFalse(self.module.has_saved_auth())
 
+    def test_failed_login_restores_original_password_row_state(self):
+        result = type("Result", (), {"returncode": 0, "stdout": json.dumps(
+            {"MESSAGE": "Down: x| Up: y, status is BAD_LOGIN_TOKEN"})})()
+        with patch.object(self.module.subprocess, "run", return_value=result), \
+                patch("builtins.input", return_value="y"):
+            _, backup = self.module.prepare_legacy()
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("INSERT INTO setting VALUES ('pass', 'temporary')")
+        self.module.restore_legacy_auth(backup)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM setting WHERE id='pass'").fetchone())
+            self.assertEqual(db.execute("SELECT value FROM setting WHERE id='auth'").fetchone(),
+                             ("old",))
+
     def test_ready_without_mount_is_failure(self):
         child = MagicMock()
         child.poll.side_effect = [None, 1, 1, 1]
@@ -229,6 +243,24 @@ class LoginTests(unittest.TestCase):
                 patch.object(self.module, "mounted", return_value=False):
             with self.assertRaises(RuntimeError):
                 self.module.legacy_login()
+
+    def test_v3_login_preserves_complete_url_on_narrow_terminal(self):
+        with patch.dict(self.module.os.environ, {"COLUMNS": "80"}):
+            env = self.module.v3_login_environment()
+        self.assertEqual(env["COLUMNS"], "4096")
+        self.assertEqual(env["HOME"], "/var/lib/pcloud-cli/admin")
+
+    def test_v3_auth_is_checked_in_its_own_database(self):
+        db = self.home / ".pcloud-cli/data.db"
+        self.assertFalse(self.module.has_saved_auth(db))
+        db.parent.mkdir()
+        with closing(sqlite3.connect(db)) as connection, connection:
+            connection.execute("CREATE TABLE setting (id TEXT PRIMARY KEY, value TEXT)")
+            connection.execute("INSERT INTO setting VALUES ('auth', '')")
+        self.assertFalse(self.module.has_saved_auth(db))
+        with closing(sqlite3.connect(db)) as connection, connection:
+            connection.execute("UPDATE setting SET value='test-token' WHERE id='auth'")
+        self.assertTrue(self.module.has_saved_auth(db))
 
 
 class V3NotificationTests(unittest.TestCase):

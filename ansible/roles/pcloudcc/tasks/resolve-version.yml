@@ -3,6 +3,7 @@
   ansible.builtin.assert:
     that:
       - pcloudcc_major_version | string in ['2', '3']
+      - pcloudcc_region in ['eu', 'us']
       - pcloudcc_release_channel in ['stable', 'preview']
       - pcloudcc_major_version | int != 2 or pcloudcc_release_channel == 'stable'
       - pcloudcc_release_version is string

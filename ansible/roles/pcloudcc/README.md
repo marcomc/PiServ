@@ -64,12 +64,15 @@ ansible-playbook --syntax-check tests/test.yml
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `pcloudcc_major_version` | `2` | Client generation, `2` or `3` |
-| `pcloudcc_release_channel` | `stable` | `stable` or `preview`; v2 supports stable only |
+| `pcloudcc_major_version` | `3` | Client generation, `2` or `3` |
+| `pcloudcc_release_channel` | `preview` for v3, `stable` for v2 | `stable` or `preview`; v2 supports stable only |
 | `pcloudcc_release_version` | `latest` | Version constraint, exact v3 tag, or full v2 commit SHA |
 | `pcloudcc_v3_sha256` | empty | Optional package checksum override |
 | `pcloudcc_v3_queue_reviewed` | `false` | Confirm queue disposition before enabling the v3 service |
 | `pcloudcc_v3_home` | `/var/lib/pcloud-cli/<user>` | Isolated v3 state home |
+| `pcloudcc_switching_enabled` | `false` | Install both clients and enable the shared-mount switch |
+| `pcloudcc_switch_v2_release_version` | `latest` | Legacy version selector when switching is enabled |
+| `pcloudcc_switch_state_file` | `~/.local/state/pcloudcc/selected-version` | Private runtime selection |
 | `pcloudcc_login_command` | `/usr/local/bin/pcloudcc-login` | Interactive recovery helper |
 | `pcloudcc_auth_notification_enabled` | `true` | Enable the journal monitor and timer |
 | `pcloudcc_auth_notification_recipient` | `root` | System mail recipient |
@@ -85,7 +88,7 @@ ansible-playbook --syntax-check tests/test.yml
 | `pcloudcc_force_rebuild` | `false` | Rebuild even when `pcloudcc` is installed |
 | `pcloudcc_harden_credentials` | `true` | Restrict the runtime user's `.pcloud` state tree |
 | `pcloudcc_manage_user_service` | `false` | Manage a user-scoped systemd service |
-| `pcloudcc_user_service_name` | `pcloudcc.service` | User service name |
+| `pcloudcc_user_service_name` | `pcloud-cli.service` for v3, `pcloudcc.service` for v2 | User service name |
 | `pcloudcc_user_service_enabled` | `true` | Enable the user service |
 | `pcloudcc_user_service_state` | `started` | Desired user service state |
 | `pcloudcc_enable_linger` | `true` | Enable linger for the runtime user |
@@ -128,8 +131,10 @@ Override the source checkout path:
 
 ## Behavior
 
-The default `latest` selects the highest version in the selected generation
-and channel. Set `pcloudcc_major_version` to `2` or `3` to select the client.
+The default client is v3 on the preview channel until a stable v3 release
+is selected explicitly. The default `latest` selects the highest version in
+the selected generation and channel. Set `pcloudcc_major_version` to `2`
+to select the legacy client and its stable channel.
 The selector stays within that generation. V3 preview releases require the
 `preview` channel.
 
@@ -191,21 +196,49 @@ backup and removes only the auth row when the last service status is
 `BAD_LOGIN_TOKEN` and the operator confirms replacement. Historical status
 cannot establish that the current token is still rejected. It refuses to clear auth when the evidence is missing or
 inconsistent. On a failed login the helper restores the old auth row if no new
-row was saved, leaving the service stopped for operator review. A hard crash
+row was saved and attempts to restore the previously active service. A hard crash
 may require inspecting the private backup.
 The helper never stores a password. Notifications use this helper for recovery.
 
-Example opt-in selection:
+Example isolated v3 trial:
 
 ```yaml
 pcloudcc_major_version: 3
 pcloudcc_release_channel: preview
 pcloudcc_release_version: latest
+pcloudcc_mount_root: /mnt/pcloud-v3-test
 pcloudcc_manage_user_service: false
 ```
 
 Persist the same selection in inventory for the notification-only playbook.
 Do not enable both generations on the same mount point.
+
+## Shared Mount Switching
+
+Set `pcloudcc_switching_enabled: true` with managed user services and v3 as
+the initial default. The role installs both clients and units. The selected
+version is preserved across deployments and reboots.
+
+```sh
+pcloudcc-switch --version 3
+pcloudcc-login --version 3
+```
+
+Switching to v2 requires `pcloudcc-switch --version 2 --allow-v2-queue`.
+This can replay old uploads, renames and deletions. The command requires
+saved credentials and restores the previous service if the mount fails.
+The login command without a version uses the saved selection. An explicit
+version stops the selected client, runs interactive login for the target,
+and enables the target after verifying its mount. A failed login attempts to
+restore the previously active service when saved authentication remains usable.
+To activate V2, acknowledge its pending queue explicitly.
+
+```sh
+pcloudcc-login --version 2 --allow-v2-queue
+```
+
+The switch never copies or removes either client's state. Review the legacy
+queue before explicitly allowing v2 to start.
 
 ## Task Layout
 

@@ -13,7 +13,8 @@
           {{ playbook_dir }}/../../scripts/remote/check-pcloudcc-health-remote.sh
           --mount-root {{ pcloudcc_health_mount_root | quote }}
           --target-subpath {{ pcloudcc_health_target_subpath | quote }}
-          --service-name {{ pcloudcc_health_service_name | quote }}
+          {{ '--either-client' if pcloudcc_switching_enabled | default(false) | bool
+             else '--service-name ' ~ (pcloudcc_health_service_name | quote) }}
       register: pcloudcc_health_check
       changed_when: false
 

@@ -13,11 +13,16 @@ argument_specs:
     options:
       pcloudcc_major_version:
         type: int
-        default: 2
+        default: 3
         description: Client generation to install, either 2 or 3.
+      pcloudcc_region:
+        type: str
+        default: eu
+        choices: [eu, us]
+        description: Data region for the legacy pcloudcc v2 client.
       pcloudcc_release_channel:
         type: str
-        default: stable
+        default: "{{ 'preview' if pcloudcc_major_version | int == 3 else 'stable' }}"
         choices: [stable, preview]
         description: Release channel. Version 2 supports stable only.
       pcloudcc_release_version:
@@ -35,6 +40,22 @@ argument_specs:
         type: bool
         default: false
         description: Confirm review of the legacy queue and selected v3 mount before service management.
+      pcloudcc_switching_enabled:
+        type: bool
+        default: false
+        description: Install both clients and commands for switching a shared mount.
+      pcloudcc_switch_v2_release_version:
+        type: str
+        default: latest
+        description: Version selector for the legacy client when switching is enabled.
+      pcloudcc_switch_state_file:
+        type: path
+        description: Private selection file under the runtime user's state directory.
+      pcloudcc_v3_previous_mount_roots:
+        type: list
+        elements: str
+        default: []
+        description: Previous v3 mount paths to check during initial mount recovery.
       pcloudcc_login_command:
         type: path
         default: /usr/local/bin/pcloudcc-login
@@ -91,7 +112,7 @@ argument_specs:
         description: Whether to manage a user-scoped systemd service for pcloudcc.
       pcloudcc_user_service_name:
         type: str
-        default: pcloudcc.service
+        default: "{{ 'pcloud-cli.service' if pcloudcc_major_version | int == 3 else 'pcloudcc.service' }}"
         description: Name of the user-scoped systemd service.
       pcloudcc_user_service_enabled:
         type: bool

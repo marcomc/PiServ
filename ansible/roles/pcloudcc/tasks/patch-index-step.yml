@@ -1,0 +1,29 @@
+---
+- name: Apply the next patch to the temporary index
+  ansible.builtin.command:
+    argv: [/usr/bin/git, apply, --cached, "{{ pcloudcc_install_root }}/{{ pcloudcc_patch_item }}"]
+    chdir: "{{ pcloudcc_source_dir }}"
+  environment:
+    GIT_INDEX_FILE: "{{ pcloudcc_patch_temp.path }}/index"
+    GIT_OBJECT_DIRECTORY: "{{ pcloudcc_patch_temp.path }}/objects"
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: "{{ pcloudcc_source_objects.stdout }}"
+  changed_when: false
+  check_mode: false
+
+- name: Compare the checkout with this patch prefix
+  ansible.builtin.command:
+    argv: [/usr/bin/git, diff, --quiet, --no-ext-diff, --]
+    chdir: "{{ pcloudcc_source_dir }}"
+  environment:
+    GIT_INDEX_FILE: "{{ pcloudcc_patch_temp.path }}/index"
+    GIT_OBJECT_DIRECTORY: "{{ pcloudcc_patch_temp.path }}/objects"
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: "{{ pcloudcc_source_objects.stdout }}"
+  register: pcloudcc_patch_prefix_diff
+  failed_when: pcloudcc_patch_prefix_diff.rc not in [0, 1]
+  changed_when: false
+  check_mode: false
+
+- name: Remember the matching patch prefix
+  ansible.builtin.set_fact:
+    pcloudcc_patch_prefix: "{{ pcloudcc_patch_index + 1 }}"
+  when: pcloudcc_patch_prefix_diff.rc == 0

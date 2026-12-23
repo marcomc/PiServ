@@ -101,9 +101,13 @@
       - >-
         (not ansible_check_mode and pcloudcc_v3_before.stdout == pcloudcc_v3_package_version.stdout)
         or (ansible_check_mode and pcloudcc_v3_before.rc == 0
-            and pcloudcc_v3_before.stdout == pcloudcc_v3_release.name.split('_')[1])
-        or (pcloudcc_v3_running.rc == 1 and pcloudcc_preflight_mount.rc != 0
-            and pcloudcc_preflight_active.stdout != 'active')
+            and pcloudcc_v3_release.tag == 'v3.0.0-preview-06'
+            and pcloudcc_v3_before.stdout == '3.0.0~preview-06-1')
+        or (pcloudcc_v3_running.rc == 1 and pcloudcc_preflight_active.stdout != 'active'
+            and (pcloudcc_preflight_mount.rc != 0
+                 or (pcloudcc_switching_enabled | bool and
+                     pcloudcc_legacy_active.stdout == 'active' and
+                     (pcloudcc_preflight_mount.stdout | trim).startswith('pCloud.fs fuse'))))
     fail_msg: Stop pcloud-cli and verify the mount before changing its package.
 
 - name: Inspect cached package in check mode

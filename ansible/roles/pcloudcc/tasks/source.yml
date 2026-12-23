@@ -80,64 +80,8 @@
       not ansible_check_mode or (pcloudcc_source_git_dir.stat.isdir | default(false)
       and not pcloudcc_git_checkout.changed and not pcloudcc_patch_copy.changed)
   block:
-    - name: Check whether pcloudcc source patches are already applied
-      ansible.builtin.command:
-        argv:
-          - /usr/bin/git
-          - apply
-          - --reverse
-          - --check
-          - "{{ pcloudcc_install_root }}/{{ pcloudcc_patch_file_item }}"
-      args:
-        chdir: "{{ pcloudcc_source_dir }}"
-      register: pcloudcc_patch_reverse_check
-      changed_when: false
-      failed_when: false
-      check_mode: false
-      loop: "{{ pcloudcc_patch_files }}"
-      loop_control:
-        loop_var: pcloudcc_patch_file_item
-
-    - name: Record unapplied pcloudcc source patches
-      ansible.builtin.set_fact:
-        pcloudcc_unapplied_patches: >-
-          {{ pcloudcc_patch_reverse_check.results
-             | rejectattr('rc', 'equalto', 0)
-             | list }}
-
-    - name: Validate and apply missing pcloudcc source patches
-      when: pcloudcc_unapplied_patches | length > 0
-      block:
-        - name: Check pcloudcc source patches apply cleanly
-          ansible.builtin.command:
-            argv:
-              - /usr/bin/git
-              - apply
-              - --check
-              - "{{ pcloudcc_install_root }}/{{ pcloudcc_patch_reverse_check_item.pcloudcc_patch_file_item }}"
-          args:
-            chdir: "{{ pcloudcc_source_dir }}"
-          changed_when: false
-          check_mode: false
-          loop: "{{ pcloudcc_unapplied_patches }}"
-          loop_control:
-            loop_var: pcloudcc_patch_reverse_check_item
-            label: "{{ pcloudcc_patch_reverse_check_item.pcloudcc_patch_file_item }}"
-
-        - name: Apply pcloudcc source patches
-          ansible.builtin.command:
-            argv:
-              - /usr/bin/git
-              - apply
-              - "{{ pcloudcc_install_root }}/{{ pcloudcc_patch_reverse_check_item.pcloudcc_patch_file_item }}"
-          args:
-            chdir: "{{ pcloudcc_source_dir }}"
-          register: pcloudcc_patch_apply
-          changed_when: true
-          loop: "{{ pcloudcc_unapplied_patches }}"
-          loop_control:
-            loop_var: pcloudcc_patch_reverse_check_item
-            label: "{{ pcloudcc_patch_reverse_check_item.pcloudcc_patch_file_item }}"
+    - name: Compare the checkout with each prefix of the patch series
+      ansible.builtin.import_tasks: patch-series.yml
 
 - name: Report pending patch validation in check mode
   ansible.builtin.debug:

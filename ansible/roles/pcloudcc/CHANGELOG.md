@@ -6,6 +6,7 @@ All notable changes for the pcloudcc Ansible role are documented here.
 
 ### Added
 
+- Default to the v3 preview client, with v2 available by explicit selection.
 - Added Galaxy-ready standalone role metadata.
 - Added argument specifications for role variables.
 - Derive the expected client version from the selected upstream source.

@@ -1,0 +1,108 @@
+---
+- name: Inspect the source object directory
+  ansible.builtin.command:
+    argv: [/usr/bin/git, rev-parse, --path-format=absolute, --git-path, objects]
+    chdir: "{{ pcloudcc_source_dir }}"
+  become: true
+  become_user: "{{ pcloudcc_runtime_user }}"
+  register: pcloudcc_source_objects
+  changed_when: false
+  check_mode: false
+
+- name: Compare ordered patches in a private temporary index
+  become: true
+  become_user: "{{ pcloudcc_runtime_user }}"
+  block:
+    - name: Create a private patch inspection directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: pcloudcc-patches-
+      register: pcloudcc_patch_temp
+      check_mode: false
+      changed_when: false
+
+    - name: Create a temporary object directory
+      ansible.builtin.file:
+        path: "{{ pcloudcc_patch_temp.path }}/objects"
+        state: directory
+        mode: "0700"
+      check_mode: false
+      changed_when: false
+
+    - name: Initialize the temporary index from HEAD
+      ansible.builtin.command:
+        argv: [/usr/bin/git, read-tree, HEAD]
+        chdir: "{{ pcloudcc_source_dir }}"
+      environment:
+        GIT_INDEX_FILE: "{{ pcloudcc_patch_temp.path }}/index"
+        GIT_OBJECT_DIRECTORY: "{{ pcloudcc_patch_temp.path }}/objects"
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: "{{ pcloudcc_source_objects.stdout }}"
+      check_mode: false
+      changed_when: false
+
+    - name: Compare the checkout with the unpatched source
+      ansible.builtin.command:
+        argv: [/usr/bin/git, diff, --quiet, --no-ext-diff, --]
+        chdir: "{{ pcloudcc_source_dir }}"
+      environment:
+        GIT_INDEX_FILE: "{{ pcloudcc_patch_temp.path }}/index"
+        GIT_OBJECT_DIRECTORY: "{{ pcloudcc_patch_temp.path }}/objects"
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: "{{ pcloudcc_source_objects.stdout }}"
+      register: pcloudcc_patch_base
+      failed_when: pcloudcc_patch_base.rc not in [0, 1]
+      changed_when: false
+      check_mode: false
+
+    - name: Initialize the matching patch prefix
+      ansible.builtin.set_fact:
+        pcloudcc_patch_prefix: "{{ 0 if pcloudcc_patch_base.rc == 0 else -1 }}"
+
+    - name: Compare each successive patch prefix
+      ansible.builtin.include_tasks: patch-index-step.yml
+      loop: "{{ pcloudcc_patch_files }}"
+      loop_control:
+        loop_var: pcloudcc_patch_item
+        index_var: pcloudcc_patch_index
+
+    - name: Reject unrelated or partially modified source
+      ansible.builtin.assert:
+        that:
+          - pcloudcc_patch_prefix | int >= 0
+        fail_msg: >-
+          The checkout does not match HEAD or an ordered prefix of the managed
+          patch series. Preserve and inspect its changes before proceeding.
+
+    - name: Record pending patch application
+      ansible.builtin.set_fact:
+        pcloudcc_patch_apply:
+          changed: "{{ pcloudcc_patch_prefix | int < pcloudcc_patch_files | length }}"
+
+    - name: Apply the remaining patches in order
+      ansible.builtin.include_tasks: patch-apply-step.yml
+      loop: "{{ pcloudcc_patch_files }}"
+      loop_control:
+        loop_var: pcloudcc_patch_item
+        index_var: pcloudcc_patch_index
+      when:
+        - not ansible_check_mode
+        - pcloudcc_patch_index | int >= pcloudcc_patch_prefix | int
+
+    - name: Verify the fully patched checkout
+      ansible.builtin.command:
+        argv: [/usr/bin/git, diff, --quiet, --no-ext-diff, --]
+        chdir: "{{ pcloudcc_source_dir }}"
+      environment:
+        GIT_INDEX_FILE: "{{ pcloudcc_patch_temp.path }}/index"
+        GIT_OBJECT_DIRECTORY: "{{ pcloudcc_patch_temp.path }}/objects"
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: "{{ pcloudcc_source_objects.stdout }}"
+      changed_when: false
+      check_mode: false
+      when: not ansible_check_mode
+  always:
+    - name: Remove the private patch inspection directory
+      ansible.builtin.file:
+        path: "{{ pcloudcc_patch_temp.path }}"
+        state: absent
+      check_mode: false
+      changed_when: false
+      when: pcloudcc_patch_temp.path is defined

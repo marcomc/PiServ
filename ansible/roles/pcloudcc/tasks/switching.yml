@@ -1,0 +1,197 @@
+---
+- name: Validate the switching state path
+  ansible.builtin.assert:
+    that:
+      - pcloudcc_switch_state_file == pcloudcc_runtime_user_home ~ '/.local/state/pcloudcc/selected-version'
+
+- name: Install the legacy client alongside v3
+  ansible.builtin.include_tasks: switch-legacy.yml
+  vars:
+    pcloudcc_major_version: 2
+    pcloudcc_release_channel: stable
+    pcloudcc_release_version: "{{ pcloudcc_switch_v2_release_version }}"
+    pcloudcc_user_service_name: pcloudcc.service
+
+- name: Inspect the selection directory
+  ansible.builtin.stat:
+    path: "{{ pcloudcc_switch_state_file | dirname }}"
+    follow: false
+  register: pcloudcc_switch_state_dir
+  become: true
+
+- name: Validate the existing selection directory
+  ansible.builtin.assert:
+    that:
+      - >-
+        not pcloudcc_switch_state_dir.stat.exists or
+        (pcloudcc_switch_state_dir.stat.isdir and not pcloudcc_switch_state_dir.stat.islnk and
+         pcloudcc_switch_state_dir.stat.pw_name == pcloudcc_runtime_user and
+         not pcloudcc_switch_state_dir.stat.wgrp and not pcloudcc_switch_state_dir.stat.woth)
+
+- name: Inspect the user unit directory before previewing
+  ansible.builtin.stat:
+    path: "{{ pcloudcc_runtime_user_home }}/.config/systemd/user"
+  register: pcloudcc_switch_unit_dir
+  become: true
+
+- name: Create the private selection directory
+  ansible.builtin.file:
+    path: "{{ pcloudcc_switch_state_file | dirname }}"
+    state: directory
+    owner: "{{ pcloudcc_runtime_user }}"
+    group: "{{ pcloudcc_runtime_user }}"
+    mode: "0700"
+  become: true
+
+- name: Inspect the saved selection
+  ansible.builtin.stat:
+    path: "{{ pcloudcc_switch_state_file }}"
+    follow: false
+  register: pcloudcc_switch_state
+  become: true
+
+- name: Validate the saved selection file
+  ansible.builtin.assert:
+    that:
+      - >-
+        not pcloudcc_switch_state.stat.exists or
+        (pcloudcc_switch_state.stat.isreg and not pcloudcc_switch_state.stat.islnk and
+         pcloudcc_switch_state.stat.pw_name == pcloudcc_runtime_user and
+         not pcloudcc_switch_state.stat.wgrp and not pcloudcc_switch_state.stat.woth)
+
+- name: Read the saved selection
+  ansible.builtin.slurp:
+    src: "{{ pcloudcc_switch_state_file }}"
+  register: pcloudcc_switch_selection
+  become: true
+  when: pcloudcc_switch_state.stat.exists
+
+- name: Select the initial or previously saved client
+  ansible.builtin.set_fact:
+    pcloudcc_selected_version: "{{ (pcloudcc_switch_selection.content | b64decode | trim) if pcloudcc_switch_state.stat.exists else '3' }}"
+
+- name: Validate the selected client
+  ansible.builtin.assert:
+    that:
+      - pcloudcc_selected_version | string in ['2', '3']
+      - pcloudcc_legacy_active.stdout != 'active' or pcloudcc_selected_version | int == 2
+      - pcloudcc_preflight_active.stdout != 'active' or pcloudcc_selected_version | int == 3
+    fail_msg: The active service disagrees with the saved client selection.
+
+- name: Initialize the selection
+  ansible.builtin.copy:
+    content: "3\n"
+    dest: "{{ pcloudcc_switch_state_file }}"
+    owner: "{{ pcloudcc_runtime_user }}"
+    group: "{{ pcloudcc_runtime_user }}"
+    mode: "0600"
+    force: false
+  become: true
+  when: not ansible_check_mode or pcloudcc_switch_state_dir.stat.exists
+
+- name: Report pending selection initialization in check mode
+  ansible.builtin.debug:
+    msg: The private selection will be initialized after its directory is created.
+  changed_when: true
+  when: ansible_check_mode and not pcloudcc_switch_state_dir.stat.exists
+
+- name: Create the user unit directory
+  ansible.builtin.file:
+    path: "{{ pcloudcc_runtime_user_home }}/.config/systemd/user"
+    state: directory
+    owner: "{{ pcloudcc_runtime_user }}"
+    group: "{{ pcloudcc_runtime_user }}"
+    mode: "0755"
+  become: true
+
+- name: Initialize unit change tracking
+  ansible.builtin.set_fact:
+    pcloudcc_switch_units_changed: false
+
+- name: Install both shared-mount units
+  ansible.builtin.include_tasks: switch-unit.yml
+  loop: [2, 3]
+  loop_control:
+    loop_var: pcloudcc_switch_version
+  vars:
+    pcloudcc_switch_unit: "{{ 'pcloudcc.service' if pcloudcc_switch_version | int == 2 else 'pcloud-cli.service' }}"
+
+- name: Create the helper directory
+  ansible.builtin.file:
+    path: /usr/local/libexec/pcloudcc
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Inspect the helper directory before previewing
+  ansible.builtin.stat:
+    path: /usr/local/libexec/pcloudcc
+  register: pcloudcc_switch_helper_dir
+  become: true
+
+- name: Install version-specific helpers
+  ansible.builtin.include_tasks: switch-helpers.yml
+  loop: [2, 3]
+  loop_control:
+    loop_var: pcloudcc_switch_version
+  vars:
+    pcloudcc_major_version: "{{ pcloudcc_switch_version }}"
+    pcloudcc_user_service_name: "{{ 'pcloudcc.service' if pcloudcc_switch_version | int == 2 else 'pcloud-cli.service' }}"
+  when: not ansible_check_mode or pcloudcc_switch_helper_dir.stat.isdir | default(false)
+
+- name: Report pending version-specific helpers in check mode
+  ansible.builtin.debug:
+    msg: Version-specific helpers will be installed after their directory is created.
+  changed_when: true
+  when: ansible_check_mode and not (pcloudcc_switch_helper_dir.stat.isdir | default(false))
+
+- name: Install the login dispatcher
+  ansible.builtin.template:
+    src: pcloudcc-login-dispatch.py.j2
+    dest: "{{ pcloudcc_login_command }}"
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Install the client switching command
+  ansible.builtin.template:
+    src: pcloudcc-switch.py.j2
+    dest: /usr/local/bin/pcloudcc-switch
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Reload user units
+  ansible.builtin.systemd_service:
+    scope: user
+    daemon_reload: true
+  become: true
+  become_user: "{{ pcloudcc_runtime_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "{{ pcloudcc_runtime_dir }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path={{ pcloudcc_runtime_dir }}/bus"
+  when:
+    - not ansible_check_mode
+    - pcloudcc_switch_units_changed | bool
+
+- name: Disable the unselected unit
+  ansible.builtin.systemd_service:
+    name: "{{ 'pcloudcc.service' if pcloudcc_selected_version | int == 3 else 'pcloud-cli.service' }}"
+    scope: user
+    enabled: false
+  become: true
+  become_user: "{{ pcloudcc_runtime_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "{{ pcloudcc_runtime_dir }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path={{ pcloudcc_runtime_dir }}/bus"
+  when: not ansible_check_mode
+
+- name: Configure and verify the selected service
+  ansible.builtin.include_tasks: user-service.yml
+  vars:
+    pcloudcc_major_version: "{{ pcloudcc_selected_version }}"
+    pcloudcc_user_service_name: "{{ 'pcloudcc.service' if pcloudcc_selected_version | int == 2 else 'pcloud-cli.service' }}"

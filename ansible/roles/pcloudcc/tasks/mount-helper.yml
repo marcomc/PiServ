@@ -1,0 +1,31 @@
+---
+- name: Inspect the pCloud helper directory
+  ansible.builtin.stat:
+    path: /usr/local/libexec/pcloudcc
+  register: pcloudcc_mount_helper_dir
+  become: true
+
+- name: Create the pCloud helper directory
+  ansible.builtin.file:
+    path: /usr/local/libexec/pcloudcc
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Install the guarded pCloud unmount helper
+  ansible.builtin.template:
+    src: pcloudcc-unmount.py.j2
+    dest: /usr/local/libexec/pcloudcc/unmount
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  when: not ansible_check_mode or pcloudcc_mount_helper_dir.stat.isdir | default(false)
+
+- name: Report pending unmount helper installation in check mode
+  ansible.builtin.debug:
+    msg: The guarded unmount helper will be installed after its directory is created.
+  changed_when: true
+  when: ansible_check_mode and not (pcloudcc_mount_helper_dir.stat.isdir | default(false))

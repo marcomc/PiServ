@@ -20,6 +20,12 @@ Planned minor release: 0.7.0 (provisional).
 
 ### pCloud
 
+- Add an optional shared-mount switch for v2 and v3, with a persistent
+  selection and exclusive service ownership.
+- Default to the v3 preview client while retaining the selectable v2 client
+  and isolated state for generation changes.
+- Validate the v3 state path and recover the initial default mount once when
+  the client has saved the requested mount path.
 - Resolve pCloud client versions from `latest` by default and support version
   constraints and explicit pins for both client generations.
 
@@ -40,7 +46,7 @@ Planned minor release: 0.7.0 (provisional).
 - Preview firewall bootstrap in Ansible check mode on hosts without UFW, and
   identify incomplete existing installations before evaluating their policy.
 
-- Add selectable pcloudcc v2 and opt-in v3 release channels and version
+- Add selectable pcloudcc v2 and v3 release channels and version
   selectors, with isolated v3 state and an interactive recovery helper.
 - Route authentication notifications through the helper and preserve the
   legacy database with a private backup before clearing a rejected auth token.

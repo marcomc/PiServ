@@ -2,7 +2,7 @@
 - name: Inspect saved pCloud auth database
   ansible.builtin.stat:
     path: >-
-      {{ pcloudcc_v3_home ~ '/.pcloud' if pcloudcc_major_version | int == 3
+      {{ pcloudcc_v3_home ~ '/.pcloud-cli' if pcloudcc_major_version | int == 3
          else pcloudcc_runtime_user_home ~ '/.pcloud' }}/data.db
   register: pcloudcc_saved_auth_db_stat
   when: pcloudcc_manage_user_service | bool
@@ -40,6 +40,23 @@
           {{ pcloudcc_runtime_user }} before enabling the service. See the
           role README for the bootstrap command.
 
+    - name: Read current user service activity
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/systemctl
+          - --user
+          - is-active
+          - "{{ pcloudcc_user_service_name }}"
+      become: true
+      become_user: "{{ pcloudcc_runtime_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "{{ pcloudcc_runtime_dir }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path={{ pcloudcc_runtime_dir }}/bus"
+      register: pcloudcc_current_active
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
     - name: Verify saved auth exists without exposing its value
       ansible.builtin.command:
         argv:
@@ -54,6 +71,8 @@
       become_user: "{{ pcloudcc_runtime_user }}"
       changed_when: false
       check_mode: false
+      # The engine may hold an exclusive database lock while running.
+      when: pcloudcc_current_active.stdout != 'active'
 
     - name: Inspect the installed pCloud user unit
       ansible.builtin.stat:
@@ -85,23 +104,6 @@
             XDG_RUNTIME_DIR: "{{ pcloudcc_runtime_dir }}"
             DBUS_SESSION_BUS_ADDRESS: "unix:path={{ pcloudcc_runtime_dir }}/bus"
           register: pcloudcc_current_exec
-          changed_when: false
-          failed_when: false
-          check_mode: false
-
-        - name: Read current user service activity
-          ansible.builtin.command:
-            argv:
-              - /usr/bin/systemctl
-              - --user
-              - is-active
-              - "{{ pcloudcc_user_service_name }}"
-          become: true
-          become_user: "{{ pcloudcc_runtime_user }}"
-          environment:
-            XDG_RUNTIME_DIR: "{{ pcloudcc_runtime_dir }}"
-            DBUS_SESSION_BUS_ADDRESS: "unix:path={{ pcloudcc_runtime_dir }}/bus"
-          register: pcloudcc_current_active
           changed_when: false
           failed_when: false
           check_mode: false
@@ -210,6 +212,82 @@
               delay: 2
               register: pcloudcc_service_ready
               until: pcloudcc_service_ready.rc == 0
+
+            - name: Observe the v3 mount after startup
+              ansible.builtin.command:
+                argv:
+                  - /usr/bin/python3
+                  - -c
+                  - >-
+                    import json, subprocess, sys;
+                    paths = [*sys.argv[1:3], *json.loads(sys.argv[3])];
+                    matches = [subprocess.run(['/usr/bin/findmnt', '-rn', '--mountpoint', p,
+                    '-o', 'FSTYPE'], capture_output=True, text=True).stdout.strip() for p in paths];
+                    print('expected' if matches[0].startswith('fuse') else
+                    'default' if any(m.startswith('fuse') for m in matches[1:]) else 'pending')
+                  - "{{ pcloudcc_mount_root }}"
+                  - "{{ pcloudcc_v3_home }}/pCloudDrive"
+                  - "{{ pcloudcc_v3_previous_mount_roots | to_json }}"
+              register: pcloudcc_v3_mount_location
+              changed_when: false
+              retries: 15
+              delay: 2
+              until: pcloudcc_v3_mount_location.stdout != 'pending'
+              when: pcloudcc_major_version | int == 3
+
+            - name: Recover the initial v3 default mount once
+              when:
+                - pcloudcc_major_version | int == 3
+                - pcloudcc_v3_mount_location.stdout == 'default'
+              block:
+                - name: Stop the v3 service at its initial default mount
+                  ansible.builtin.systemd_service:
+                    name: "{{ pcloudcc_user_service_name }}"
+                    scope: user
+                    state: stopped
+                  become: true
+                  become_user: "{{ pcloudcc_runtime_user }}"
+                  environment:
+                    XDG_RUNTIME_DIR: "{{ pcloudcc_runtime_dir }}"
+                    DBUS_SESSION_BUS_ADDRESS: "unix:path={{ pcloudcc_runtime_dir }}/bus"
+
+                - name: Verify the initial default mount was removed
+                  ansible.builtin.command:
+                    argv:
+                      - /usr/bin/findmnt
+                      - --mountpoint
+                      - "{{ item }}"
+                  loop: "{{ [pcloudcc_v3_home ~ '/pCloudDrive'] + pcloudcc_v3_previous_mount_roots }}"
+                  register: pcloudcc_v3_default_mount
+                  changed_when: false
+                  failed_when: pcloudcc_v3_default_mount.rc != 1
+
+                - name: Verify the requested v3 mount was saved before restarting
+                  ansible.builtin.command:
+                    argv:
+                      - /usr/bin/python3
+                      - -c
+                      - >-
+                        import sqlite3, sys; from pathlib import Path;
+                        db = sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True);
+                        row = db.execute("SELECT value FROM setting WHERE id='fsroot'").fetchone();
+                        sys.exit(0 if row and row[0] == sys.argv[2] else 1)
+                      - "{{ pcloudcc_saved_auth_db_stat.stat.path }}"
+                      - "{{ pcloudcc_mount_root }}"
+                  become: true
+                  become_user: "{{ pcloudcc_runtime_user }}"
+                  changed_when: false
+
+                - name: Restart v3 with the saved mount location
+                  ansible.builtin.systemd_service:
+                    name: "{{ pcloudcc_user_service_name }}"
+                    scope: user
+                    state: started
+                  become: true
+                  become_user: "{{ pcloudcc_runtime_user }}"
+                  environment:
+                    XDG_RUNTIME_DIR: "{{ pcloudcc_runtime_dir }}"
+                    DBUS_SESSION_BUS_ADDRESS: "unix:path={{ pcloudcc_runtime_dir }}/bus"
 
             - name: Validate pcloudcc mount is active
               ansible.builtin.command:

@@ -1,0 +1,56 @@
+---
+- name: Inspect client service activity
+  ansible.builtin.command:
+    argv: [/usr/bin/systemctl, --user, is-active, "{{ pcloudcc_switch_unit }}"]
+  become: true
+  become_user: "{{ pcloudcc_runtime_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "{{ pcloudcc_runtime_dir }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path={{ pcloudcc_runtime_dir }}/bus"
+  register: pcloudcc_switch_unit_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Preview the shared-mount unit
+  ansible.builtin.template:
+    src: "{{ 'pcloudcc.service.j2' if pcloudcc_switch_version | int == 2 else 'pcloud-cli.service.j2' }}"
+    dest: "{{ pcloudcc_runtime_user_home }}/.config/systemd/user/{{ pcloudcc_switch_unit }}"
+    owner: "{{ pcloudcc_runtime_user }}"
+    group: "{{ pcloudcc_runtime_user }}"
+    mode: "0644"
+  become: true
+  check_mode: true
+  register: pcloudcc_switch_unit_preview
+  when: not ansible_check_mode or pcloudcc_switch_unit_dir.stat.isdir | default(false)
+
+- name: Refuse to replace an active client unit
+  ansible.builtin.assert:
+    that:
+      - pcloudcc_switch_unit_active.stdout != 'active' or not pcloudcc_switch_unit_preview.changed
+    fail_msg: >-
+      Stop {{ pcloudcc_switch_unit }} and verify its mount before changing its unit.
+  when: not ansible_check_mode or pcloudcc_switch_unit_dir.stat.isdir | default(false)
+
+- name: Install the shared-mount unit
+  ansible.builtin.template:
+    src: "{{ 'pcloudcc.service.j2' if pcloudcc_switch_version | int == 2 else 'pcloud-cli.service.j2' }}"
+    dest: "{{ pcloudcc_runtime_user_home }}/.config/systemd/user/{{ pcloudcc_switch_unit }}"
+    owner: "{{ pcloudcc_runtime_user }}"
+    group: "{{ pcloudcc_runtime_user }}"
+    mode: "0644"
+  become: true
+  register: pcloudcc_switch_unit_install
+  when: not ansible_check_mode or pcloudcc_switch_unit_dir.stat.isdir | default(false)
+
+- name: Report pending shared-mount unit installation in check mode
+  ansible.builtin.debug:
+    msg: "{{ pcloudcc_switch_unit }} will be installed after the user unit directory is created."
+  changed_when: true
+  when: ansible_check_mode and not (pcloudcc_switch_unit_dir.stat.isdir | default(false))
+
+- name: Track changes to either client unit
+  ansible.builtin.set_fact:
+    pcloudcc_switch_units_changed: >-
+      {{ pcloudcc_switch_units_changed | bool or pcloudcc_switch_unit_install.changed
+         or (ansible_check_mode and not (pcloudcc_switch_unit_dir.stat.isdir | default(false))) }}

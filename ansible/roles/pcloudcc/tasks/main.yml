@@ -14,6 +14,9 @@
 - name: Check existing pCloud mount before installation
   ansible.builtin.import_tasks: preflight.yml
 
+- name: Install the guarded pCloud unmount helper
+  ansible.builtin.import_tasks: mount-helper.yml
+
 - name: Install legacy pcloudcc
   ansible.builtin.import_tasks: install-legacy.yml
   when: pcloudcc_major_version | int == 2
@@ -24,9 +27,15 @@
 
 - name: Install interactive pCloud login helper
   ansible.builtin.import_tasks: login-helper.yml
+  when: not pcloudcc_switching_enabled | bool
+
+- name: Install both clients and switching tools
+  ansible.builtin.import_tasks: switching.yml
+  when: pcloudcc_switching_enabled | bool
 
 - name: Configure pcloudcc user service
   ansible.builtin.import_tasks: user-service.yml
+  when: not pcloudcc_switching_enabled | bool
 
 - name: Configure pcloudcc authentication notifications
   ansible.builtin.import_tasks: notification.yml

@@ -1,0 +1,55 @@
+diff --git a/pCloudCC/lib/pclsync/Makefile b/pCloudCC/lib/pclsync/Makefile
+index c7f163c..504c04c 100644
+--- a/pCloudCC/lib/pclsync/Makefile
++++ b/pCloudCC/lib/pclsync/Makefile
+@@ -7,6 +7,10 @@ USESSL=mbed
+ #CFLAGS=-Wall -Wpointer-arith -O2 -g -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-function-declaration
+ CFLAGS=-Wall -Wpointer-arith -O2 -g -fno-stack-protector -fomit-frame-pointer -I../sqlite -DP_ELECTRON -fPIC -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-function-declaration
+ 
++ifeq ($(PCLOUDCC_REGION),us)
++CFLAGS += -DPCLOUDCC_US_REGION
++endif
++
+ #CFLAGS=-Wall -Wpointer-arith -O2 -g -fsanitize=address -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-function-declaration
+ #CFLAGS=-Wall -Wpointer-arith -O2 -g -fsanitize=address -I../sqlite -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-function-declaration
+ #CFLAGS=-Wall -Wpointer-arith -Os -g -I../sqlite -pg -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-function-declaration
+diff --git a/pCloudCC/lib/pclsync/psettings.h b/pCloudCC/lib/pclsync/psettings.h
+index 38ccb34..9f5ca76 100644
+--- a/pCloudCC/lib/pclsync/psettings.h
++++ b/pCloudCC/lib/pclsync/psettings.h
+@@ -40,17 +40,16 @@
+  #define PSYNC_API_PORT_SSL 8399
+  */
+ 
+-//#define PSYNC_API_HOST     "ebinapi71.pcloud.com"
+-//#define PSYNC_API_AHOST    "eapi71.pcloud.com"
+-
+-//#define PSYNC_API_HOST     "ebinapi69.pcloud.com"
+-//#define PSYNC_API_AHOST    "eapi69.pcloud.com"
+-
++#ifdef PCLOUDCC_US_REGION
++#define PSYNC_API_HOST     "binapi.pcloud.com"
++#define PSYNC_API_AHOST    "api.pcloud.com"
++#else
+ #define PSYNC_API_HOST     "bineapi.pcloud.com"
++#define PSYNC_API_AHOST    "eapi.pcloud.com"
++#endif
+ #define PSYNC_API_PORT     80
+ #define PSYNC_API_PORT_SSL 443
+ 
+-#define PSYNC_API_AHOST     "eapi.pcloud.com"
+ #define PSYNC_API_APORT     8398
+ #define PSYNC_API_APORT_SSL 8399
+ 
+@@ -252,7 +251,11 @@
+ #define PSYNC_MIN_LOCAL_FREE_SPACE ((uint64_t)2048*1024*1024)
+ #define PSYNC_P2P_SYNC_DEFAULT 1
+ #define PSYNC_AUTOSTARTFS_DEFAULT 1
++#ifdef PCLOUDCC_US_REGION
++#define PSYNC_LOCATIONID_DEFAULT 1
++#else
+ #define PSYNC_LOCATIONID_DEFAULT 2
++#endif
+ #define PSYNC_IGNORE_PATTERNS_DEFAULT ".DS_Store;\
+ .DS_Store?;\
+ .AppleDouble;\

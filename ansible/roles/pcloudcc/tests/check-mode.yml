@@ -8,6 +8,7 @@
     pcloudcc_manage_user_service: true
     pcloudcc_v3_queue_reviewed: true
     pcloudcc_runtime_user: testuser
+    pcloudcc_runtime_dir: /run/user/1000
     pcloudcc_runtime_user_home: "{{ pcloudcc_test_fixture.path }}/v2"
     pcloudcc_v3_home: "{{ pcloudcc_test_fixture.path }}/v3"
     pcloudcc_build_jobs: 4
@@ -47,6 +48,52 @@
             pcloudcc_runtime_user: "{{ lookup('ansible.builtin.env', 'USER') }}"
             pcloudcc_mount_root: "{{ pcloudcc_test_fixture.path }}/mount"
 
+        - name: Preview shared units with a missing user unit directory
+          ansible.builtin.include_role:
+            name: pcloudcc
+            tasks_from: switch-unit
+          vars:
+            pcloudcc_switch_unit_dir:
+              stat:
+                exists: false
+                isdir: false
+            pcloudcc_switch_unit: pcloud-cli.service
+            pcloudcc_switch_version: 3
+            pcloudcc_switch_units_changed: false
+
+        - name: Allow a legacy build while v3 owns the shared FUSE mount
+          ansible.builtin.include_role:
+            name: pcloudcc
+            tasks_from: assert-legacy-build-safe
+          vars:
+            pcloudcc_switching_enabled: true
+            pcloudcc_running: {rc: 1}
+            pcloudcc_legacy_active: {stdout: inactive}
+            pcloudcc_preflight_active: {stdout: active}
+            pcloudcc_preflight_mount: {rc: 0, stdout: "pCloud.fs fuse"}
+
+        - name: Reject a legacy build while the legacy client is active
+          block:
+            - name: Validate an active legacy client
+              ansible.builtin.include_role:
+                name: pcloudcc
+                tasks_from: assert-legacy-build-safe
+              vars:
+                pcloudcc_switching_enabled: true
+                pcloudcc_running: {rc: 1}
+                pcloudcc_legacy_active: {stdout: active}
+                pcloudcc_preflight_active: {stdout: inactive}
+                pcloudcc_preflight_mount: {rc: 0, stdout: "pCloud.fs fuse"}
+
+            - name: Fail if an active legacy client was accepted
+              ansible.builtin.fail:
+                msg: The build guard unexpectedly accepted an active legacy client.
+          rescue:
+            - name: Verify the build guard rejected the active client
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name.endswith('Assert the legacy client is stopped before rebuilding')
+
         - name: Validate non-default build and service settings
           ansible.builtin.include_role:
             name: pcloudcc
@@ -57,7 +104,7 @@
             that:
               - "'RestartSec=42' in lookup('ansible.builtin.template', playbook_dir ~ '/../templates/pcloudcc.service.j2')"
               - "'RestartSec=42' in lookup('ansible.builtin.template', playbook_dir ~ '/../templates/pcloud-cli.service.j2')"
-              - "(pcloudcc_v3_home ~ '/.pcloud/data.db') in lookup('ansible.builtin.template', playbook_dir ~ '/../templates/pcloud-cli.service.j2')"
+              - "(pcloudcc_v3_home ~ '/.pcloud-cli/data.db') in lookup('ansible.builtin.template', playbook_dir ~ '/../templates/pcloud-cli.service.j2')"
 
         - name: Reject an invalid restart interval
           block:
@@ -138,7 +185,7 @@
 
         - name: Create the isolated v3 fixture directory
           ansible.builtin.file:
-            path: "{{ pcloudcc_test_fixture.path }}/v3/.pcloud"
+            path: "{{ pcloudcc_test_fixture.path }}/v3/.pcloud-cli"
             state: directory
             mode: "0700"
           check_mode: false
@@ -146,7 +193,7 @@
         - name: Copy the synthetic database to the v3 location
           ansible.builtin.copy:
             src: "{{ pcloudcc_test_fixture.path }}/v2/.pcloud/data.db"
-            dest: "{{ pcloudcc_test_fixture.path }}/v3/.pcloud/data.db"
+            dest: "{{ pcloudcc_test_fixture.path }}/v3/.pcloud-cli/data.db"
             remote_src: true
             mode: "0600"
           check_mode: false

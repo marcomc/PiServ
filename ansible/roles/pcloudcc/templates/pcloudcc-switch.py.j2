@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Switch pCloud clients while preserving their separate local state."""
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import pwd
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+USER = {{ pcloudcc_runtime_user | to_json }}
+STATE = Path({{ pcloudcc_switch_state_file | to_json }})
+MOUNT = {{ pcloudcc_mount_root | to_json }}
+V3_HOME = Path({{ pcloudcc_v3_home | to_json }})
+UNITS = {"2": "pcloudcc.service", "3": "pcloud-cli.service"}
+
+
+class UnitTransitionTimeout(RuntimeError):
+    """A systemd job is still transitioning; starting another client is unsafe."""
+
+
+def command(*args, check=True, timeout=45):
+    return subprocess.run(args, check=check, capture_output=True, text=True, timeout=timeout)
+
+
+def systemctl(*args, check=True):
+    timeout = 300 if args[0] in ("start", "stop") else 45
+    try:
+        return command("/usr/bin/systemctl", "--user", *args, check=check, timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        if args[0] in ("start", "stop"):
+            deadline = time.monotonic() + 300
+            while time.monotonic() < deadline:
+                try:
+                    result = command("/usr/bin/systemctl", "--user", "show", args[-1],
+                                     "-p", "ActiveState", "--value", check=False)
+                    if result.returncode:
+                        raise UnitTransitionTimeout("Cannot establish systemd job state")
+                    state = result.stdout.strip()
+                except (OSError, subprocess.SubprocessError) as query_error:
+                    raise UnitTransitionTimeout("Cannot establish systemd job state") from query_error
+                if state in ("active", "inactive", "failed"):
+                    raise RuntimeError("The service command timed out; its job has settled") from error
+                time.sleep(2)
+            raise UnitTransitionTimeout("A systemd job is still in progress; inspect both units") from error
+        raise
+
+
+def active(version):
+    return systemctl("is-active", "--quiet", UNITS[version], check=False).returncode == 0
+
+
+def mount_type():
+    return command("/usr/bin/findmnt", "-rn", "--mountpoint", MOUNT, "-o", "FSTYPE",
+                   check=False).stdout.strip()
+
+
+def is_pcloud_mount():
+    result = command("/usr/bin/findmnt", "-rn", "--mountpoint", MOUNT,
+                     "-o", "SOURCE,FSTYPE", check=False)
+    fields = result.stdout.split()
+    return len(fields) == 2 and fields[0] == "pCloud.fs" and fields[1].startswith("fuse")
+
+
+def saved_auth(version):
+    db = (Path.home() / ".pcloud/data.db" if version == "2"
+          else V3_HOME / ".pcloud-cli/data.db")
+    if not db.is_file():
+        return False
+    with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=2) as connection:
+        return bool(connection.execute(
+            "SELECT 1 FROM setting WHERE id='auth' AND length(value)>0"
+        ).fetchone())
+
+
+def save_selection(version):
+    fd, name = tempfile.mkstemp(prefix=".selected-", dir=STATE.parent)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write(version + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, STATE)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def wait_unmounted():
+    for _ in range(15):
+        if not mount_type():
+            return
+        time.sleep(2)
+    raise RuntimeError("The shared mount is still present")
+
+
+def wait_mounted(version, since=None):
+    for _ in range(30):
+        if active(version) and mount_type().startswith("fuse"):
+            if not is_pcloud_mount():
+                raise RuntimeError("The shared mount is not pCloud")
+            if version == "3":
+                return
+            logs = command("/usr/bin/journalctl", "--user", "-u", UNITS[version],
+                           "--since", "@" + str(int(since or time.time())),
+                           "--no-pager", "-o", "cat", "--grep",
+                           r"^Down: .*, status is [A-Z_]+$", "-n", "1", check=False)
+            status = re.search(r", status is ([A-Z_]+)", logs.stdout)
+            if status and status.group(1) in {
+                    "READY", "UPLOADING", "DOWNLOADING", "DOWNLOADINGANDUPLOADING"}:
+                return
+            if status and status.group(1) in {"BAD_LOGIN_TOKEN", "BAD_LOGIN_DATA"}:
+                raise RuntimeError("The V2 client rejected its saved login")
+        time.sleep(2)
+    raise RuntimeError("The selected service did not provide the FUSE mount")
+
+
+def switch(version, allow_v2_queue):
+    old = STATE.read_text().strip()
+    if old not in UNITS:
+        raise RuntimeError("Invalid saved client selection")
+    other = "2" if old == "3" else "3"
+    if active(other):
+        raise RuntimeError("An unselected pCloud service is active; inspect it first")
+    if version == old and active(old) and is_pcloud_mount():
+        print("Selected client is already mounted.")
+        return
+    if version == "2" and not allow_v2_queue:
+        raise RuntimeError("V2 may replay pending operations; pass --allow-v2-queue to proceed")
+    if active(version) and version != old:
+        raise RuntimeError("The target service is already active")
+    mounted = mount_type()
+    was_active = active(old)
+    if mounted and (not was_active or not is_pcloud_mount()):
+        raise RuntimeError("The shared mount has an unknown owner")
+    if not saved_auth(version):
+        raise RuntimeError("The target client has no saved authentication")
+    try:
+        if was_active:
+            systemctl("stop", UNITS[old])
+        wait_unmounted()
+        systemctl("disable", UNITS[old])
+        started = time.time()
+        systemctl("start", UNITS[version])
+        wait_mounted(version, started)
+        systemctl("enable", UNITS[version])
+        save_selection(version)
+    except UnitTransitionTimeout:
+        raise
+    except BaseException:
+        systemctl("stop", UNITS[version], check=False)
+        wait_unmounted()
+        systemctl("disable", UNITS[version], check=False)
+        systemctl("enable", UNITS[old], check=False)
+        if was_active:
+            started = time.time()
+            systemctl("start", UNITS[old])
+            wait_mounted(old, started)
+        raise
+    print("Selected pCloud V" + version + " and verified the FUSE mount.")
+
+
+def login_switch(version, allow_v2_queue, login):
+    """Run interactive login under the caller's shared login/switch lock."""
+    old = STATE.read_text().strip()
+    if old not in UNITS:
+        raise RuntimeError("Invalid saved client selection")
+    other = "2" if old == "3" else "3"
+    if active(other):
+        raise RuntimeError("An unselected pCloud service is active; inspect it first")
+    if version != old and version == "2" and not allow_v2_queue:
+        raise RuntimeError("V2 may replay pending operations; pass --allow-v2-queue to proceed")
+    was_active = active(old)
+    mounted = mount_type()
+    if mounted and (not was_active or not is_pcloud_mount()):
+        raise RuntimeError("The shared mount has an unknown owner")
+    was_enabled = systemctl("is-enabled", "--quiet", UNITS[old], check=False).returncode == 0
+    try:
+        if was_active:
+            systemctl("stop", UNITS[old])
+        wait_unmounted()
+        if version != old:
+            systemctl("disable", UNITS[old])
+        started = time.time()
+        login()
+        wait_mounted(version, started)
+        systemctl("enable", UNITS[version])
+        save_selection(version)
+    except UnitTransitionTimeout:
+        raise
+    except BaseException:
+        try:
+            if active(version):
+                systemctl("stop", UNITS[version])
+            wait_unmounted()
+            if version != old:
+                systemctl("disable", UNITS[version], check=False)
+            if was_enabled:
+                systemctl("enable", UNITS[old])
+            if was_active:
+                if not saved_auth(old):
+                    raise RuntimeError("The previous client has no saved authentication")
+                started = time.time()
+                systemctl("start", UNITS[old])
+                wait_mounted(old, started)
+        except Exception as error:
+            print("Could not restore the previous service: " + str(error), file=sys.stderr)
+        raise
+    print("Selected pCloud V" + version + " and verified the FUSE mount.")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--version", choices=UNITS, required=True)
+    parser.add_argument("--allow-v2-queue", action="store_true")
+    args = parser.parse_args()
+    if os.getuid() != pwd.getpwnam(USER).pw_uid:
+        raise RuntimeError("Run as the configured pCloud user")
+    lock_dir = Path.home() / ".local/state/pcloudcc-login"
+    lock_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    st = lock_dir.lstat()
+    if lock_dir.is_symlink() or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise RuntimeError("Login state directory must be private")
+    fd = os.open(lock_dir / "login.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("Another pCloud login or switch is in progress") from None
+        switch(args.version, args.allow_v2_queue)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, OSError, sqlite3.Error, subprocess.SubprocessError) as error:
+        raise SystemExit(str(error)) from error
