@@ -1,0 +1,24 @@
+---
+- name: Verify Spark routing in Hermes playbooks
+  hosts: localhost
+  gather_facts: false
+  vars:
+    agent_play: >-
+      {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../playbooks/hermes-agent.yml') | from_yaml) | first }}
+    rotation_play: >-
+      {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../playbooks/hermes-dashboard-credential-rotation.yml') | from_yaml) | first }}
+    agent_vars: "{{ (agent_play.roles | selectattr('role', 'equalto', 'hermes_agent') | first).vars }}"
+  tasks:
+    - name: Verify fallback uses the provider ID and interactive selection has an alias
+      ansible.builtin.assert:
+        that:
+          - item.config.hermes_agent_fallback_providers[0].provider == 'openai-codex'
+          - item.config.hermes_agent_fallback_providers[0].model == 'gpt-5.3-codex-spark'
+          - item.config.hermes_agent_reasoning_overrides['gpt-5.3-codex-spark'] == 'low'
+          - item.config.hermes_agent_model_aliases['codex-5.3-spark'].provider == 'openai-codex'
+          - item.config.hermes_agent_model_aliases['codex-5.3-spark'].model == 'gpt-5.3-codex-spark'
+      loop:
+        - {name: agent, config: "{{ agent_vars }}"}
+        - {name: rotation, config: "{{ rotation_play.vars }}"}
+      loop_control:
+        label: "{{ item.name }}"

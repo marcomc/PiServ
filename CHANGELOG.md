@@ -65,6 +65,11 @@ Planned minor release: 0.7.0 (provisional).
 - Route authentication notifications through the helper and preserve the
   legacy database with a private backup before clearing a rejected auth token.
 
+### Hermes Agent
+
+- Add an interactive Spark model alias while retaining the canonical provider
+  model ID for fallback and reasoning settings.
+
 ### Hermes Desktop
 
 - Advanced the locked Hermes revision to Desktop backend contract 6 and

@@ -80,9 +80,11 @@ task-complexity routing, and keeps the vision toolset disabled.
 ## Model Selection and Escalation
 
 The Ansible deployment configures `gpt-5.6-luna` as the default model and uses
-`gpt-5.3-codex-spark`, `gpt-5.6-terra`, then `gpt-5.6-sol`, only after a Luna
-provider failure (for example, rate limit, overload, connection failure, or
-authentication failure). This failure fallback does not classify task
+`gpt-5.3-codex-spark`, `gpt-5.6-terra`, then `gpt-5.6-sol`, only after a
+Luna provider failure (for example, rate limit, overload, connection failure, or
+authentication failure). The `codex-5.3-spark` alias maps to
+`gpt-5.3-codex-spark` for interactive model selection. The fallback chain uses
+the canonical model ID directly. This failure fallback does not classify task
 complexity. Spark is text-only and uses its separate ChatGPT Pro preview
 allowance; an image request must continue to a vision-capable fallback.
 
@@ -97,6 +99,7 @@ session, select one of these configured aliases:
 ```text
 /model terra
 /model sol
+/model codex-5.3-spark
 ```
 
 These changes apply only to the current session. Use `--global` only for a
