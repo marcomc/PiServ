@@ -63,6 +63,14 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
   declare expected runtime registrations explicitly and guard live probes in
   check mode when the service is absent; validate both fresh and converged
   check-mode paths.
+- For fresh-host Ansible check mode, report pending bootstrap prerequisites
+  without executing dependent tasks; reject inconsistent partial installations
+  and state what the preview cannot verify. Exercise fresh and converged paths.
+- Before firewall changes, reject stale exclusions and compare every excluded
+  network with every effective allow prefix in both containment directions.
+  Test subnet and supernet overlaps before mutation.
+- Resolve VLAN ancestry from the complete link inventory before filtering by
+  address family. Test unnumbered and IPv6-only parent links.
 - When a restricted Hermes deployment uses a deny-list, inspect the complete
   live tool catalog after upstream updates and assert every non-approved
   toolset is disabled; new upstream toolsets can otherwise become active by
@@ -161,6 +169,12 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
   path before mutation. Authenticate parent containment and inode identity,
   publish atomically, and prove the eventual service identity has the required
   access before enabling scheduled consumption.
+
+- Before restricting discovery, compare the configured interface with the live
+  link and address and verify that the link is up and belongs to the intended
+  network, using current host state and inventory; a name alone is insufficient.
+  Within an authorized deployment, check host service registration and
+  resolution from an intended client.
 
 ## pCloud / FUSE Rules
 
