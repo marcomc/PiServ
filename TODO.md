@@ -2,6 +2,20 @@
 
 ## Current
 
+- [ ] **Configure RaiPlaySound CLI favourites file on PiServ**
+  - Upstream: [RaiPlaySound CLI](https://github.com/marcomc/raiplaysound-cli)
+    tracks configurable favourites-file support in its `TODO.md`.
+  - Prerequisite and order:
+    1. Wait until the configurable plain-text favourites-file feature is
+       officially published in a released version of `raiplaysound-cli`.
+    2. Only after that release is available, pin and install that released
+       version in PiServ's Ansible configuration.
+    3. Configure the favourites-file path under the pCloud podcast library;
+       do not deploy or configure this path before the upstream release.
+  - Acceptance:
+    - Verify the configured file is readable through the healthy pCloud mount.
+    - Verify the later scheduled or manual sync consumes the file's favourites.
+
 - [ ] **Validate automatic total-internet-outage recovery**
   - Assessment: PiServ's watchdog is configured to recover its locally
     configured NetworkManager profile and to request a cold reboot after 15
