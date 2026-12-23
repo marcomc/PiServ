@@ -1,5 +1,6 @@
 """Tests for the pCloud shared-mount switch."""
 import pathlib
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -16,7 +17,12 @@ class SwitchTests(unittest.TestCase):
             "pcloudcc_runtime_user | to_json": "admin",
             "pcloudcc_switch_state_file | to_json": str(directory / "selected"),
             "pcloudcc_mount_root | to_json": "/mnt/pcloud",
-            "pcloudcc_v3_home | to_json": "/var/lib/pcloud-cli/admin",
+            "pcloudcc_v3_home | to_json": str(directory / "v3"),
+        }, directory)
+        self.helper = load_template("pcloudcc-v3-mount.py.j2", {
+            "pcloudcc_v3_home | to_json": str(directory / "v3"),
+            "pcloudcc_mount_root | to_json": "/mnt/pcloud",
+            "pcloudcc_v3_previous_mount_roots | to_json": [str(directory / "old-mount")],
         }, directory)
         self.module.STATE.write_text("3\n")
         mount_check = patch.object(self.module, "is_pcloud_mount", return_value=True)
@@ -125,6 +131,63 @@ class SwitchTests(unittest.TestCase):
             with self.assertRaises(self.module.UnitTransitionTimeout):
                 self.module.switch("2", True)
             self.assertEqual(ctl.call_count, 1)
+
+    def create_v3_settings(self, fsroot):
+        directory = self.module.V3_HOME / ".pcloud-cli"
+        directory.mkdir(parents=True)
+        with sqlite3.connect(directory / "data.db") as db:
+            db.execute("CREATE TABLE setting (id TEXT, value TEXT)")
+            db.execute("INSERT INTO setting VALUES ('fsroot', ?)", (fsroot,))
+
+    def test_initial_v3_mount_restarts_only_after_saved_root_is_verified(self):
+        self.create_v3_settings(self.module.MOUNT)
+        with patch.object(self.helper, "identity", side_effect=[["pCloud.fs", "fuse"], [], []]), \
+                patch.object(self.module, "systemctl") as ctl:
+            self.assertTrue(self.helper.recover("pcloud-cli.service", ctl))
+            self.assertEqual(ctl.call_args_list, [
+                unittest.mock.call("stop", "pcloud-cli.service"),
+                unittest.mock.call("start", "pcloud-cli.service"),
+            ])
+
+    def test_initial_v3_mount_rejects_unsaved_root(self):
+        self.create_v3_settings("/unexpected")
+        with patch.object(self.helper, "identity", side_effect=[["pCloud.fs", "fuse"], [], []]), \
+                patch.object(self.module, "systemctl") as ctl:
+            with self.assertRaisesRegex(RuntimeError, "has not saved"):
+                self.helper.recover("pcloud-cli.service", ctl)
+            ctl.assert_called_once_with("stop", "pcloud-cli.service")
+
+    def test_initial_v3_mount_never_stops_for_foreign_mount(self):
+        with patch.object(self.helper, "identity", return_value=["other.fs", "fuse"]), \
+                patch.object(self.module, "systemctl") as ctl:
+            self.assertFalse(self.helper.recover("pcloud-cli.service", ctl))
+            ctl.assert_not_called()
+
+    def test_initial_v3_mount_still_present_prevents_restart(self):
+        with patch.object(self.helper, "identity", return_value=["pCloud.fs", "fuse"]), \
+                patch.object(self.module, "systemctl") as ctl:
+            with self.assertRaises(self.helper.MountRecoveryUnsettled):
+                self.helper.recover("pcloud-cli.service", ctl)
+            ctl.assert_called_once_with("stop", "pcloud-cli.service")
+
+    def test_switch_does_not_roll_back_an_unsettled_recovery(self):
+        def unsettled(*_):
+            raise self.helper.MountRecoveryUnsettled("still mounted")
+
+        helper = {"recover": unsettled,
+                  "MountRecoveryUnsettled": self.helper.MountRecoveryUnsettled}
+        with patch.object(self.module.runpy, "run_path", return_value=helper):
+            with self.assertRaises(self.module.UnitTransitionTimeout):
+                self.module.recover_initial_v3_mount()
+
+    def test_wait_mounted_attempts_initial_v3_recovery_once(self):
+        with patch.object(self.module, "active", return_value=True), \
+                patch.object(self.module, "mount_type", return_value=""), \
+                patch.object(self.module, "recover_initial_v3_mount", return_value=True) as recover, \
+                patch.object(self.module.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "did not provide"):
+                self.module.wait_mounted("3")
+            recover.assert_called_once_with()
 
     def test_unmount_rejects_foreign_filesystem(self):
         helper = load_template("pcloudcc-unmount.py.j2", {

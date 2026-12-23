@@ -24,6 +24,10 @@ MOUNT = {{ pcloudcc_mount_root | to_json }}
 V3_HOME = {{ pcloudcc_v3_home | to_json }}
 
 
+class MountRecoveryUnsettled(RuntimeError):
+    """A previous mount remains after stopping the service."""
+
+
 def run(args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
@@ -141,6 +145,22 @@ def v3_login_environment():
     return dict(os.environ, HOME=V3_HOME, COLUMNS="4096")
 
 
+def v3_mount_helper():
+    return runpy.run_path("/usr/local/libexec/pcloudcc/v3-mount.py")
+
+
+def recover_initial_v3_mount():
+    helper = v3_mount_helper()
+
+    def transition(action, service):
+        run(["systemctl", "--user", action, service], timeout=300)
+
+    try:
+        return helper["recover"](SERVICE, transition)
+    except helper["MountRecoveryUnsettled"] as error:
+        raise MountRecoveryUnsettled(str(error)) from error
+
+
 def legacy_login():
     username, backup = prepare_legacy()
     child = None
@@ -216,12 +236,21 @@ def login_client(coordinated=False):
         return
     if loaded:
         run(["systemctl", "--user", "start", SERVICE], timeout=300)
+        recovered = False
         for _ in range(60):
             if mounted() and subprocess.run(
                     ["systemctl", "--user", "is-active", "--quiet", SERVICE],
                     check=False, timeout=15).returncode == 0:
+                if MAJOR == 3:
+                    fields = v3_mount_helper()["identity"](MOUNT)
+                    if len(fields) != 2 or fields[0] != "pCloud.fs" or not fields[1].startswith("fuse"):
+                        raise RuntimeError("The requested mount is not pCloud")
                 print("pCloud service started and mount is present.")
                 return
+            if MAJOR == 3 and not recovered and not mounted() and subprocess.run(
+                    ["systemctl", "--user", "is-active", "--quiet", SERVICE],
+                    check=False, timeout=15).returncode == 0:
+                recovered = recover_initial_v3_mount()
             time.sleep(1)
         raise RuntimeError("Service started but mount was not verified; inspect its journal")
     print("Login completed. No matching managed user service was restarted.")
@@ -251,7 +280,7 @@ def main():
         try:
             login_client()
         except BaseException as error:
-            if isinstance(error, subprocess.TimeoutExpired):
+            if isinstance(error, (subprocess.TimeoutExpired, MountRecoveryUnsettled)):
                 print("A systemd job may still be running; inspect the service before retrying",
                       file=sys.stderr)
             elif was_active:

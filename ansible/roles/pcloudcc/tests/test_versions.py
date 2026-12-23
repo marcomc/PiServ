@@ -182,6 +182,38 @@ class LoginTests(unittest.TestCase):
             login.assert_called_once()
             run.assert_not_called()
 
+    def test_standalone_v3_login_recovers_initial_mount_once(self):
+        helper = {"identity": lambda _: ["pCloud.fs", "fuse"]}
+        with patch.object(self.module, "MAJOR", 3), \
+                patch.object(self.module, "service_matches", return_value=True), \
+                patch.object(self.module, "mounted", side_effect=[False, False, False, True]), \
+                patch.object(self.module, "client_running", return_value=False), \
+                patch.object(self.module.os.path, "lexists", return_value=False), \
+                patch.object(self.module, "has_saved_auth", return_value=True), \
+                patch.object(self.module, "run"), \
+                patch.object(self.module, "recover_initial_v3_mount", return_value=True) as recover, \
+                patch.object(self.module, "v3_mount_helper", return_value=helper), \
+                patch.object(self.module.subprocess, "run") as query, \
+                patch.object(self.module.time, "sleep"):
+            query.return_value.returncode = 0
+            self.module.login_client()
+            recover.assert_called_once_with()
+
+    def test_standalone_v3_login_rejects_foreign_mount(self):
+        with patch.object(self.module, "MAJOR", 3), \
+                patch.object(self.module, "service_matches", return_value=True), \
+                patch.object(self.module, "mounted", side_effect=[False, True]), \
+                patch.object(self.module, "client_running", return_value=False), \
+                patch.object(self.module.os.path, "lexists", return_value=False), \
+                patch.object(self.module, "has_saved_auth", return_value=True), \
+                patch.object(self.module, "run"), \
+                patch.object(self.module, "v3_mount_helper",
+                             return_value={"identity": lambda _: ["other.fs", "fuse"]}), \
+                patch.object(self.module.subprocess, "run") as query:
+            query.return_value.returncode = 0
+            with self.assertRaisesRegex(RuntimeError, "not pCloud"):
+                self.module.login_client()
+
     def test_rejected_token_backup_and_narrow_restore(self):
         result = type("Result", (), {"returncode": 0, "stdout": json.dumps(
             {"MESSAGE": "Down: x| Up: y, status is BAD_LOGIN_TOKEN"})})()

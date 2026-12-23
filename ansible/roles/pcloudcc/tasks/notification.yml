@@ -36,6 +36,9 @@
 - name: Configure pcloudcc authentication notifications
   when: pcloudcc_auth_notification_enabled
   block:
+    - name: Install the guarded pCloud unmount dependency
+      ansible.builtin.import_tasks: mount-helper.yml
+
     - name: Install interactive pCloud login helper
       ansible.builtin.import_tasks: login-helper.yml
       when: not pcloudcc_switching_enabled | bool

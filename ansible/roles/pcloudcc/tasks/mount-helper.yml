@@ -24,6 +24,16 @@
   become: true
   when: not ansible_check_mode or pcloudcc_mount_helper_dir.stat.isdir | default(false)
 
+- name: Install the guarded V3 initial-mount recovery module
+  ansible.builtin.template:
+    src: pcloudcc-v3-mount.py.j2
+    dest: /usr/local/libexec/pcloudcc/v3-mount.py
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  when: not ansible_check_mode or pcloudcc_mount_helper_dir.stat.isdir | default(false)
+
 - name: Report pending unmount helper installation in check mode
   ansible.builtin.debug:
     msg: The guarded unmount helper will be installed after its directory is created.

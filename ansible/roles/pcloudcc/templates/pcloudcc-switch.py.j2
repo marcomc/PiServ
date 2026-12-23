@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import runpy
 import sqlite3
 import subprocess
 import sys
@@ -59,11 +60,25 @@ def mount_type():
                    check=False).stdout.strip()
 
 
-def is_pcloud_mount():
-    result = command("/usr/bin/findmnt", "-rn", "--mountpoint", MOUNT,
+def mount_identity(path):
+    result = command("/usr/bin/findmnt", "-rn", "--mountpoint", str(path),
                      "-o", "SOURCE,FSTYPE", check=False)
-    fields = result.stdout.split()
+    if result.returncode not in (0, 1):
+        raise RuntimeError("Cannot establish mount identity")
+    return result.stdout.split()
+
+
+def is_pcloud_mount(path=MOUNT):
+    fields = mount_identity(path)
     return len(fields) == 2 and fields[0] == "pCloud.fs" and fields[1].startswith("fuse")
+
+
+def recover_initial_v3_mount():
+    helper = runpy.run_path("/usr/local/libexec/pcloudcc/v3-mount.py")
+    try:
+        return helper["recover"](UNITS["3"], systemctl)
+    except helper["MountRecoveryUnsettled"] as error:
+        raise UnitTransitionTimeout(str(error)) from error
 
 
 def saved_auth(version):
@@ -99,6 +114,7 @@ def wait_unmounted():
 
 
 def wait_mounted(version, since=None):
+    recovered = False
     for _ in range(30):
         if active(version) and mount_type().startswith("fuse"):
             if not is_pcloud_mount():
@@ -115,6 +131,8 @@ def wait_mounted(version, since=None):
                 return
             if status and status.group(1) in {"BAD_LOGIN_TOKEN", "BAD_LOGIN_DATA"}:
                 raise RuntimeError("The V2 client rejected its saved login")
+        if version == "3" and not recovered and active(version) and not mount_type():
+            recovered = recover_initial_v3_mount()
         time.sleep(2)
     raise RuntimeError("The selected service did not provide the FUSE mount")
 

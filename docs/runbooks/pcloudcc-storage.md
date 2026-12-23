@@ -404,6 +404,11 @@ service and verifies the FUSE mount. It restores the previous service when
 the new mount fails. The V2 client currently has a rejected login, so its
 fallback remains unavailable until authentication is repaired.
 
+If V3 initially mounts at its previous location, switching and interactive
+login each allow one restart after verifying the pCloud mount was removed
+and the saved `fsroot` matches the requested path. An unrelated filesystem
+at a previous location is left untouched.
+
 Starting V2 may replay pending uploads, renames and deletions. Only after
 reviewing that queue, use
 
