@@ -224,16 +224,6 @@
           The parent of putio_cli_command_path must be a directory when it
           already exists.
 
-    - name: Create a missing putio command parent directory
-      ansible.builtin.file:
-        path: "{{ putio_cli_command_path | dirname }}"
-        state: directory
-        owner: root
-        group: root
-        mode: "0755"
-      become: true
-      when: not putio_cli_command_parent.stat.exists
-
     - name: Inspect the putio-cli source parent directory
       ansible.builtin.stat:
         path: "{{ putio_cli_source_dir | dirname }}"
@@ -250,12 +240,54 @@
           The parent of putio_cli_source_dir must be a directory when it
           already exists.
 
+    - name: Verify the putio-cli build user exists
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ putio_cli_runtime_user }}"
+        fail_key: true
+
+    - name: Verify the putio-cli build group exists
+      ansible.builtin.getent:
+        database: group
+        key: "{{ putio_cli_runtime_group }}"
+        fail_key: true
+
+    - name: Inspect the configured source and command paths before installation
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+      loop:
+        - "{{ putio_cli_source_dir }}"
+        - "{{ putio_cli_command_path }}"
+      register: putio_cli_install_paths
+
+    - name: Require compatible existing installation paths
+      ansible.builtin.assert:
+        that:
+          - >-
+            not putio_cli_install_paths.results[0].stat.exists
+            or putio_cli_install_paths.results[0].stat.isdir
+          - >-
+            not putio_cli_install_paths.results[1].stat.exists
+            or putio_cli_install_paths.results[1].stat.isreg
+        fail_msg: The source must be a directory and the command must be a regular file.
+
     - name: Install putio-cli build prerequisites
       ansible.builtin.apt:
         name: "{{ putio_cli_apt_packages }}"
         state: present
         update_cache: "{{ not ansible_check_mode }}"
       become: true
+
+    - name: Create a missing putio command parent directory
+      ansible.builtin.file:
+        path: "{{ putio_cli_command_path | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      become: true
+      when: not putio_cli_command_parent.stat.exists
 
     - name: Create a missing putio-cli source parent directory
       ansible.builtin.file:
