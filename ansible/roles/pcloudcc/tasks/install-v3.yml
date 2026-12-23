@@ -1,0 +1,187 @@
+---
+- name: Inspect target architecture
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['architecture'] in ['aarch64', 'arm64']
+    fail_msg: The v3 package path currently supports ARM64 only.
+
+- name: Validate isolated v3 state location
+  ansible.builtin.assert:
+    that:
+      - pcloudcc_v3_home | dirname == '/var/lib/pcloud-cli'
+      - pcloudcc_v3_home | basename == pcloudcc_runtime_user
+      - pcloudcc_v3_home != pcloudcc_runtime_user_home
+      - pcloudcc_v3_sha256 == '' or pcloudcc_v3_sha256 is match('^[0-9a-f]{64}$')
+
+- name: Inspect v3 state paths
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - /var/lib/pcloud-cli
+    - "{{ pcloudcc_v3_home }}"
+  register: pcloudcc_v3_state_paths
+  become: true
+
+- name: Reject symlinked v3 state paths
+  ansible.builtin.assert:
+    that:
+      - not item.stat.exists or (item.stat.isdir and not item.stat.islnk)
+  loop: "{{ pcloudcc_v3_state_paths.results }}"
+
+- name: Verify ownership of existing v3 state paths
+  ansible.builtin.assert:
+    that:
+      - >-
+        not pcloudcc_v3_state_paths.results[0].stat.exists
+        or (pcloudcc_v3_state_paths.results[0].stat.pw_name == 'root'
+            and not pcloudcc_v3_state_paths.results[0].stat.wgrp
+            and not pcloudcc_v3_state_paths.results[0].stat.woth)
+      - >-
+        not pcloudcc_v3_state_paths.results[1].stat.exists
+        or pcloudcc_v3_state_paths.results[1].stat.pw_name == pcloudcc_runtime_user
+
+- name: Download verified pcloud-cli package
+  ansible.builtin.get_url:
+    url: "{{ pcloudcc_v3_release.url }}"
+    dest: "/var/cache/{{ pcloudcc_v3_release.name }}"
+    checksum: >-
+      sha256:{{ pcloudcc_v3_sha256 if pcloudcc_v3_sha256 | length > 0
+                 else pcloudcc_v3_release.digest | regex_replace('^sha256:', '') }}
+    mode: "0644"
+  become: true
+
+- name: Read version from verified Debian package metadata
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/dpkg-deb
+      - -f
+      - "/var/cache/{{ pcloudcc_v3_release.name }}"
+      - Version
+  register: pcloudcc_v3_package_version
+  changed_when: false
+  when: not ansible_check_mode
+  become: true
+
+- name: Verify package metadata matches the supported notification protocol
+  ansible.builtin.assert:
+    that:
+      - pcloudcc_v3_package_version.stdout == '3.0.0~preview-06-1'
+    fail_msg: The package version has no verified notification protocol.
+  when:
+    - not ansible_check_mode
+    - pcloudcc_auth_notification_enabled | bool
+
+- name: Inspect installed pcloud-cli version before installation
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/dpkg-query
+      - -W
+      - '-f=${Version}'
+      - pcloud-cli
+  register: pcloudcc_v3_before
+  changed_when: false
+  failed_when: pcloudcc_v3_before.rc not in [0, 1]
+  check_mode: false
+
+- name: Check for running pcloud-cli processes before changing packages
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/pgrep
+      - -x
+      - pcloud-cli
+  register: pcloudcc_v3_running
+  changed_when: false
+  failed_when: pcloudcc_v3_running.rc not in [0, 1]
+  check_mode: false
+
+- name: Require pcloud-cli to be stopped before changing its package
+  ansible.builtin.assert:
+    that:
+      - >-
+        (not ansible_check_mode and pcloudcc_v3_before.stdout == pcloudcc_v3_package_version.stdout)
+        or (ansible_check_mode and pcloudcc_v3_before.rc == 0
+            and pcloudcc_v3_release.tag == 'v3.0.0-preview-06'
+            and pcloudcc_v3_before.stdout == '3.0.0~preview-06-1')
+        or (pcloudcc_v3_running.rc == 1 and pcloudcc_preflight_active.stdout != 'active'
+            and (pcloudcc_preflight_mount.rc != 0
+                 or (pcloudcc_switching_enabled | bool and
+                     pcloudcc_legacy_active.stdout == 'active' and
+                     (pcloudcc_preflight_mount.stdout | trim).startswith('pCloud.fs fuse'))))
+    fail_msg: Stop pcloud-cli and verify the mount before changing its package.
+
+- name: Inspect cached package in check mode
+  ansible.builtin.stat:
+    path: "/var/cache/{{ pcloudcc_v3_release.name }}"
+  register: pcloudcc_v3_cached_package
+  when: ansible_check_mode
+  become: true
+
+- name: Install pcloud-cli package
+  ansible.builtin.apt:
+    deb: "/var/cache/{{ pcloudcc_v3_release.name }}"
+  when: not ansible_check_mode or pcloudcc_v3_cached_package.stat.exists
+  become: true
+
+- name: Report uncached package installation in check mode
+  ansible.builtin.debug:
+    msg: The verified pcloud-cli package would be downloaded and installed.
+  changed_when: true
+  when: ansible_check_mode and not pcloudcc_v3_cached_package.stat.exists
+
+- name: Create pcloud-cli state parent
+  when: not pcloudcc_v3_state_paths.results[0].stat.exists
+  ansible.builtin.file:
+    path: "{{ pcloudcc_v3_home | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Create isolated pcloud-cli home
+  ansible.builtin.file:
+    path: "{{ pcloudcc_v3_home }}"
+    state: directory
+    owner: "{{ pcloudcc_runtime_user }}"
+    group: "{{ pcloudcc_runtime_user }}"
+    mode: "0700"
+  become: true
+
+- name: Check pCloud mount root before creating it
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/findmnt
+      - --mountpoint
+      - "{{ pcloudcc_mount_root }}"
+  register: pcloudcc_v3_mount
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Prepare unmounted pCloud mount root
+  ansible.builtin.file:
+    path: "{{ pcloudcc_mount_root }}"
+    state: directory
+    owner: "{{ pcloudcc_runtime_user }}"
+    group: "{{ pcloudcc_runtime_user }}"
+    mode: "0755"
+  become: true
+  when: pcloudcc_v3_mount.rc != 0
+
+- name: Read installed pcloud-cli package version
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/dpkg-query
+      - -W
+      - '-f=${Version}'
+      - pcloud-cli
+  register: pcloudcc_v3_installed_version
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Assert selected pcloud-cli package is installed
+  ansible.builtin.assert:
+    that:
+      - pcloudcc_v3_installed_version.stdout == pcloudcc_v3_package_version.stdout
+  when: not ansible_check_mode

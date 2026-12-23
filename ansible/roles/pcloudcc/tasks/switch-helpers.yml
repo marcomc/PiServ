@@ -1,0 +1,19 @@
+---
+- name: Install the version-specific login helper
+  ansible.builtin.template:
+    src: pcloudcc-login.py.j2
+    dest: "/usr/local/libexec/pcloudcc/login-v{{ pcloudcc_switch_version }}"
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Install the version-specific notification helper
+  ansible.builtin.template:
+    src: "{{ 'pcloudcc-auth-notify.py.j2' if pcloudcc_switch_version | int == 2 else 'pcloudcc-v3-auth-notify.py.j2' }}"
+    dest: "/usr/local/libexec/pcloudcc/notify-v{{ pcloudcc_switch_version }}"
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  when: pcloudcc_auth_notification_enabled | bool

@@ -1,24 +1,41 @@
 ---
+- name: Validate pcloudcc build and service settings
+  ansible.builtin.import_tasks: validate-settings.yml
+
 - name: Validate pcloudcc target
   ansible.builtin.import_tasks: validate-target.yml
 
 - name: Load pcloudcc runtime user facts
   ansible.builtin.import_tasks: runtime-user.yml
 
-- name: Install pcloudcc build packages
-  ansible.builtin.import_tasks: packages.yml
+- name: Resolve pCloud client version
+  ansible.builtin.import_tasks: resolve-version.yml
 
-- name: Prepare pcloudcc source
-  ansible.builtin.import_tasks: source.yml
+- name: Check existing pCloud mount before installation
+  ansible.builtin.import_tasks: preflight.yml
 
-- name: Build pcloudcc
-  ansible.builtin.import_tasks: build.yml
+- name: Install the guarded pCloud unmount helper
+  ansible.builtin.import_tasks: mount-helper.yml
 
-- name: Validate pcloudcc install
-  ansible.builtin.import_tasks: validate-install.yml
+- name: Install legacy pcloudcc
+  ansible.builtin.import_tasks: install-legacy.yml
+  when: pcloudcc_major_version | int == 2
 
-- name: Harden pcloudcc credential storage
-  ansible.builtin.import_tasks: credentials.yml
+- name: Install pcloud-cli
+  ansible.builtin.import_tasks: install-v3.yml
+  when: pcloudcc_major_version | int == 3
+
+- name: Install interactive pCloud login helper
+  ansible.builtin.import_tasks: login-helper.yml
+  when: not pcloudcc_switching_enabled | bool
+
+- name: Install both clients and switching tools
+  ansible.builtin.import_tasks: switching.yml
+  when: pcloudcc_switching_enabled | bool
 
 - name: Configure pcloudcc user service
   ansible.builtin.import_tasks: user-service.yml
+  when: not pcloudcc_switching_enabled | bool
+
+- name: Configure pcloudcc authentication notifications
+  ansible.builtin.import_tasks: notification.yml

@@ -1,0 +1,14 @@
+---
+- name: Assert the legacy client is stopped before rebuilding
+  ansible.builtin.assert:
+    that:
+      - pcloudcc_running.rc == 1
+      - >-
+        (not pcloudcc_switching_enabled | bool and
+         pcloudcc_preflight_mount.rc != 0 and pcloudcc_preflight_active.stdout != 'active')
+        or (pcloudcc_switching_enabled | bool and
+            pcloudcc_legacy_active.stdout != 'active' and
+            (pcloudcc_preflight_mount.rc != 0 or
+             (pcloudcc_preflight_active.stdout == 'active' and
+              (pcloudcc_preflight_mount.stdout | trim).startswith('pCloud.fs fuse'))))
+    fail_msg: Stop pcloudcc and verify the queue before rebuilding.

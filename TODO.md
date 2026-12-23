@@ -50,6 +50,16 @@
 
 ## Propositions
 
+- [ ] **Evaluate rclone for pCloud storage**
+  - Assess OAuth setup, FUSE behavior, VFS cache and write durability in an
+    isolated mount. Preserve the existing pcloudcc database, cache and queue
+    until a migration plan is validated.
+- [ ] **Complete the pCloud console client v3 rollout**
+  - V3 preview is the role default and provides the shared mount on PiServ.
+    Plan legacy queue reconciliation separately. Preserve the legacy database
+    and cache.
+  - Revisit the release channel when upstream publishes stable v3.
+
 - [ ] **Automate ASM246X USB 3 link recovery before mount**
   - Priority: **High**
   - Assessment: The external ASM246X bridge can enumerate on the same physical

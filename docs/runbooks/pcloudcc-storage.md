@@ -12,6 +12,7 @@
 - [Deauthorization](#deauthorization)
 - [Validation Plan](#validation-plan)
 - [Health Checks](#health-checks)
+- [Client Selection and Recovery](#client-selection-and-recovery)
 - [Automation Follow-Up](#automation-follow-up)
 
 ## Purpose
@@ -80,9 +81,9 @@ Use the Ansible reproduction path:
 ansible-playbook ansible/playbooks/pcloudcc-install.yml
 ```
 
-The role validates the installed client against `pcloudcc_version`, currently
-`2.0.1`. The Git source pin is separate: `pcloudcc_repo_version` stores the
-exact upstream revision used to build that client.
+The observed installation used version 2.0.1 at the revision recorded above.
+The role now resolves `pcloudcc_release_version` and validates the installed
+client against the version declared in the selected source.
 
 The role applies a Debian 13 `arm64` source patch because the official source
 contains x86 `-mtune=core2` compiler tuning and legacy C constructs rejected by
@@ -97,7 +98,59 @@ recovery-code entry.
 After manual credential bootstrap, the role can harden saved pCloud state and
 manage the user-scoped mount service. It does not store credentials.
 
+## Authentication monitoring
+
+The notification timer checks the pcloudcc user-service journal every five
+minutes. On `BAD_LOGIN_TOKEN` it sends the recovery commands through the
+system sendmail transport to the local `root` alias. Verify that the alias
+routes to the intended inbox before deployment. An alert is sent once until
+a healthy client status is observed. Delivery failures are retried on the next
+check. An absent journal status does not establish authentication health.
+
+Install only the notification components with
+
+```sh
+ansible-playbook ansible/playbooks/pcloudcc-notification.yml
+```
+
+Inspect the timer and its last execution with
+
+```sh
+systemctl status pcloudcc-auth-notify.timer
+journalctl -u pcloudcc-auth-notify.service
+```
+
+The monitor reads journal status only. It never starts the client or changes
+its database. A stopped service with a retained last token error can trigger
+an alert. Journal rotation can remove the evidence before a check.
+
+### Live notification validation
+
+On 2026-12-18, the notification-only playbook was applied to PiServ. The
+existing journal reported `BAD_LOGIN_TOKEN`. The timer became active and
+enabled, the oneshot returned `0`, and the notification marker was created.
+The system mail transport accepted the message. Inbox receipt was confirmed by the operator on
+2026-12-18.
+
+| Command | Result | Follow-up |
+| --- | --- | --- |
+| `ansible-playbook ansible/playbooks/pcloudcc-notification.yml` | Installed the helper and timer; a repeat run reported `changed=0` | Keep the timer enabled |
+| `systemctl status pcloudcc-auth-notify.timer` | Active and enabled | Inspect the service journal if delivery fails |
+| `systemctl start pcloudcc-auth-notify.service` | Exit `0`; marker unchanged on a repeated check | Recipient confirmed inbox receipt |
+
+The monitor was validated with the client stopped and the mount absent.
+The pCloud database, cache and recovery copy were left untouched. Complete
+the manual login before resuming the mount.
+
 ## Credential Bootstrap
+
+For pcloudcc v2, set `pcloudcc_region` to `eu` or `us` in the role
+variables. The role defaults to `eu`; the PiServ install playbook explicitly
+selects `eu`. The role builds the sync library with the corresponding
+endpoints and location ID. Changing the region requires a rebuild with the
+client stopped and the mount inactive. Saved client settings can override the
+compiled default on startup, so inspect the saved region before troubleshooting
+a login. Changing the build does not migrate an existing account or queue.
 
 The official `pcloudcc` client documents `-s` / `--savepassword` as the
 password persistence mechanism. Source and live database inspection show that
@@ -275,6 +328,166 @@ rm -f "${target}/.piserv-write-test"
 
 The target path contains a space in `My Music`; quote it in shell commands.
 
+## Client Selection and Recovery
+
+The role defaults to v3 on the preview channel and `latest` within that
+channel. Select `pcloudcc_major_version: 2` for the legacy client. Pin a
+v2 version with `pcloudcc_release_version: "2.0.1"` or use a
+constraint such as `"2.1.x"` or `"latest <=2.3"`. A full v2 commit SHA
+can also be selected. V2 versions are resolved from the upstream 2.x source
+history because upstream does not publish v2 release tags. The source patches
+must apply cleanly. The role README lists supported constraints.
+
+For an isolated v3 trial, set these values in inventory or pass them to the
+installation playbook. Use a separate mount root for the trial.
+
+```yaml
+pcloudcc_major_version: 3
+pcloudcc_release_channel: preview
+pcloudcc_release_version: latest
+pcloudcc_mount_root: /mnt/pcloud-v3-test
+pcloudcc_manage_user_service: false
+```
+
+The role downloads the official ARM64 Debian package and verifies its
+SHA-256. Use an exact tag such as `v3.0.0-preview-06` to pin it. Stable
+requires an official stable v3 release. Notification support currently
+requires preview-06; other releases require an explicit notification disable
+until their IPC protocol is verified.
+
+Run `pcloudcc-login` as the configured runtime user after installation.
+For v3, open the URL printed by the client within the login timeout. The
+isolated v3 home is `/var/lib/pcloud-cli/<user>`. The helper does not retain a
+password for unattended login. The v2 client can temporarily write the supplied
+password to its private database during authentication. For v2 recovery the
+helper backs up the database privately and clears only
+the auth row after checking the last service status and receiving explicit
+operator confirmation. Historical status may predate a manual login. If login fails,
+it restores the previous auth row when no replacement exists and attempts to
+restore the previously active service. It also restores the original password-row
+state after a failed login. Inspect the service and mount before retrying. An abrupt process
+or host failure may require inspection of the private database backup.
+
+V3 does not migrate the v2 database or pending uploads. Review the existing
+queue and the selected mount before enabling the v3 service, then set
+`pcloudcc_v3_queue_reviewed: true` and
+`pcloudcc_manage_user_service: true`. Stop the previous client before changing
+generations. A v2 rebuild or v3 package change also requires a stopped service
+and an unmounted target when switching is disabled. With switching enabled,
+the inactive client can be rebuilt while the other owns the FUSE mount.
+The first v2 run with the new revision marker may
+require a rebuild. Preserve the v2 cache, database and recovery backup. A successful
+v3 mount alone does not establish that the v2 queue has been processed.
+
+The notification-only playbook must use the same client generation as the
+installed user unit. Persist the selection in inventory. The playbook rejects
+a mismatch when the unit exists.
+
+The v3 default selects the latest preview until an operator explicitly selects
+the stable channel. Keep the trial mount separate from the legacy mount and
+preserve the legacy queue throughout testing.
+
+## Shared Mount Switching on PiServ
+
+PiServ uses `/mnt/pcloud` for both clients, with only one user service
+active at a time. V3 is the initial selection. The private selection is
+stored in `~/.local/state/pcloudcc/selected-version` and survives Ansible
+deployments and reboots.
+
+```sh
+pcloudcc-switch --version 3
+pcloudcc-login
+```
+
+The switch stops the old service, waits for unmount, starts the selected
+service and verifies the FUSE mount. It restores the previous service when
+the new mount fails. The V2 client currently has a rejected login, so its
+fallback remains unavailable until authentication is repaired.
+
+If V3 initially mounts at its previous location, switching and interactive
+login each allow one restart after verifying the pCloud mount was removed
+and the saved `fsroot` matches the requested path. An unrelated filesystem
+at a previous location is left untouched.
+
+Starting V2 may replay pending uploads, renames and deletions. Only after
+reviewing that queue, use
+
+```sh
+pcloudcc-switch --version 2 --allow-v2-queue
+```
+
+Use `pcloudcc-login --version 3` for an explicit login and activation.
+The helper stops the selected service, performs login, and verifies the target
+mount before saving the selection. If login fails, it attempts to restore the
+previously active service when saved authentication remains available.
+Activating V2 through login also requires `--allow-v2-queue` after reviewing
+the queue. Preserve both state directories and the private V2 recovery copies.
+
+The PiServ deployment selected v3, mounted `/mnt/pcloud` as FUSE and
+disabled the v2 unit. `pcloudcc-switch --version 3` reported the existing
+mount. A v2 switch without the queue acknowledgement was refused while v3
+remained active. The RaiPlaySound preflight passed its writable round trip
+using `check-pcloudcc-health-remote.sh --either-client`. This checks the
+local FUSE view; it does not confirm remote upload completion.
+
+## V3 PiServ Trial
+
+The following trial records the earlier isolated deployment.
+
+The v3 preview package, notification helper and user service were deployed
+to PiServ. The trial uses `/mnt/pcloud-v3-test` and
+`/var/lib/pcloud-cli/admin`. The legacy database and cache remain in place,
+with the verified private pre-deployment copy retained.
+
+The first browser login timed out. A subsequent login saved the token in
+`/var/lib/pcloud-cli/admin/.pcloud-cli/data.db`. To log in again as the
+runtime user, set `PISERV_USER` and `PISERV_HOST`, then run
+
+```sh
+ssh -t "${PISERV_USER}@${PISERV_HOST}" /usr/local/bin/pcloudcc-login
+```
+
+Select web login, open the printed URL in a browser and complete any 2FA
+prompt. Once login succeeds, enable the isolated service from the worktree
+with
+
+```sh
+ansible-playbook ansible/playbooks/pcloudcc-install.yml --limit piserv01 \
+  -e '{"pcloudcc_mount_root":"/mnt/pcloud-v3-test","pcloudcc_manage_user_service":true,"pcloudcc_v3_queue_reviewed":true}'
+```
+
+Verify the user service, FUSE mount and v3 queue independently. The v2
+queue remains pending and requires a separate migration plan.
+
+The first service start mounted at `~/pCloudDrive` despite the requested
+path. After stopping the service, the saved `fsroot` matched the requested
+path. Restarting mounted `/mnt/pcloud-v3-test` successfully. The role now
+allows one such restart after verifying the default mount is gone and the
+saved path matches. PiServ inventory retains the isolated trial path.
+
+The helper sets `COLUMNS=4096` for v3 login because the preview client
+otherwise truncates the URL to the terminal width. If an older helper is
+already running, cancel it and retry with
+`COLUMNS=4096 /usr/local/bin/pcloudcc-login` on PiServ.
+
 ## Automation Follow-Up
 
 - Keep password bootstrap manual; automate only non-secret service settings.
+
+## V2 Production Validation
+
+The V2 deployment completed with the user service stopped. Before deployment,
+the client was stopped and the database and cache were copied to a private
+directory. The copy passed SHA-256 verification. The installed binary reported
+`2.0.1` and the revision marker matched the selected source.
+
+The interactive recovery attempt returned `BAD_LOGIN_DATA`. The client log
+reported API result `2000` and no two-factor prompt was observed. Login and
+the FUSE mount remain unverified. After stopping the client, the database
+passed `PRAGMA quick_check`; the saved auth matched the pre-deployment copy,
+the password row was absent, and the task-table counts matched the copy.
+The helper now restores the original password-row state on failure.
+
+Keep the private copy and client state. Verify the account and API response
+before retrying authentication repeatedly. A successful browser login alone
+does not establish that the legacy client can authenticate.

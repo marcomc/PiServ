@@ -1,0 +1,125 @@
+---
+- name: Validate pcloudcc notification settings
+  ansible.builtin.assert:
+    that:
+      - pcloudcc_auth_notification_enabled is boolean
+      - pcloudcc_auth_notification_recipient is match('^[a-zA-Z0-9_.+@-]+$')
+      - pcloudcc_user_service_name is match('^[a-zA-Z0-9_.@-]+[.]service$')
+      - pcloudcc_runtime_user is match('^[a-z_][a-z0-9_-]*$')
+
+- name: Verify installed v3 notification protocol
+  when:
+    - pcloudcc_auth_notification_enabled
+    - pcloudcc_major_version | int == 3
+    - >-
+      not (ansible_check_mode and pcloudcc_v3_before is defined
+           and (pcloudcc_v3_before.rc != 0 or pcloudcc_v3_release.tag != 'v3.0.0-preview-06'
+                or pcloudcc_v3_before.stdout != '3.0.0~preview-06-1'))
+  block:
+    - name: Read pcloud-cli package version
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/dpkg-query
+          - -W
+          - '-f=${Version}'
+          - pcloud-cli
+      register: pcloudcc_notification_version
+      changed_when: false
+      check_mode: false
+
+    - name: Require preview-06 for v3 notifications
+      ansible.builtin.assert:
+        that:
+          - pcloudcc_notification_version.stdout == '3.0.0~preview-06-1'
+        fail_msg: The installed v3 version has no verified notification protocol.
+
+- name: Configure pcloudcc authentication notifications
+  when: pcloudcc_auth_notification_enabled
+  block:
+    - name: Install the guarded pCloud unmount dependency
+      ansible.builtin.import_tasks: mount-helper.yml
+
+    - name: Install interactive pCloud login helper
+      ansible.builtin.import_tasks: login-helper.yml
+      when: not pcloudcc_switching_enabled | bool
+
+    - name: Install pcloudcc authentication notification helper
+      ansible.builtin.template:
+        src: >-
+          {{ 'pcloudcc-notify-dispatch.py.j2' if pcloudcc_switching_enabled | bool
+             else ('pcloudcc-v3-auth-notify.py.j2' if pcloudcc_major_version | int == 3
+             else 'pcloudcc-auth-notify.py.j2') }}
+        dest: /usr/local/sbin/pcloudcc-auth-notify
+        owner: root
+        group: root
+        mode: "0755"
+      become: true
+
+    - name: Install pcloudcc authentication notification units
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - pcloudcc-auth-notify.service
+        - pcloudcc-auth-notify.timer
+      become: true
+      register: pcloudcc_notification_units
+
+    - name: Enable pcloudcc authentication notification timer
+      when: not ansible_check_mode or not pcloudcc_notification_units.changed
+      ansible.builtin.systemd_service:
+        name: pcloudcc-auth-notify.timer
+        daemon_reload: "{{ pcloudcc_notification_units.changed }}"
+        enabled: true
+        state: started
+      become: true
+
+    - name: Report pending notification timer activation in check mode
+      ansible.builtin.debug:
+        msg: The notification timer will be activated after installing its units.
+      changed_when: true
+      when: ansible_check_mode and pcloudcc_notification_units.changed
+
+- name: Remove disabled pcloudcc authentication notifications
+  when: not pcloudcc_auth_notification_enabled
+  block:
+    - name: Check installed pcloudcc notification timer
+      ansible.builtin.stat:
+        path: /etc/systemd/system/pcloudcc-auth-notify.timer
+      register: pcloudcc_notification_timer
+      become: true
+
+    - name: Stop and disable pcloudcc notification timer
+      ansible.builtin.systemd_service:
+        name: pcloudcc-auth-notify.timer
+        enabled: false
+        state: stopped
+      when: pcloudcc_notification_timer.stat.exists
+      become: true
+
+    - name: Check installed pcloudcc notification service
+      ansible.builtin.stat:
+        path: /etc/systemd/system/pcloudcc-auth-notify.service
+      register: pcloudcc_notification_service
+      become: true
+
+    - name: Stop running pcloudcc notification service
+      ansible.builtin.systemd_service:
+        name: pcloudcc-auth-notify.service
+        state: stopped
+      when: pcloudcc_notification_service.stat.exists
+      become: true
+
+    - name: Remove pcloudcc notification files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/pcloudcc-auth-notify.timer
+        - /etc/systemd/system/pcloudcc-auth-notify.service
+        - /usr/local/sbin/pcloudcc-auth-notify
+      become: true
+      notify: Reload pcloudcc notification systemd units

@@ -18,6 +18,20 @@ Planned minor release: 0.7.0 (provisional).
 - Configured the PiServ Jackett Search playbook to update from upstream `main`
   on each run instead of pinning a release version.
 
+### pCloud
+
+- Add an optional shared-mount switch for v2 and v3, with a persistent
+  selection and exclusive service ownership.
+- Default to the v3 preview client while retaining the selectable v2 client
+  and isolated state for generation changes.
+- Validate the v3 state path and recover the initial default mount once when
+  the client has saved the requested mount path.
+- Resolve pCloud client versions from `latest` by default and support version
+  constraints and explicit pins for both client generations.
+
+- Add a periodic authentication failure notification with manual recovery
+  instructions through the system mail transport.
+
 ### mDNS
 
 - Manage Avahi on a single interface selected in PiServ group vars, defaulting
@@ -31,6 +45,11 @@ Planned minor release: 0.7.0 (provisional).
   advertisements, route approvals, and Tailnet grants.
 - Preview firewall bootstrap in Ansible check mode on hosts without UFW, and
   identify incomplete existing installations before evaluating their policy.
+
+- Add selectable pcloudcc v2 and v3 release channels and version
+  selectors, with isolated v3 state and an interactive recovery helper.
+- Route authentication notifications through the helper and preserve the
+  legacy database with a private backup before clearing a rejected auth token.
 
 ## [0.6.0] - 2026-10-24
 

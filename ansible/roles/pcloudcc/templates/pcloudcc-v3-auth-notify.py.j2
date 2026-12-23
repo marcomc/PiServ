@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Check the running v3 daemon without opening the legacy database."""
+import os
+from pathlib import Path
+import pwd
+import shlex
+import socket
+import stat
+import struct
+import subprocess
+import tempfile
+
+USER = {{ pcloudcc_runtime_user | to_json }}
+SERVICE = {{ pcloudcc_user_service_name | to_json }}
+HOME = {{ pcloudcc_v3_home | to_json }}
+RECIPIENT = {{ pcloudcc_auth_notification_recipient | to_json }}
+LOGIN = {{ pcloudcc_login_command | to_json }}
+STATE = Path("/var/lib/pcloudcc-auth-notify/v3-alerted")
+PENDING = Path("/var/lib/pcloudcc-auth-notify/v3-pending")
+
+
+def read_exact(connection, length):
+    data = bytearray()
+    while len(data) < length:
+        chunk = connection.recv(length - len(data))
+        if not chunk:
+            raise RuntimeError("Incomplete pcloud-cli IPC response")
+        data.extend(chunk)
+    return bytes(data)
+
+
+def authenticated(sock, uid):
+    """Query the existing preview-06 daemon without starting a process."""
+    version = subprocess.run(
+        ["/usr/bin/dpkg-query", "-W", "-f=${Version}", "pcloud-cli"],
+        capture_output=True, text=True, timeout=10, check=True,
+    ).stdout
+    if version != "3.0.0~preview-06-1":
+        raise RuntimeError("Unverified pcloud-cli IPC version")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(10)
+        connection.connect(str(sock))
+        credentials = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+        _, peer_uid, _ = struct.unpack("3i", credentials)
+        if peer_uid != uid:
+            raise RuntimeError("Unexpected pcloud-cli daemon owner")
+        # Bincode 1 enum discriminant 4 is Status in preview-06.
+        connection.sendall(struct.pack("<II", 4, 4))
+        length = struct.unpack("<I", read_exact(connection, 4))[0]
+        if not 8 <= length <= 4096:
+            raise RuntimeError("Invalid pcloud-cli IPC response length")
+        response = read_exact(connection, length)
+    # Status is response variant 3, followed by three bools and an Option.
+    if struct.unpack("<I", response[:4])[0] != 3 or response[4] not in (0, 1):
+        raise RuntimeError("Unexpected pcloud-cli IPC response")
+    return bool(response[4])
+
+
+def main():
+    uid = pwd.getpwnam(USER).pw_uid
+    env = dict(os.environ, HOME=HOME, XDG_RUNTIME_DIR=f"/run/user/{uid}",
+               DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{uid}/bus")
+    prefix = ["/usr/sbin/runuser", "--preserve-environment", "-u", USER, "--"]
+    active = subprocess.run(
+        prefix + ["systemctl", "--user", "is-active", "--quiet", SERVICE],
+        env=env, timeout=15, check=False,
+    )
+    if active.returncode:
+        PENDING.unlink(missing_ok=True)
+        return 0
+    sock = Path(f"/tmp/pcloud-cli-{uid}.sock")
+    try:
+        metadata = sock.lstat()
+    except FileNotFoundError:
+        PENDING.unlink(missing_ok=True)
+        return 0
+    if not stat.S_ISSOCK(metadata.st_mode) or metadata.st_uid != uid:
+        raise RuntimeError("Unexpected pcloud-cli socket ownership or type")
+    logged_in = authenticated(sock, uid)
+    if logged_in:
+        STATE.unlink(missing_ok=True)
+        PENDING.unlink(missing_ok=True)
+    else:
+        # Require two consecutive observations to avoid alerting during startup.
+        if not PENDING.exists():
+            PENDING.touch(mode=0o600)
+        elif not STATE.exists():
+            payload = "\n".join([
+                f"To: {RECIPIENT}", f"Subject: [{socket.gethostname()}] pCloud login required",
+                "", "The running pcloud-cli daemon reports unauthenticated.",
+                f"Connect as {USER} and run", "", shlex.quote(LOGIN), "",
+                "Complete the browser login. The helper restarts the managed service.",
+                "Preserve the existing pCloud state and recovery backups.", "",
+            ])
+            subprocess.run(["/usr/sbin/sendmail", "-t"], input=payload, text=True,
+                           check=True, timeout=30, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.PIPE)
+            with tempfile.NamedTemporaryFile(dir=STATE.parent, delete=False) as handle:
+                temporary = handle.name
+            os.replace(temporary, STATE)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

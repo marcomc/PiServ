@@ -5,6 +5,7 @@ MOUNT_ROOT=/mnt/pcloud
 TARGET_SUBPATH="My Music/Podcasts/raiplaypodcast"
 SERVICE_NAME=pcloudcc.service
 CHECK_SERVICE=1
+EITHER_CLIENT=0
 KEEP_FILE=0
 
 usage() {
@@ -17,6 +18,7 @@ Options:
   --mount-root PATH       pCloud mount root. Default: /mnt/pcloud
   --target-subpath PATH   Path below mount root to write-test
   --service-name NAME     User systemd service name. Default: pcloudcc.service
+  --either-client         Accept exactly one active pCloud client service
   --skip-service          Do not check the user systemd service state
   --keep-file             Keep the round-trip test file
   -h, --help              Show this help
@@ -49,6 +51,10 @@ while [[ "$#" -gt 0 ]]; do
       CHECK_SERVICE=0
       shift
       ;;
+    --either-client)
+      EITHER_CLIENT=1
+      shift
+      ;;
     --keep-file)
       KEEP_FILE=1
       shift
@@ -75,12 +81,26 @@ if [[ "${CHECK_SERVICE}" -eq 1 ]]; then
   RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
   export XDG_RUNTIME_DIR="${RUNTIME_DIR}"
   export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${RUNTIME_DIR}/bus}"
-  systemctl --user is-active --quiet "${SERVICE_NAME}" ||
-    fail "user service is not active: ${SERVICE_NAME}"
+  if [[ "${EITHER_CLIENT}" -eq 1 ]]; then
+    active_count=0
+    for service in pcloudcc.service pcloud-cli.service; do
+      if systemctl --user is-active --quiet "${service}"; then
+        active_count=$((active_count + 1))
+      fi
+    done
+    [[ "${active_count}" -eq 1 ]] || fail "expected exactly one active pCloud client"
+  else
+    systemctl --user is-active --quiet "${SERVICE_NAME}" ||
+      fail "user service is not active: ${SERVICE_NAME}"
+  fi
 fi
 
 findmnt --mountpoint "${MOUNT_ROOT}" >/dev/null ||
   fail "pCloud mount is not active: ${MOUNT_ROOT}"
+if [[ "${EITHER_CLIENT}" -eq 1 ]]; then
+  filesystem=$(findmnt -rn --mountpoint "${MOUNT_ROOT}" -o FSTYPE)
+  [[ "${filesystem}" == fuse* ]] || fail "pCloud mount is not FUSE: ${MOUNT_ROOT}"
+fi
 
 TARGET_DIR="${MOUNT_ROOT%/}/${TARGET_SUBPATH#/}"
 [[ -d "${TARGET_DIR}" ]] || fail "target directory is missing: ${TARGET_DIR}"

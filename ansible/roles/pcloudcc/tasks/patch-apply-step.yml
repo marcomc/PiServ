@@ -1,0 +1,12 @@
+---
+- name: Check the next patch against the working tree
+  ansible.builtin.command:
+    argv: [/usr/bin/git, apply, --check, "{{ pcloudcc_install_root }}/{{ pcloudcc_patch_item }}"]
+    chdir: "{{ pcloudcc_source_dir }}"
+  changed_when: false
+
+- name: Apply the next patch to the working tree
+  ansible.builtin.command:
+    argv: [/usr/bin/git, apply, "{{ pcloudcc_install_root }}/{{ pcloudcc_patch_item }}"]
+    chdir: "{{ pcloudcc_source_dir }}"
+  changed_when: true

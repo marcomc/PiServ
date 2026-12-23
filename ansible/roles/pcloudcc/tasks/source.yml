@@ -1,4 +1,9 @@
 ---
+- name: Inspect the pCloud install root
+  ansible.builtin.stat:
+    path: "{{ pcloudcc_install_root }}"
+  register: pcloudcc_install_root_stat
+
 - name: Ensure pcloudcc install root exists
   ansible.builtin.file:
     path: "{{ pcloudcc_install_root }}"
@@ -14,18 +19,25 @@
   register: pcloudcc_source_git_dir
 
 - name: Check out official pcloudcc source
+  when: not ansible_check_mode or pcloudcc_source_git_dir.stat.isdir | default(false)
   ansible.builtin.git:
     repo: "{{ pcloudcc_repo_url }}"
     dest: "{{ pcloudcc_source_dir }}"
-    version: "{{ pcloudcc_repo_version }}"
+    version: "{{ pcloudcc_resolved_revision }}"
     update: "{{ pcloudcc_repo_update }}"
     force: "{{ pcloudcc_repo_force }}"
   register: pcloudcc_git_checkout
 
+- name: Report pending source checkout in check mode
+  ansible.builtin.debug:
+    msg: The source checkout and patches would be created during installation.
+  changed_when: true
+  when: ansible_check_mode and not (pcloudcc_source_git_dir.stat.isdir | default(false))
+
 - name: Validate the available pcloudcc source checkout
   when:
     - not ansible_check_mode
-      or pcloudcc_source_git_dir.stat.isdir | default(false)
+      or (pcloudcc_source_git_dir.stat.isdir | default(false) and not pcloudcc_git_checkout.changed)
   block:
     - name: Read pcloudcc source revision
       ansible.builtin.command:
@@ -40,16 +52,17 @@
       check_mode: false
 
     - name: Assert pcloudcc source revision matches pinned commit
-      when: pcloudcc_repo_version is match('^[0-9a-fA-F]{40}$')
+      when: pcloudcc_resolved_revision is match('^[0-9a-fA-F]{40}$')
       ansible.builtin.assert:
         that:
-          - pcloudcc_source_revision.stdout | lower == pcloudcc_repo_version | lower
+          - pcloudcc_source_revision.stdout | lower == pcloudcc_resolved_revision | lower
         fail_msg: >-
           pcloudcc source checkout is at {{ pcloudcc_source_revision.stdout }},
-          expected pinned revision {{ pcloudcc_repo_version }}. Set
+          expected pinned revision {{ pcloudcc_resolved_revision }}. Set
           pcloudcc_repo_update=true to fetch the pinned revision when needed.
 
 - name: Copy pcloudcc source patches
+  when: not ansible_check_mode or pcloudcc_install_root_stat.stat.isdir | default(false)
   ansible.builtin.copy:
     src: "{{ pcloudcc_patch_file_item }}"
     dest: "{{ pcloudcc_install_root }}/{{ pcloudcc_patch_file_item }}"
@@ -63,67 +76,17 @@
 
 - name: Validate and apply pcloudcc source patches to an available checkout
   when:
-    - not ansible_check_mode
-      or pcloudcc_source_git_dir.stat.isdir | default(false)
+    - >-
+      not ansible_check_mode or (pcloudcc_source_git_dir.stat.isdir | default(false)
+      and not pcloudcc_git_checkout.changed and not pcloudcc_patch_copy.changed)
   block:
-    - name: Check whether pcloudcc source patches are already applied
-      ansible.builtin.command:
-        argv:
-          - /usr/bin/git
-          - apply
-          - --reverse
-          - --check
-          - "{{ pcloudcc_install_root }}/{{ pcloudcc_patch_file_item }}"
-      args:
-        chdir: "{{ pcloudcc_source_dir }}"
-      register: pcloudcc_patch_reverse_check
-      changed_when: false
-      failed_when: false
-      check_mode: false
-      loop: "{{ pcloudcc_patch_files }}"
-      loop_control:
-        loop_var: pcloudcc_patch_file_item
+    - name: Compare the checkout with each prefix of the patch series
+      ansible.builtin.import_tasks: patch-series.yml
 
-    - name: Record unapplied pcloudcc source patches
-      ansible.builtin.set_fact:
-        pcloudcc_unapplied_patches: >-
-          {{ pcloudcc_patch_reverse_check.results
-             | rejectattr('rc', 'equalto', 0)
-             | list }}
-
-    - name: Validate and apply missing pcloudcc source patches
-      when: pcloudcc_unapplied_patches | length > 0
-      block:
-        - name: Check pcloudcc source patches apply cleanly
-          ansible.builtin.command:
-            argv:
-              - /usr/bin/git
-              - apply
-              - --check
-              - "{{ pcloudcc_install_root }}/{{ pcloudcc_patch_reverse_check_item.pcloudcc_patch_file_item }}"
-          args:
-            chdir: "{{ pcloudcc_source_dir }}"
-          changed_when: false
-          check_mode: false
-          loop: "{{ pcloudcc_unapplied_patches }}"
-          loop_control:
-            loop_var: pcloudcc_patch_reverse_check_item
-            label: "{{ pcloudcc_patch_reverse_check_item.pcloudcc_patch_file_item }}"
-
-        - name: Apply pcloudcc source patches
-          ansible.builtin.command:
-            argv:
-              - /usr/bin/git
-              - apply
-              - "{{ pcloudcc_install_root }}/{{ pcloudcc_patch_reverse_check_item.pcloudcc_patch_file_item }}"
-          args:
-            chdir: "{{ pcloudcc_source_dir }}"
-          register: pcloudcc_patch_apply
-          changed_when: true
-          loop: "{{ pcloudcc_unapplied_patches }}"
-          loop_control:
-            loop_var: pcloudcc_patch_reverse_check_item
-            label: "{{ pcloudcc_patch_reverse_check_item.pcloudcc_patch_file_item }}"
+- name: Report pending patch validation in check mode
+  ansible.builtin.debug:
+    msg: Patch validation requires the copied patch files and source checkout.
+  when: ansible_check_mode and (pcloudcc_patch_copy.changed or pcloudcc_git_checkout.changed)
 
 - name: Check whether pCloud mount root is already mounted
   ansible.builtin.command:
