@@ -77,6 +77,45 @@
 - name: Remove putio-cli when absent
   when: putio_cli_state == 'absent'
   block:
+    - name: Inspect the command path before removal
+      ansible.builtin.stat:
+        path: "{{ putio_cli_command_path }}"
+        follow: false
+      register: putio_cli_remove_command
+
+    - name: Reject non-file command paths before removal
+      ansible.builtin.assert:
+        that:
+          - >-
+            not putio_cli_remove_command.stat.exists
+            or putio_cli_remove_command.stat.isreg
+        fail_msg: Refusing to remove a command path that is not a regular file.
+
+    - name: Resolve the Node.js runtime before removal
+      ansible.builtin.command:
+        argv: [readlink, -m, --, "{{ putio_cli_node_prefix }}"]
+      register: putio_cli_remove_node_path
+      changed_when: false
+      check_mode: false
+
+    - name: Reject an aliased Node.js runtime before removal
+      ansible.builtin.assert:
+        that:
+          - putio_cli_remove_node_path.stdout == putio_cli_node_prefix
+        fail_msg: Refusing to remove an aliased Node.js runtime.
+
+    - name: Inspect the build stamp before removal
+      ansible.builtin.stat:
+        path: "{{ putio_cli_node_install_root }}/.putio-cli-{{ putio_cli_command_path | hash('sha256') }}.json"
+        follow: false
+      register: putio_cli_remove_stamp
+
+    - name: Reject non-file build stamps before removal
+      ansible.builtin.assert:
+        that:
+          - not putio_cli_remove_stamp.stat.exists or putio_cli_remove_stamp.stat.isreg
+        fail_msg: Refusing to remove a build stamp that is not a regular file.
+
     - name: Inspect the source directory before removal
       ansible.builtin.stat:
         path: "{{ putio_cli_source_dir }}"

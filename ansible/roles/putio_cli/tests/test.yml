@@ -213,6 +213,34 @@
             that:
               - ansible_failed_task.name == 'Reject overlapping lifecycle paths'
 
+    - name: Create a directory-valued command fixture
+      ansible.builtin.file:
+        path: "{{ putio_cli_node_root_test_root.path }}/bin"
+        state: directory
+        mode: "0755"
+      when: ansible_facts.system == 'Linux'
+
+    - name: Reject a directory-valued command path during removal
+      when: ansible_facts.system == 'Linux'
+      block:
+        - name: Attempt removal of an existing directory as the command
+          ansible.builtin.include_role:
+            name: "{{ playbook_dir | dirname }}"
+          vars:
+            putio_cli_state: absent
+            putio_cli_source_dir: "{{ putio_cli_node_root_test_root.path }}/source"
+            putio_cli_node_install_root: "{{ putio_cli_node_root_test_root.path }}/nodejs"
+            putio_cli_command_path: "{{ putio_cli_node_root_test_root.path }}/bin"
+
+        - name: Fail if directory removal was accepted
+          ansible.builtin.fail:
+            msg: The role accepted a directory-valued command path.
+      rescue:
+        - name: Verify removal failed at the command path check
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Reject non-file command paths before removal'
+
     - name: Verify unsafe Node.js install roots are rejected before installation
       when: ansible_facts.system == 'Linux'
       block:
