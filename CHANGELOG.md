@@ -10,6 +10,8 @@ Planned minor release: 0.7.0 (provisional).
   for building the official put.io CLI on Linux ARM64.
 - Avoided rewriting existing source-parent permissions and validates existing
   Node.js install-root metadata instead of changing it.
+- Fixed fresh CLI builds and check-mode previews, isolated build state, and
+  validated removal paths and build inputs before convergence.
 
 ### Jackett Search
 

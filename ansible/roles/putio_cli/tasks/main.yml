@@ -29,9 +29,109 @@
     putio_cli_node_prefix: >-
       {{ putio_cli_node_install_root }}/node-v{{ putio_cli_node_version }}-linux-{{ putio_cli_node_architectures[ansible_facts.architecture] }}
 
+- name: Define managed lifecycle paths
+  ansible.builtin.set_fact:
+    putio_cli_lifecycle_paths:
+      - "{{ putio_cli_source_dir }}"
+      - "{{ putio_cli_node_install_root }}"
+      - "{{ putio_cli_command_path }}"
+
+- name: Validate configured lifecycle path syntax
+  ansible.builtin.assert:
+    that:
+      - item is match('^/[^/]+/[^/]+')
+      - "'..' not in item.split('/')"
+      - item not in ['/', '/opt', '/usr', '/usr/local', '/usr/bin', '/usr/sbin',
+                     '/usr/local/bin', '/etc', '/home', '/root', '/var',
+                     '/var/lib', '/var/cache', '/var/log', '/tmp', '/srv']
+    fail_msg: Managed paths must be dedicated absolute paths without parent traversal.
+  loop: "{{ putio_cli_lifecycle_paths }}"
+
+- name: Reject overlapping lifecycle paths
+  ansible.builtin.assert:
+    that:
+      - item.0 != item.1
+      - not item.0.startswith(item.1 ~ '/')
+      - not item.1.startswith(item.0 ~ '/')
+    fail_msg: Source, Node.js root and command paths must not overlap.
+  loop: >-
+    {{ [ [putio_cli_source_dir, putio_cli_node_install_root],
+         [putio_cli_source_dir, putio_cli_command_path],
+         [putio_cli_node_install_root, putio_cli_command_path] ] }}
+
+- name: Resolve lifecycle paths to detect symlinked ancestors
+  ansible.builtin.command:
+    argv: [readlink, -m, --, "{{ item }}"]
+  loop: "{{ putio_cli_lifecycle_paths }}"
+  register: putio_cli_resolved_paths
+  changed_when: false
+  check_mode: false
+
+- name: Reject noncanonical or symlinked lifecycle paths
+  ansible.builtin.assert:
+    that:
+      - item.stdout == item.item
+    fail_msg: Managed paths must be canonical and must not traverse symlinks.
+  loop: "{{ putio_cli_resolved_paths.results }}"
+
 - name: Remove putio-cli when absent
   when: putio_cli_state == 'absent'
   block:
+    - name: Inspect the source directory before removal
+      ansible.builtin.stat:
+        path: "{{ putio_cli_source_dir }}"
+        follow: false
+      register: putio_cli_remove_source
+
+    - name: Inspect the source ownership marker
+      ansible.builtin.stat:
+        path: "{{ putio_cli_source_dir }}/.putio-cli-managed"
+        follow: false
+      register: putio_cli_remove_marker
+      when: putio_cli_remove_source.stat.exists
+
+    - name: Require a regular source ownership marker
+      ansible.builtin.assert:
+        that:
+          - putio_cli_remove_marker.stat.exists
+          - putio_cli_remove_marker.stat.isreg | default(false)
+        fail_msg: Refusing to remove an unmarked source directory.
+      when: putio_cli_remove_source.stat.exists
+
+    - name: Read the source ownership marker
+      ansible.builtin.slurp:
+        src: "{{ putio_cli_source_dir }}/.putio-cli-managed"
+      register: putio_cli_remove_marker_content
+      when: putio_cli_remove_source.stat.exists
+
+    - name: Verify the source ownership marker
+      ansible.builtin.assert:
+        that:
+          - (putio_cli_remove_marker_content.content | b64decode | trim) == putio_cli_repo_url
+      when: putio_cli_remove_source.stat.exists
+
+    - name: Inspect local checkout changes before removal
+      ansible.builtin.command:
+        argv: [git, status, --porcelain, --untracked-files=normal]
+        chdir: "{{ putio_cli_source_dir }}"
+      become: true
+      become_user: "{{ putio_cli_runtime_user }}"
+      become_flags: -H
+      register: putio_cli_remove_git_status
+      changed_when: false
+      check_mode: false
+      when: putio_cli_remove_source.stat.exists
+
+    - name: Reject removal of locally modified source files
+      ansible.builtin.assert:
+        that:
+          - >-
+            (putio_cli_remove_git_status.stdout_lines
+             | reject('match', '^\?\? (\.putio-cli-managed|\.node-SHASUMS256\.txt|\.build-state/)$')
+             | list | length) == 0
+        fail_msg: Refusing to remove a checkout with local changes.
+      when: putio_cli_remove_source.stat.exists
+
     - name: Remove installed putio command
       ansible.builtin.file:
         path: "{{ putio_cli_command_path }}"
@@ -44,11 +144,47 @@
         state: absent
       loop:
         - "{{ putio_cli_source_dir }}"
-        - "{{ putio_cli_node_prefix }}"
+        - "{{ putio_cli_node_install_root }}/.putio-cli-{{ putio_cli_command_path | hash('sha256') }}.json"
       become: true
 
+    - name: Inspect the Node.js runtime ownership marker
+      ansible.builtin.stat:
+        path: "{{ putio_cli_node_prefix }}/.putio-cli-managed"
+      register: putio_cli_node_owner_marker
+
+    - name: Remove the Node.js runtime created by this role
+      ansible.builtin.file:
+        path: "{{ putio_cli_node_prefix }}"
+        state: absent
+      become: true
+      when: putio_cli_node_owner_marker.stat.exists
+
+- name: Inspect putio-cli prerequisites in check mode
+  when: ansible_check_mode and putio_cli_state == 'present'
+  block:
+    - name: Inspect files required for an existing putio-cli installation
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ putio_cli_source_dir }}/.node-SHASUMS256.txt"
+        - "{{ putio_cli_node_prefix }}/bin/node"
+        - "{{ putio_cli_command_path }}"
+      register: putio_cli_check_files
+
+    - name: Report pending putio-cli installation in check mode
+      ansible.builtin.debug:
+        msg: >-
+          The putio-cli source build and installation would run. Checks
+          requiring the installed files are deferred until installation.
+      changed_when: true
+      when: putio_cli_check_files.results | rejectattr('stat.exists') | list | length > 0
+
 - name: Install putio-cli when present
-  when: putio_cli_state == 'present'
+  when:
+    - putio_cli_state == 'present'
+    - >-
+      not ansible_check_mode
+      or (putio_cli_check_files.results | rejectattr('stat.exists') | list | length == 0)
   block:
     - name: Inspect the Node.js install root
       ansible.builtin.stat:
@@ -71,13 +207,6 @@
           An existing putio_cli_node_install_root must be a root-owned,
           non-symlink directory with mode 0755; the role will not change its
           ownership or permissions.
-
-    - name: Install putio-cli build prerequisites
-      ansible.builtin.apt:
-        name: "{{ putio_cli_apt_packages }}"
-        state: present
-        update_cache: true
-      become: true
 
     - name: Inspect the putio command parent directory
       ansible.builtin.stat:
@@ -121,6 +250,13 @@
           The parent of putio_cli_source_dir must be a directory when it
           already exists.
 
+    - name: Install putio-cli build prerequisites
+      ansible.builtin.apt:
+        name: "{{ putio_cli_apt_packages }}"
+        state: present
+        update_cache: "{{ not ansible_check_mode }}"
+      become: true
+
     - name: Create a missing putio-cli source parent directory
       ansible.builtin.file:
         path: "{{ putio_cli_source_dir | dirname }}"
@@ -138,6 +274,11 @@
         mode: "0755"
       become: true
 
+    - name: Inspect the existing source checkout
+      ansible.builtin.stat:
+        path: "{{ putio_cli_source_dir }}/.git"
+      register: putio_cli_existing_checkout
+
     - name: Check out official putio-cli source
       ansible.builtin.git:
         repo: "{{ putio_cli_repo_url }}"
@@ -150,14 +291,17 @@
       become_flags: -H
       register: putio_cli_git_checkout
 
-    - name: Set source ownership
-      ansible.builtin.file:
-        path: "{{ putio_cli_source_dir }}"
-        state: directory
+    - name: Record ownership of the managed source checkout
+      ansible.builtin.copy:
+        content: "{{ putio_cli_repo_url }}\n"
+        dest: "{{ putio_cli_source_dir }}/.putio-cli-managed"
         owner: "{{ putio_cli_runtime_user }}"
         group: "{{ putio_cli_runtime_group }}"
-        recurse: true
+        mode: "0600"
       become: true
+      become_user: "{{ putio_cli_runtime_user }}"
+      become_flags: -H
+      when: not putio_cli_existing_checkout.stat.exists
 
     - name: Download official Node.js checksum manifest
       ansible.builtin.get_url:
@@ -168,20 +312,23 @@
         mode: "0644"
       become: true
 
-    - name: Read expected Node.js archive checksum
-      ansible.builtin.shell: >-
-        awk '$2 == "{{ putio_cli_node_archive_name }}" {print $1}'
-        "{{ putio_cli_source_dir }}/.node-SHASUMS256.txt"
-      args:
-        executable: /bin/sh
-      register: putio_cli_node_checksum
-      changed_when: false
+    - name: Read the Node.js checksum manifest
+      ansible.builtin.slurp:
+        src: "{{ putio_cli_source_dir }}/.node-SHASUMS256.txt"
+      register: putio_cli_node_manifest
       check_mode: false
+
+    - name: Select the Node.js archive checksum
+      ansible.builtin.set_fact:
+        putio_cli_node_checksum: >-
+          {{ (putio_cli_node_manifest.content | b64decode).splitlines()
+             | select('match', '^[0-9a-fA-F]{64}\s+' ~ (putio_cli_node_archive_name | regex_escape) ~ '$')
+             | map('split') | map('first') | list | first | default('') }}
 
     - name: Assert official Node.js checksum is available
       ansible.builtin.assert:
         that:
-          - putio_cli_node_checksum.stdout | trim is match('^[0-9a-fA-F]{64}$')
+          - putio_cli_node_checksum | trim is match('^[0-9a-fA-F]{64}$')
 
     - name: Create Node.js install directory
       ansible.builtin.file:
@@ -197,7 +344,7 @@
       ansible.builtin.get_url:
         url: "https://nodejs.org/dist/v{{ putio_cli_node_version }}/{{ putio_cli_node_archive_name }}"
         dest: "{{ putio_cli_node_install_root }}/{{ putio_cli_node_archive_name }}"
-        checksum: "sha256:{{ putio_cli_node_checksum.stdout | trim }}"
+        checksum: "sha256:{{ putio_cli_node_checksum | trim }}"
         owner: root
         group: root
         mode: "0644"
@@ -212,11 +359,98 @@
         group: root
         creates: "{{ putio_cli_node_prefix }}/bin/node"
       become: true
+      register: putio_cli_node_extraction
+
+    - name: Determine whether the Node.js runtime was created by this run
+      ansible.builtin.set_fact:
+        putio_cli_node_created: "{{ putio_cli_node_extraction.changed }}"
+
+    - name: Record ownership of a newly extracted Node.js runtime
+      ansible.builtin.copy:
+        content: "putio_cli\n"
+        dest: "{{ putio_cli_node_prefix }}/.putio-cli-managed"
+        owner: root
+        group: root
+        mode: "0644"
+      become: true
+      when: putio_cli_node_created
+
+    - name: Read the checked-out putio-cli revision
+      ansible.builtin.command:
+        argv: [git, rev-parse, HEAD]
+      args:
+        chdir: "{{ putio_cli_source_dir }}"
+      become: true
+      become_user: "{{ putio_cli_runtime_user }}"
+      become_flags: -H
+      changed_when: false
+      check_mode: false
+      register: putio_cli_revision
+
+    - name: Derive the build input stamp
+      ansible.builtin.set_fact:
+        putio_cli_stamp_path: >-
+          {{ putio_cli_node_install_root }}/.putio-cli-{{ putio_cli_command_path | hash('sha256') }}.json
+        putio_cli_stamp_content: >-
+          {{ {'revision': putio_cli_revision.stdout, 'node': putio_cli_node_version,
+              'pnpm': putio_cli_pnpm_version} | to_json }}
+
+    - name: Inspect the build input stamp
+      ansible.builtin.stat:
+        path: "{{ putio_cli_stamp_path }}"
+      register: putio_cli_stamp_stat
+
+    - name: Read the build input stamp
+      ansible.builtin.slurp:
+        src: "{{ putio_cli_stamp_path }}"
+      register: putio_cli_stamp
+      when: putio_cli_stamp_stat.stat.exists
+
+    - name: Inspect installed dependencies before deciding whether to rebuild
+      ansible.builtin.stat:
+        path: "{{ putio_cli_source_dir }}/node_modules/.modules.yaml"
+      register: putio_cli_dependency_marker
+
+    - name: Check for the installed putio command
+      ansible.builtin.stat:
+        path: "{{ putio_cli_command_path }}"
+      register: putio_cli_command_stat
+
+    - name: Probe the installed putio version
+      ansible.builtin.command:
+        argv: ["{{ putio_cli_command_path }}", version]
+      register: putio_cli_existing_version
+      become: true
+      become_user: "{{ putio_cli_runtime_user }}"
+      become_flags: -H
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: putio_cli_command_stat.stat.exists
+
+    - name: Determine whether the build must run
+      ansible.builtin.set_fact:
+        putio_cli_build_required: >-
+          {{ putio_cli_git_checkout.changed
+             or not putio_cli_command_stat.stat.exists
+             or (putio_cli_existing_version.rc | default(1)) != 0
+             or putio_cli_effective_expected_version not in
+                (putio_cli_existing_version.stdout | default(''))
+             or not putio_cli_stamp_stat.stat.exists
+             or not putio_cli_dependency_marker.stat.exists
+             or (putio_cli_stamp.content | default('') | b64decode | trim) != putio_cli_stamp_content }}
 
     - name: Check for the pinned pnpm build tool
       ansible.builtin.stat:
         path: "{{ putio_cli_node_prefix }}/bin/pnpm"
       register: putio_cli_pnpm_stat
+
+    - name: Invalidate the build stamp before rebuilding
+      ansible.builtin.file:
+        path: "{{ putio_cli_stamp_path }}"
+        state: absent
+      become: true
+      when: putio_cli_build_required or not putio_cli_pnpm_stat.stat.exists
 
     - name: Install the pinned pnpm build tool
       ansible.builtin.command:
@@ -228,32 +462,34 @@
           - "{{ putio_cli_node_prefix }}"
           - "pnpm@{{ putio_cli_pnpm_version }}"
       become: true
+      environment:
+        PATH: "{{ putio_cli_node_prefix }}/bin:/usr/local/bin:/usr/bin:/bin"
       register: putio_cli_pnpm_install
       changed_when: putio_cli_pnpm_install.rc == 0
-      when: putio_cli_git_checkout.changed or not putio_cli_pnpm_stat.stat.exists
+      when: putio_cli_build_required or not putio_cli_pnpm_stat.stat.exists
 
-    - name: Check for the installed putio command
-      ansible.builtin.stat:
-        path: "{{ putio_cli_command_path }}"
-      register: putio_cli_command_stat
-
-    - name: Check for installed putio-cli dependencies
-      ansible.builtin.stat:
-        path: "{{ putio_cli_source_dir }}/node_modules"
-      register: putio_cli_node_modules_stat
-
-    - name: Ensure user-scoped Node build directories exist
+    - name: Create the private putio-cli build state directory
       ansible.builtin.file:
-        path: "{{ item }}"
+        path: "{{ putio_cli_source_dir }}/.build-state"
         state: directory
         owner: "{{ putio_cli_runtime_user }}"
         group: "{{ putio_cli_runtime_group }}"
         mode: "0700"
-      loop:
-        - "{{ putio_cli_runtime_user_home }}/.config/pnpm"
-        - "{{ putio_cli_runtime_user_home }}/.cache"
-        - "{{ putio_cli_runtime_user_home }}/.local/share"
       become: true
+      become_user: "{{ putio_cli_runtime_user }}"
+      become_flags: -H
+
+    - name: Create private putio-cli package-manager directories
+      ansible.builtin.file:
+        path: "{{ putio_cli_source_dir }}/.build-state/{{ item }}"
+        state: directory
+        owner: "{{ putio_cli_runtime_user }}"
+        group: "{{ putio_cli_runtime_group }}"
+        mode: "0700"
+      loop: [config/pnpm, cache, share/pnpm]
+      become: true
+      become_user: "{{ putio_cli_runtime_user }}"
+      become_flags: -H
 
     - name: Install pinned putio-cli dependencies
       ansible.builtin.command:
@@ -270,14 +506,14 @@
         HOME: "{{ putio_cli_runtime_user_home }}"
         USER: "{{ putio_cli_runtime_user }}"
         LOGNAME: "{{ putio_cli_runtime_user }}"
-        XDG_CONFIG_HOME: "{{ putio_cli_runtime_user_home }}/.config"
-        XDG_CACHE_HOME: "{{ putio_cli_runtime_user_home }}/.cache"
-        XDG_DATA_HOME: "{{ putio_cli_runtime_user_home }}/.local/share"
-        PNPM_HOME: "{{ putio_cli_runtime_user_home }}/.local/share/pnpm"
+        XDG_CONFIG_HOME: "{{ putio_cli_source_dir }}/.build-state/config"
+        XDG_CACHE_HOME: "{{ putio_cli_source_dir }}/.build-state/cache"
+        XDG_DATA_HOME: "{{ putio_cli_source_dir }}/.build-state/share"
+        PNPM_HOME: "{{ putio_cli_source_dir }}/.build-state/share/pnpm"
         PATH: "{{ putio_cli_node_prefix }}/bin:/usr/local/bin:/usr/bin:/bin"
       register: putio_cli_dependencies
       changed_when: true
-      when: putio_cli_git_checkout.changed or not putio_cli_node_modules_stat.stat.exists
+      when: putio_cli_build_required
 
     - name: Build the official putio-cli SEA binary
       ansible.builtin.command:
@@ -294,14 +530,14 @@
         HOME: "{{ putio_cli_runtime_user_home }}"
         USER: "{{ putio_cli_runtime_user }}"
         LOGNAME: "{{ putio_cli_runtime_user }}"
-        XDG_CONFIG_HOME: "{{ putio_cli_runtime_user_home }}/.config"
-        XDG_CACHE_HOME: "{{ putio_cli_runtime_user_home }}/.cache"
-        XDG_DATA_HOME: "{{ putio_cli_runtime_user_home }}/.local/share"
-        PNPM_HOME: "{{ putio_cli_runtime_user_home }}/.local/share/pnpm"
+        XDG_CONFIG_HOME: "{{ putio_cli_source_dir }}/.build-state/config"
+        XDG_CACHE_HOME: "{{ putio_cli_source_dir }}/.build-state/cache"
+        XDG_DATA_HOME: "{{ putio_cli_source_dir }}/.build-state/share"
+        PNPM_HOME: "{{ putio_cli_source_dir }}/.build-state/share/pnpm"
         PATH: "{{ putio_cli_node_prefix }}/bin:/usr/local/bin:/usr/bin:/bin"
       register: putio_cli_build
       changed_when: true
-      when: putio_cli_git_checkout.changed or not putio_cli_command_stat.stat.exists
+      when: putio_cli_build_required
 
     - name: Verify the official putio-cli SEA binary
       ansible.builtin.command:
@@ -318,14 +554,14 @@
         HOME: "{{ putio_cli_runtime_user_home }}"
         USER: "{{ putio_cli_runtime_user }}"
         LOGNAME: "{{ putio_cli_runtime_user }}"
-        XDG_CONFIG_HOME: "{{ putio_cli_runtime_user_home }}/.config"
-        XDG_CACHE_HOME: "{{ putio_cli_runtime_user_home }}/.cache"
-        XDG_DATA_HOME: "{{ putio_cli_runtime_user_home }}/.local/share"
-        PNPM_HOME: "{{ putio_cli_runtime_user_home }}/.local/share/pnpm"
+        XDG_CONFIG_HOME: "{{ putio_cli_source_dir }}/.build-state/config"
+        XDG_CACHE_HOME: "{{ putio_cli_source_dir }}/.build-state/cache"
+        XDG_DATA_HOME: "{{ putio_cli_source_dir }}/.build-state/share"
+        PNPM_HOME: "{{ putio_cli_source_dir }}/.build-state/share/pnpm"
         PATH: "{{ putio_cli_node_prefix }}/bin:/usr/local/bin:/usr/bin:/bin"
       changed_when: false
       check_mode: false
-      when: putio_cli_git_checkout.changed or putio_cli_build.changed | default(false)
+      when: putio_cli_build_required and not ansible_check_mode
 
     - name: Install the built putio command
       ansible.builtin.copy:
@@ -336,7 +572,7 @@
         mode: "0755"
         remote_src: true
       become: true
-      when: putio_cli_git_checkout.changed or putio_cli_build.changed | default(false)
+      when: putio_cli_build_required and not ansible_check_mode
 
     - name: Validate installed putio-cli version
       ansible.builtin.command:
@@ -346,6 +582,10 @@
       register: putio_cli_version
       changed_when: false
       check_mode: false
+      become: true
+      become_user: "{{ putio_cli_runtime_user }}"
+      become_flags: -H
+      when: not ansible_check_mode or not putio_cli_build_required
 
     - name: Assert expected putio-cli version
       ansible.builtin.assert:
@@ -355,3 +595,13 @@
           Installed putio-cli did not report
           {{ putio_cli_effective_expected_version }}:
           {{ putio_cli_version.stdout }}
+      when: not ansible_check_mode or not putio_cli_build_required
+
+    - name: Record successfully validated build inputs
+      ansible.builtin.copy:
+        content: "{{ putio_cli_stamp_content }}\n"
+        dest: "{{ putio_cli_stamp_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+      become: true

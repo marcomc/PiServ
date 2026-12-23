@@ -75,6 +75,36 @@
             putio_cli_node_install_root: "{{ putio_cli_test_root.path }}/nodejs"
             putio_cli_command_path: "{{ putio_cli_test_root.path }}/bin/putio"
 
+        - name: Assert the second convergence reuses the successful build
+          ansible.builtin.assert:
+            that:
+              - not putio_cli_build_required
+
+        - name: Remove the build stamp to simulate an interrupted build
+          ansible.builtin.file:
+            path: "{{ putio_cli_stamp_path }}"
+            state: absent
+          become: true
+
+        - name: Recover the interrupted build
+          ansible.builtin.include_role:
+            name: "{{ playbook_dir | dirname }}"
+          vars:
+            putio_cli_state: present
+            putio_cli_runtime_user: >-
+              {{ ansible_user | default(ansible_facts['user_id'] | default('root')) }}
+            putio_cli_runtime_group: >-
+              {{ ansible_user | default(ansible_facts['user_id'] | default('root')) }}
+            putio_cli_runtime_user_home: "{{ putio_cli_test_root.path }}/home"
+            putio_cli_source_dir: "{{ putio_cli_test_root.path }}/build/source"
+            putio_cli_node_install_root: "{{ putio_cli_test_root.path }}/nodejs"
+            putio_cli_command_path: "{{ putio_cli_test_root.path }}/bin/putio"
+
+        - name: Assert the interrupted build was repeated
+          ansible.builtin.assert:
+            that:
+              - putio_cli_build_required
+
         - name: Inspect existing source parent after role convergence
           ansible.builtin.stat:
             path: "{{ putio_cli_test_root.path }}/build"

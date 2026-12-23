@@ -44,7 +44,7 @@ ansible-galaxy role install marcomc.putio_cli,0.1.0
 | `putio_cli_state` | `present` | Install or remove the CLI |
 | `putio_cli_runtime_user` | Remote Ansible user | Owns the temporary source/build tree |
 | `putio_cli_runtime_group` | Same as runtime user | Group for the source/build tree; override for shared primary groups |
-| `putio_cli_runtime_user_home` | `/home/<runtime user>` (`/root` for root) | Home used for package-manager state; override for nonstandard homes |
+| `putio_cli_runtime_user_home` | `/home/<runtime user>` (`/root` for root) | Home used by the build user; override for nonstandard homes |
 | `putio_cli_repo_version` | `v1.6.2` | Official putio-cli Git ref |
 | `putio_cli_expected_version` | Derived from the SemVer ref | Optional reported-version override for non-tag refs |
 | `putio_cli_node_version` | `24.18.0` | Pinned official Node.js build runtime |
@@ -76,8 +76,15 @@ Missing source and command parent directories are created as needed; existing
 source-parent metadata is preserved. An existing `putio_cli_node_install_root`
 must be a non-symlink, root-owned directory with mode `0755`; unsafe or
 unexpected existing roots are rejected without changing their metadata.
+Build package-manager state stays in the source directory. A successful build
+records the source revision and tool versions so changes or interrupted builds
+trigger a rebuild on the next run. Configured lifecycle paths must be absolute,
+separate and free of symlink traversal.
 
-`state: absent` removes the installed command, source tree, and the Node.js
+In check mode, a fresh installation reports pending work and defers checks that
+require installed files.
+
+`state: absent` removes the installed command, source tree, build stamp, and the Node.js
 runtime directory for the configured Node.js version and architecture. Other
 versions under `putio_cli_node_install_root` remain untouched. It does not
 remove put.io user configuration.

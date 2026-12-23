@@ -32,13 +32,12 @@
         mode: "0755"
       when: ansible_facts.system == 'Linux'
 
-    - name: Create the source and command fixtures owned by the role
+    - name: Create the command fixture directory
       ansible.builtin.file:
         path: "{{ item }}"
         state: directory
         mode: "0755"
       loop:
-        - "{{ putio_cli_test_root.path }}/source"
         - "{{ putio_cli_test_root.path }}/bin"
       when: ansible_facts.system == 'Linux'
 
@@ -47,6 +46,14 @@
         path: "{{ putio_cli_test_root.path }}/bin/putio"
         state: touch
         mode: "0755"
+      when: ansible_facts.system == 'Linux'
+
+    - name: Mark the role-owned Node.js runtime
+      ansible.builtin.copy:
+        content: "putio_cli\n"
+        dest: >-
+          {{ putio_cli_test_root.path }}/nodejs/node-v24.18.0-linux-{{ putio_cli_test_node_arch }}/.putio-cli-managed
+        mode: "0644"
       when: ansible_facts.system == 'Linux'
 
     - name: Load putio_cli role defaults and argument validation
@@ -106,6 +113,28 @@
         state: directory
         mode: "1777"
       when: ansible_facts.system == 'Linux'
+
+    - name: Verify unsafe removal paths are rejected
+      when: ansible_facts.system == 'Linux'
+      block:
+        - name: Attempt removal with an overlapping source path
+          ansible.builtin.include_role:
+            name: "{{ playbook_dir | dirname }}"
+          vars:
+            putio_cli_state: absent
+            putio_cli_source_dir: "{{ putio_cli_node_root_test_root.path }}"
+            putio_cli_node_install_root: "{{ putio_cli_node_root_test_root.path }}/nodejs"
+            putio_cli_command_path: "{{ putio_cli_node_root_test_root.path }}/bin/putio"
+
+        - name: Fail if overlapping removal paths are accepted
+          ansible.builtin.fail:
+            msg: The role accepted overlapping removal paths.
+
+      rescue:
+        - name: Assert removal failed at the path preflight
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Reject overlapping lifecycle paths'
 
     - name: Verify unsafe Node.js install roots are rejected before installation
       when: ansible_facts.system == 'Linux'
