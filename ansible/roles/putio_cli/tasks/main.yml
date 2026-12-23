@@ -159,6 +159,47 @@
       become: true
       when: putio_cli_node_owner_marker.stat.exists
 
+- name: Validate the versioned Node.js runtime before reuse
+  when: putio_cli_state == 'present'
+  block:
+    - name: Resolve the Node.js runtime and binary directory
+      ansible.builtin.command:
+        argv: [readlink, -m, --, "{{ item }}"]
+      loop:
+        - "{{ putio_cli_node_prefix }}"
+        - "{{ putio_cli_node_prefix }}/bin"
+        - "{{ putio_cli_node_prefix }}/bin/node"
+      register: putio_cli_resolved_runtime
+      changed_when: false
+      check_mode: false
+
+    - name: Reject aliased Node.js runtime paths
+      ansible.builtin.assert:
+        that:
+          - item.stdout == item.item
+        fail_msg: Node.js runtime paths must not traverse symlinks.
+      loop: "{{ putio_cli_resolved_runtime.results }}"
+
+    - name: Inspect the existing Node.js runtime
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+      loop:
+        - "{{ putio_cli_node_prefix }}"
+        - "{{ putio_cli_node_prefix }}/bin"
+        - "{{ putio_cli_node_prefix }}/bin/node"
+      register: putio_cli_runtime_paths
+
+    - name: Require root-owned runtime paths without group or world write access
+      ansible.builtin.assert:
+        that:
+          - >-
+            not item.stat.exists or
+            (item.stat.pw_name == 'root' and not item.stat.islnk and
+             not item.stat.wgrp and not item.stat.woth)
+        fail_msg: Existing Node.js runtime paths must be root-owned and non-writable by others.
+      loop: "{{ putio_cli_runtime_paths.results }}"
+
 - name: Inspect putio-cli prerequisites in check mode
   when: ansible_check_mode and putio_cli_state == 'present'
   block:
@@ -179,12 +220,8 @@
       changed_when: true
       when: putio_cli_check_files.results | rejectattr('stat.exists') | list | length > 0
 
-- name: Install putio-cli when present
-  when:
-    - putio_cli_state == 'present'
-    - >-
-      not ansible_check_mode
-      or (putio_cli_check_files.results | rejectattr('stat.exists') | list | length == 0)
+- name: Validate putio-cli installation configuration
+  when: putio_cli_state == 'present'
   block:
     - name: Inspect the Node.js install root
       ansible.builtin.stat:
@@ -272,6 +309,13 @@
             or putio_cli_install_paths.results[1].stat.isreg
         fail_msg: The source must be a directory and the command must be a regular file.
 
+- name: Install putio-cli when present
+  when:
+    - putio_cli_state == 'present'
+    - >-
+      not ansible_check_mode
+      or (putio_cli_check_files.results | rejectattr('stat.exists') | list | length == 0)
+  block:
     - name: Install putio-cli build prerequisites
       ansible.builtin.apt:
         name: "{{ putio_cli_apt_packages }}"

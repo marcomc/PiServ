@@ -114,6 +114,83 @@
         mode: "1777"
       when: ansible_facts.system == 'Linux'
 
+    - name: Reject an unsafe Node.js root during check mode
+      when: ansible_facts.system == 'Linux'
+      block:
+        - name: Preview the partial installation
+          ansible.builtin.include_role:
+            name: "{{ playbook_dir | dirname }}"
+            apply:
+              check_mode: true
+          vars:
+            putio_cli_state: present
+            putio_cli_runtime_user: root
+            putio_cli_runtime_group: root
+            putio_cli_source_dir: "{{ putio_cli_node_root_test_root.path }}/source"
+            putio_cli_node_install_root: "{{ putio_cli_node_root_test_root.path }}/nodejs"
+            putio_cli_command_path: "{{ putio_cli_node_root_test_root.path }}/bin/putio"
+
+        - name: Fail if the unsafe preview was accepted
+          ansible.builtin.fail:
+            msg: The role accepted an unsafe Node.js root in check mode.
+      rescue:
+        - name: Verify the preview failed at root validation
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Validate the Node.js install root'
+
+    - name: Create a separate Node.js runtime alias fixture
+      ansible.builtin.file:
+        path: "{{ putio_cli_node_root_test_root.path }}/nodejs"
+        state: directory
+        mode: "0755"
+      when: ansible_facts.system == 'Linux'
+
+    - name: Link the versioned runtime to an unrelated directory
+      ansible.builtin.file:
+        src: "{{ putio_cli_node_root_test_root.path }}"
+        dest: >-
+          {{ putio_cli_node_root_test_root.path }}/nodejs/node-v24.18.0-linux-{{ putio_cli_test_node_arch }}
+        state: link
+      when: ansible_facts.system == 'Linux'
+
+    - name: Reject an aliased Node.js runtime
+      when: ansible_facts.system == 'Linux'
+      block:
+        - name: Attempt installation with an aliased runtime
+          ansible.builtin.include_role:
+            name: "{{ playbook_dir | dirname }}"
+          vars:
+            putio_cli_state: present
+            putio_cli_runtime_user: root
+            putio_cli_runtime_group: root
+            putio_cli_source_dir: "{{ putio_cli_node_root_test_root.path }}/source"
+            putio_cli_node_install_root: "{{ putio_cli_node_root_test_root.path }}/nodejs"
+            putio_cli_command_path: "{{ putio_cli_node_root_test_root.path }}/bin/putio"
+
+        - name: Fail if the runtime alias was accepted
+          ansible.builtin.fail:
+            msg: The role accepted an aliased Node.js runtime.
+      rescue:
+        - name: Verify the alias failed at runtime validation
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Reject aliased Node.js runtime paths'
+
+    - name: Remove the runtime alias fixture
+      ansible.builtin.file:
+        path: >-
+          {{ putio_cli_node_root_test_root.path }}/nodejs/node-v24.18.0-linux-{{ putio_cli_test_node_arch }}
+        state: absent
+      when: ansible_facts.system == 'Linux'
+
+    - name: Restore the unsafe Node.js root fixture
+      ansible.builtin.file:
+        path: "{{ putio_cli_node_root_test_root.path }}/nodejs"
+        state: directory
+        mode: "1777"
+      when: ansible_facts.system == 'Linux'
+
     - name: Verify unsafe removal paths are rejected
       when: ansible_facts.system == 'Linux'
       block:
