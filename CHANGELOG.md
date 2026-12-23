@@ -18,6 +18,12 @@ Planned minor release: 0.7.0 (provisional).
 - Configured the PiServ Jackett Search playbook to update from upstream `main`
   on each run instead of pinning a release version.
 
+### RaiPlaySound CLI
+
+- Pin the daily sync playbook to RaiPlaySound CLI 2.6.0 and set `EMAIL_FORMAT`
+  to `grouped` by default, with documented `grouped`, `timeline`, and
+  plain-text choices for PiServ.
+
 ### pCloud
 
 - Add an optional shared-mount switch for v2 and v3, with a persistent

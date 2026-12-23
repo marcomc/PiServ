@@ -19,19 +19,18 @@ RaiPlaySound podcast output directly into the pCloud-backed podcast target.
 
 ## Status
 
-Installed and validated on PiServ on 2026-07-08. The user timer is active and
-the first manual service run completed successfully with direct writes to
-pCloud. The existing live config now includes mail-summary keys and the email
-summary dry-run path has been validated without sending.
+The scheduled service was installed and validated on 2026-07-08. On
+2026-12-23, the installed CLI reported 2.6.0, the user timer was active and
+enabled, and the existing config specified `EMAIL_FORMAT="grouped"`. This
+check did not run the daily sync or send email.
 
 ## Runtime Shape
 
 | Item | Value |
 | --- | --- |
 | Runtime user | `admin` |
-| CLI version | `2.5.0` |
-| Source revision | `55dfb29c0c15cc30c603338072261fabf5e52fe4` |
-| Source path | `/opt/raiplaysound-cli` |
+| CLI version | `2.6.0` reported by the active launcher |
+| Runtime tree | `/home/admin/.local/share/raiplaysound-cli` |
 | Command | `/home/admin/.local/bin/raiplaysound-cli-daily-sync` |
 | Config | `/home/admin/.config/raiplaysound-cli/piserv-daily-sync.conf` |
 | Log | `/home/admin/.local/state/raiplaysound-cli/daily-sync.log` |
@@ -64,6 +63,9 @@ service/timer. To select a specific release, set
 `raiplaysound_cli_release` in `ansible/playbooks/raiplaysound-cli-daily-sync.yml`
 to its Git tag, for example `v2.5.0`.
 
+The PiServ playbook selects the published `v2.6.0` release, which includes
+the email layout options. Running the playbook installs that release.
+
 ## Config Management
 
 PiServ uses create-only config management:
@@ -71,6 +73,10 @@ PiServ uses create-only config management:
 | Role variable | PiServ value | Effect |
 | --- | --- | --- |
 | `raiplaysound_cli_config_mode` | `create` | Create the config from role defaults when missing and preserve later direct edits |
+
+`EMAIL_FORMAT` defaults to `grouped`. Change the existing config to `timeline`
+for the date-based HTML layout or `text` for plain text only. The current PiServ
+config explicitly sets `EMAIL_FORMAT="grouped"`.
 
 Edit the active config directly on PiServ:
 
@@ -102,7 +108,13 @@ EMAIL_FROM="operator@example.com"
 EMAIL_FROM_NAME="PiServ RaiPlaySound"
 EMAIL_SUBJECT_PREFIX="[PiServ raiplaysound-cli]"
 MSMTP_BIN="/usr/local/bin/msmtp-system"
+EMAIL_FORMAT="grouped"
 ```
+
+`EMAIL_FORMAT` selects the daily sync email layout. `grouped` is the compact
+HTML default, `timeline` groups episodes by date, and `text` sends only the
+compact plain-text report. Edit the existing config directly to change it;
+Ansible's create-only mode preserves that choice.
 
 ## Operate
 
@@ -194,3 +206,6 @@ Rollback does not delete downloaded podcast files.
 | 2026-07-08 | Direct-write proof | New `seigradi` `.m4a` written under the pCloud target |
 | 2026-07-08 | Email wiring | Existing live config now uses local `root` and `/usr/local/bin/msmtp-system` |
 | 2026-07-08 | Email dry run | `send_email_summary(..., dry_run=True)` returned `0` without sending |
+| 2026-10-24 | Ansible CLI refresh | Passed with `changed=1`, `failed=0`; source revision remained `dba70a4` |
+| 2026-10-24 | Email-layout candidate | Installed from a separate local source snapshot and virtualenv; both launchers point to the candidate |
+| 2026-10-24 | Email layout and MIME checks | `grouped`, `timeline`, and `text` passed with `dry_run=True`; no email or daily service run |

@@ -27,7 +27,8 @@
   roles:
     - role: raiplaysound_cli
       vars:
-        raiplaysound_cli_release: latest
+        raiplaysound_cli_release: v2.6.0
+        raiplaysound_cli_expected_version: "2.6.0"
         raiplaysound_cli_config_path: "/home/{{ raiplaysound_cli_runtime_user }}/.config/raiplaysound-cli/piserv-daily-sync.conf"
         raiplaysound_cli_config_mode: create
         raiplaysound_cli_manage_user_timer: true
@@ -52,3 +53,4 @@
           EMAIL_FROM_NAME: PiServ RaiPlaySound
           EMAIL_SUBJECT_PREFIX: "[PiServ raiplaysound-cli]"
           MSMTP_BIN: /usr/local/bin/msmtp-system
+          EMAIL_FORMAT: grouped

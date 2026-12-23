@@ -1,0 +1,21 @@
+---
+- name: Test RaiPlaySound email format configuration rendering
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../defaults/main.yml
+  tasks:
+    - name: Verify the default and supported email format overrides
+      ansible.builtin.assert:
+        that:
+          - >-
+            ('EMAIL_FORMAT="' ~ item.expected ~ '"') in
+            lookup('ansible.builtin.template', playbook_dir ~ '/../templates/raiplaysound-cli.conf.j2')
+          - "'AUDIO_FORMAT=\"m4a\"' in lookup('ansible.builtin.template', playbook_dir ~ '/../templates/raiplaysound-cli.conf.j2')"
+      vars:
+        raiplaysound_cli_effective_config: >-
+          {{ raiplaysound_cli_config_defaults | combine(item.override, recursive=true) }}
+      loop:
+        - {override: {}, expected: grouped}
+        - {override: {EMAIL_FORMAT: timeline}, expected: timeline}
+        - {override: {EMAIL_FORMAT: text}, expected: text}
