@@ -4,6 +4,20 @@
 
 Planned minor release: 0.7.0 (provisional).
 
+### put.io CLI
+
+- Added the project-local `putio_cli` Galaxy-ready role and PiServ integration
+  for building the official put.io CLI on Linux ARM64.
+- Avoided rewriting existing source-parent permissions and validates existing
+  Node.js install-root metadata instead of changing it.
+- Fixed fresh CLI builds and check-mode previews, isolated build state, and
+  validated removal paths and build inputs before convergence.
+
+### Jackett Search
+
+- Configured the PiServ Jackett Search playbook to update from upstream `main`
+  on each run instead of pinning a release version.
+
 ### mDNS
 
 - Manage Avahi on a single interface selected in PiServ group vars, defaulting
