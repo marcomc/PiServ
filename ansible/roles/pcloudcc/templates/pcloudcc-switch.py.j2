@@ -187,6 +187,7 @@ def login_switch(version, allow_v2_queue, login):
             systemctl("disable", UNITS[old])
         started = time.time()
         login()
+        systemctl("start", UNITS[version])
         wait_mounted(version, started)
         systemctl("enable", UNITS[version])
         save_selection(version)

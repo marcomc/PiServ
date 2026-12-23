@@ -82,6 +82,7 @@ class SwitchTests(unittest.TestCase):
                              side_effect=lambda *args: events.append("mounted")):
             systemctl.return_value.returncode = 0
             self.module.login_switch("2", True, lambda: events.append("login"))
+            self.assertIn(unittest.mock.call("start", "pcloudcc.service"), systemctl.call_args_list)
         self.assertEqual(events, ["login", "mounted"])
         self.assertEqual(self.module.STATE.read_text(), "2\n")
 

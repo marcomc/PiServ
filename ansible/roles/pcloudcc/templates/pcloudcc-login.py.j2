@@ -30,13 +30,13 @@ def run(args, **kwargs):
 
 def mounted():
     return subprocess.run(["/usr/bin/findmnt", "--mountpoint", MOUNT],
-                          stdout=subprocess.DEVNULL, check=False).returncode == 0
+                          stdout=subprocess.DEVNULL, check=False, timeout=15).returncode == 0
 
 
 def service_matches():
     result = subprocess.run(
         ["systemctl", "--user", "show", SERVICE, "-p", "ExecStart", "--value"],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, check=False, timeout=15,
     )
     binary = "pcloud-cli" if MAJOR == 3 else "pcloudcc"
     return result.returncode == 0 and binary in result.stdout
@@ -194,14 +194,10 @@ def legacy_login():
         raise
 
 
-def login_client():
-    if os.getuid() != pwd.getpwnam(USER).pw_uid:
-        raise RuntimeError("Run as the configured pCloud runtime user")
-    if not os.isatty(0):
-        raise RuntimeError("An interactive terminal is required")
+def login_client(coordinated=False):
     loaded = service_matches()
-    if loaded:
-        run(["systemctl", "--user", "stop", SERVICE])
+    if loaded and not coordinated:
+        run(["systemctl", "--user", "stop", SERVICE], timeout=300)
     if mounted():
         raise RuntimeError("Mount is still active; refusing recovery")
     if MAJOR == 2:
@@ -216,12 +212,14 @@ def login_client():
         run(["/usr/bin/pcloud-cli", "auth", "login"], env=v3_login_environment())
         if not has_saved_auth(Path(V3_HOME) / ".pcloud-cli/data.db"):
             raise RuntimeError("V3 login did not save an authentication token")
+    if coordinated:
+        return
     if loaded:
-        run(["systemctl", "--user", "start", SERVICE])
+        run(["systemctl", "--user", "start", SERVICE], timeout=300)
         for _ in range(60):
             if mounted() and subprocess.run(
                     ["systemctl", "--user", "is-active", "--quiet", SERVICE],
-                    check=False).returncode == 0:
+                    check=False, timeout=15).returncode == 0:
                 print("pCloud service started and mount is present.")
                 return
             time.sleep(1)
@@ -236,26 +234,33 @@ def main():
     args = parser.parse_args()
     if args.allow_v2_queue and (not args.activate or MAJOR != 2):
         parser.error("--allow-v2-queue requires activation of V2")
+    if os.getuid() != pwd.getpwnam(USER).pw_uid:
+        raise RuntimeError("Run as the configured pCloud runtime user")
+    if not os.isatty(0):
+        raise RuntimeError("An interactive terminal is required")
     if args.activate:
         if not service_matches():
             raise RuntimeError("The target pCloud service is not installed")
         # The dispatcher holds the shared lock while the switch and login run.
         switch = runpy.run_path("/usr/local/bin/pcloudcc-switch")["login_switch"]
-        switch(str(MAJOR), args.allow_v2_queue, login_client)
+        switch(str(MAJOR), args.allow_v2_queue, lambda: login_client(coordinated=True))
     else:
         was_active = service_matches() and subprocess.run(
-            ["systemctl", "--user", "is-active", "--quiet", SERVICE], check=False
+            ["systemctl", "--user", "is-active", "--quiet", SERVICE], check=False, timeout=15
         ).returncode == 0
         try:
             login_client()
-        except BaseException:
-            if was_active:
+        except BaseException as error:
+            if isinstance(error, subprocess.TimeoutExpired):
+                print("A systemd job may still be running; inspect the service before retrying",
+                      file=sys.stderr)
+            elif was_active:
                 try:
                     if not mounted() and not client_running("pcloud-cli" if MAJOR == 3 else "pcloudcc"):
                         db = Path(V3_HOME) / ".pcloud-cli/data.db" if MAJOR == 3 else None
                         if not has_saved_auth(db):
                             raise RuntimeError("The previous client has no saved authentication")
-                        run(["systemctl", "--user", "start", SERVICE])
+                        run(["systemctl", "--user", "start", SERVICE], timeout=300)
                     else:
                         raise RuntimeError("A pCloud client or mount is still present")
                 except Exception as error:

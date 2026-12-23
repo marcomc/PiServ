@@ -172,6 +172,16 @@ class LoginTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.object(self.module.Path, "home", return_value=self.home).start()
 
+    def test_coordinated_login_does_not_start_or_stop_units(self):
+        with patch.object(self.module, "service_matches", return_value=True), \
+                patch.object(self.module, "mounted", return_value=False), \
+                patch.object(self.module, "client_running", return_value=False), \
+                patch.object(self.module, "legacy_login") as login, \
+                patch.object(self.module, "run") as run:
+            self.module.login_client(coordinated=True)
+            login.assert_called_once()
+            run.assert_not_called()
+
     def test_rejected_token_backup_and_narrow_restore(self):
         result = type("Result", (), {"returncode": 0, "stdout": json.dumps(
             {"MESSAGE": "Down: x| Up: y, status is BAD_LOGIN_TOKEN"})})()
