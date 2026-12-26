@@ -5,23 +5,24 @@ import asyncio
 import os
 import sys
 
-import httpx2
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-from mcp.client.streamable_http import streamable_http_client
+from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 from mcp.types import PaginatedRequestParams
 
 
 async def tool_names(streams):
     """Read every page of the tool catalog, rejecting repeated cursors."""
-    async with ClientSession(*streams) as session:
+    # Older HTTP transports also return a session-ID callback.
+    async with ClientSession(*streams[:2]) as session:
         await session.initialize()
         names, seen, cursor = set(), set(), None
         while True:
             params = PaginatedRequestParams(cursor=cursor) if cursor else None
             result = await session.list_tools(params=params)
             names.update(tool.name for tool in result.tools)
-            cursor = result.next_cursor
+            # The SDK exposes this as nextCursor or next_cursor by version.
+            cursor = result.model_dump(by_alias=True).get("nextCursor")
             if not cursor:
                 return names
             if cursor in seen:
@@ -46,9 +47,8 @@ async def main():
         headers = {}
         if sys.argv[1] == "http":
             headers["Authorization"] = f"Bearer {os.environ[sys.argv[3]]}"
-        async with httpx2.AsyncClient(
-            headers=headers, timeout=30
-        ) as client:
+        async with create_mcp_http_client(headers=headers) as client:
+            client.follow_redirects = False
             async with streamable_http_client(sys.argv[2], http_client=client) as streams:
                 names = await tool_names(streams)
         if not names:

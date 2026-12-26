@@ -91,6 +91,7 @@
       - /usr/bin/test
       - -r
       - "{{ hermes_pm_fixture_venv }}/package"
+  become: true
   become_user: hermes-agent
   changed_when: false
 
@@ -112,6 +113,7 @@
         src: /var/tmp/hermes-pm-sentinel
         dest: "{{ hermes_pm_fixture_venv }}/hard-link"
         state: hard
+        mode: "0600"
 
     - name: Reject the unsafe generation before changing ownership
       ansible.builtin.include_role:

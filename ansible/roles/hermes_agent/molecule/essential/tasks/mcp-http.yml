@@ -187,7 +187,8 @@
         name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
         tasks_from: configure-mcp-http.yml
       vars:
-        <<: *mcp_fixture_vars
+        hermes_agent_mcp_http_service: hermes-mcp-fixture.service
+        hermes_agent_mcp_http_launcher: /usr/local/libexec/hermes-mcp-fixture.py
         hermes_agent_runtime_venv: /opt/hermes-mcp-missing-venv
 
     - name: Reject an unexpectedly successful broken launcher
@@ -207,6 +208,7 @@
           - "{{ lookup('ansible.builtin.file', lookup('env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/files/probe-mcp.py') }}"
           - bridge-http
           - http://127.0.0.1:8765/mcp
+      become: true
       become_user: hermes-agent
       changed_when: false
 
