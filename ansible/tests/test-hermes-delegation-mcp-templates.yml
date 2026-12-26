@@ -240,6 +240,14 @@
           - "{{ hermes_delegation_mcp_template_test_directory.path }}/adapter.py"
       changed_when: false
 
+    - name: Exercise the delegation MCP acceptance harness
+      ansible.builtin.command:
+        argv:
+          - python3
+          - >-
+            {{ playbook_dir }}/../../scripts/tests/test-hermes-delegation-mcp-harness.py
+      changed_when: false
+
     - name: Exercise the rendered Home Assistant MCP credential broker
       ansible.builtin.command:
         argv:

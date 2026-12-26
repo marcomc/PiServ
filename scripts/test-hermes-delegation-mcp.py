@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import selectors
 import subprocess
 import sys
@@ -16,41 +17,57 @@ class ProtocolError(RuntimeError):
     """Raised when the MCP process violates the expected protocol contract."""
 
 
-def write_message(process: subprocess.Popen[str], message: dict[str, Any]) -> None:
+def write_message(process: subprocess.Popen[bytes], message: dict[str, Any]) -> None:
     """Send one newline-delimited MCP JSON-RPC message."""
     if process.stdin is None:
         raise ProtocolError("MCP stdin is unavailable")
-    process.stdin.write(json.dumps(message, separators=(",", ":")) + "\n")
+    process.stdin.write((json.dumps(message, separators=(",", ":")) + "\n").encode())
     process.stdin.flush()
 
 
-def read_response(
-    process: subprocess.Popen[str], request_id: int, timeout: float
-) -> dict[str, Any]:
-    """Read notifications until the response for request_id arrives."""
-    if process.stdout is None:
-        raise ProtocolError("MCP stdout is unavailable")
-    deadline = time.monotonic() + timeout
-    with selectors.DefaultSelector() as selector:
-        selector.register(process.stdout, selectors.EVENT_READ)
-        while time.monotonic() < deadline:
-            events = selector.select(deadline - time.monotonic())
-            if not events:
-                break
-            line = process.stdout.readline()
-            if not line:
-                raise ProtocolError(
-                    f"MCP process ended before response {request_id}; exit={process.poll()}"
-                )
-            try:
-                message = json.loads(line)
-            except json.JSONDecodeError as error:
-                raise ProtocolError(
-                    f"non-JSON MCP stdout: {line.rstrip()!r}"
-                ) from error
-            if message.get("id") == request_id:
-                return message
-    raise ProtocolError(f"timed out waiting for MCP response {request_id}")
+class ResponseReader:
+    """Read complete frames without hiding prefetched bytes from the selector."""
+
+    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        if process.stdout is None:
+            raise ProtocolError("MCP stdout is unavailable")
+        self.process = process
+        self.stdout = process.stdout
+        self.buffer = bytearray()
+
+    def read_response(self, request_id: int, timeout: float) -> dict[str, Any]:
+        """Read notifications until the response for request_id arrives."""
+        deadline = time.monotonic() + timeout
+        with selectors.DefaultSelector() as selector:
+            selector.register(self.stdout, selectors.EVENT_READ)
+            while time.monotonic() < deadline:
+                newline = self.buffer.find(b"\n")
+                if newline >= 0:
+                    if newline > 16 * 1024 * 1024:
+                        raise ProtocolError("MCP stdout frame exceeds 16 MiB")
+                    line = bytes(self.buffer[:newline])
+                    del self.buffer[: newline + 1]
+                    try:
+                        message = json.loads(line)
+                    except ValueError as error:
+                        raise ProtocolError("non-JSON MCP stdout") from error
+                    if not isinstance(message, dict):
+                        raise ProtocolError("MCP stdout frame is not an object")
+                    if message.get("id") == request_id:
+                        return message
+                    continue
+                if len(self.buffer) > 16 * 1024 * 1024:
+                    raise ProtocolError("MCP stdout frame exceeds 16 MiB")
+                if not selector.select(max(0, deadline - time.monotonic())):
+                    break
+                chunk = os.read(self.stdout.fileno(), 65536)
+                if not chunk:
+                    raise ProtocolError(
+                        f"MCP process ended before response {request_id}; "
+                        f"exit={self.process.poll()}"
+                    )
+                self.buffer.extend(chunk)
+        raise ProtocolError(f"timed out waiting for MCP response {request_id}")
 
 
 def exercise(command: list[str], prompt: str, timeout: float) -> dict[str, Any]:
@@ -59,11 +76,10 @@ def exercise(command: list[str], prompt: str, timeout: float) -> dict[str, Any]:
         command,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
+        stderr=subprocess.DEVNULL,
     )
     try:
+        reader = ResponseReader(process)
         write_message(
             process,
             {
@@ -80,7 +96,7 @@ def exercise(command: list[str], prompt: str, timeout: float) -> dict[str, Any]:
                 },
             },
         )
-        initialize = read_response(process, 1, timeout)
+        initialize = reader.read_response(1, timeout)
         if "error" in initialize:
             raise ProtocolError(f"initialize failed: {initialize['error']}")
         write_message(
@@ -91,7 +107,7 @@ def exercise(command: list[str], prompt: str, timeout: float) -> dict[str, Any]:
             process,
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
         )
-        tools_response = read_response(process, 2, timeout)
+        tools_response = reader.read_response(2, timeout)
         tools = tools_response.get("result", {}).get("tools", [])
         tool_names = [tool.get("name") for tool in tools]
         if tool_names != ["delegate_task"]:
@@ -105,7 +121,7 @@ def exercise(command: list[str], prompt: str, timeout: float) -> dict[str, Any]:
                 "params": {"name": "delegate_task", "arguments": {"prompt": prompt}},
             },
         )
-        call_response = read_response(process, 3, timeout)
+        call_response = reader.read_response(3, timeout)
         if "error" in call_response:
             raise ProtocolError(f"delegate_task MCP error: {call_response['error']}")
         result = call_response.get("result", {})
@@ -119,6 +135,11 @@ def exercise(command: list[str], prompt: str, timeout: float) -> dict[str, Any]:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+        finally:
+            if process.stdin is not None:
+                process.stdin.close()
+            if process.stdout is not None:
+                process.stdout.close()
 
 
 def main() -> int:
