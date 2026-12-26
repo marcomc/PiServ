@@ -4,6 +4,9 @@ All notable changes to this role are documented here.
 
 ## [Unreleased]
 
+- Exclude nested dependencies and build output from terminal UI fingerprints,
+  and verify the synchronized runtime before recording its digest.
+
 - Accept an unlisted `a2a` only when the installed resolver proves the
   explicit deny rule overrides an opt-in.
 
