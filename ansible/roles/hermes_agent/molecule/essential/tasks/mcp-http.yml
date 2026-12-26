@@ -26,6 +26,9 @@
       - mcp
       - httpx2
 
+- name: Verify the stdio child receives only the required application environment
+  ansible.builtin.include_tasks: mcp-stdio-environment.yml
+
 - name: Install the official plugin for the HTTP fixture
   ansible.builtin.include_role:
     name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
