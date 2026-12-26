@@ -1,0 +1,30 @@
+---
+- name: Recheck routing immediately before changing Serve
+  ansible.builtin.include_tasks: hermes-tailnet-inspect.yml
+
+- name: Report pending route changes
+  when: ansible_check_mode
+  ansible.builtin.debug:
+    msg: Serve changes require a normal run and successful upstream validation before publication.
+  changed_when: piserv_hermes_route_owned != piserv_hermes_publish
+
+- name: Reconcile only the selected Hermes HTTPS route
+  when: not ansible_check_mode and piserv_hermes_route_owned != piserv_hermes_publish
+  block:
+    - name: Apply the exact node-level Serve route
+      vars:
+        publish_web: [/usr/bin/tailscale, serve, --bg, "8787"]
+        publish_desktop: [/usr/bin/tailscale, serve, --bg, --https=8443, "http://127.0.0.1:9119"]
+        remove: [/usr/bin/tailscale, serve, --bg, "--https={{ piserv_hermes_https_port }}", --set-path=/, "off"]
+      ansible.builtin.command:
+        argv: >-
+          {{ (publish_web if piserv_hermes_https_port == 443 else publish_desktop)
+             if piserv_hermes_publish else remove }}
+      changed_when: true
+
+    - name: Re-read the applied Serve configuration
+      ansible.builtin.include_tasks: hermes-tailnet-inspect.yml
+
+    - name: Verify that the exact route reached its intended state
+      ansible.builtin.assert:
+        that: piserv_hermes_route_owned == piserv_hermes_publish

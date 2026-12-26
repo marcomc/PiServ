@@ -1,0 +1,130 @@
+---
+- name: Require an unprivileged service identity and canonical service paths
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_user is match('^[a-z_][a-z0-9_-]*\\Z') and hermes_agent_user != 'root'
+      - hermes_agent_group is match('^[a-z_][a-z0-9_-]*\\Z') and hermes_agent_group != 'root'
+      - hermes_agent_venv_state_file == hermes_agent_install_dir ~ '/.hermes-venv-managed.yml'
+      - hermes_agent_managed_config_path == hermes_agent_install_dir ~ '/.hermes-config.yaml'
+      - hermes_agent_home_assistant_mcp_token_env_file == hermes_agent_home ~ '/home-assistant-mcp.env'
+      - hermes_agent_codex_home is match('^(/[a-zA-Z0-9._-]+)+\\Z')
+      - hermes_agent_codex_home is not search('/[.]{1,2}(/|\\Z)')
+      - hermes_agent_runtime_venv is match('^(/[a-zA-Z0-9._-]+)+\\Z')
+      - hermes_agent_dashboard_bind_read_only_paths | length <= 1
+      - hermes_agent_runtime_venv is not search('/[.]{1,2}(/|\\Z)')
+
+- name: Authenticate the installed Agent paths and identity before reading policy
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import grp, pwd, stat, sys
+        from pathlib import Path
+        root, home = map(Path, sys.argv[1:3])
+        uid, gid = pwd.getpwnam(sys.argv[3]).pw_uid, grp.getgrnam(sys.argv[4]).gr_gid
+        if not uid or not gid or home.resolve() != home or root.resolve() != root:
+            raise SystemExit('Unsafe Agent runtime paths or identity')
+        for path in (root, *root.parents, *home.parents):
+            info = path.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                raise SystemExit('Untrusted Agent installation or home ancestor')
+        for path in (home, home / 'workspace'):
+            info = path.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_gid != gid or stat.S_IMODE(info.st_mode) != 0o700:
+                raise SystemExit('Expected a private Agent home and workspace')
+      - "{{ hermes_agent_install_dir }}"
+      - "{{ hermes_agent_home }}"
+      - "{{ hermes_agent_user }}"
+      - "{{ hermes_agent_group }}"
+  check_mode: false
+  changed_when: false
+
+- name: Read the installed Hermes runtime record
+  ansible.builtin.include_tasks: read-runtime-state.yml
+
+- name: Require the managed runtime record before starting dependent services
+  ansible.builtin.assert:
+    that: hermes_agent_runtime_verified
+    fail_msg: Reconcile the runtime record with the Agent role before running dependent services.
+
+- name: Require a workspace policy bind with a safe source path
+  ansible.builtin.assert:
+    that:
+      - item.destination == hermes_agent_home ~ '/workspace/AGENTS.md'
+      - item.source is match('^(/[a-zA-Z0-9._-]+)+\\Z')
+      - item.source is not search('/[.]{1,2}(/|\\Z)')
+  loop: "{{ hermes_agent_dashboard_bind_read_only_paths }}"
+
+- name: Validate the shared policy as the service identity
+  ansible.builtin.include_tasks: validate-dashboard-bind-source.yml
+  loop: "{{ hermes_agent_dashboard_bind_read_only_paths }}"
+  loop_control:
+    loop_var: hermes_agent_dashboard_bind
+
+- name: Fingerprint the authoritative service configuration
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_managed_config_path }}"
+    follow: false
+    checksum_algorithm: sha256
+  register: hermes_agent_service_config
+  no_log: true
+
+- name: Require an administrator-controlled service configuration
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_service_config.stat.exists
+      - hermes_agent_service_config.stat.isreg and hermes_agent_service_config.stat.nlink == 1
+      - hermes_agent_service_config.stat.uid == 0
+      - hermes_agent_service_config.stat.gr_name == hermes_agent_group
+      - hermes_agent_service_config.stat.mode == '0640'
+      - hermes_agent_service_config.stat.checksum is defined
+
+- name: Inspect the runtime configuration mount target
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_home }}/config.yaml"
+    follow: false
+    checksum_algorithm: sha256
+  register: hermes_agent_service_target
+  no_log: true
+
+- name: Require independent regular service targets
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_service_target.stat.exists
+      - hermes_agent_service_target.stat.isreg and hermes_agent_service_target.stat.nlink == 1
+      - hermes_agent_service_target.stat.pw_name == hermes_agent_user
+      - hermes_agent_service_target.stat.gr_name == hermes_agent_group
+      - hermes_agent_service_target.stat.mode == '0600'
+  no_log: true
+
+- name: Require runtime policy to match the managed Agent configuration
+  ansible.builtin.assert:
+    that: hermes_agent_service_target.stat.checksum == hermes_agent_service_config.stat.checksum
+    fail_msg: Reconcile Agent configuration drift with the Agent role before running dependent services.
+
+- name: Read the managed policy without editing either copy
+  ansible.builtin.slurp:
+    src: "{{ hermes_agent_managed_config_path }}"
+  register: hermes_agent_service_policy
+  no_log: true
+
+- name: Identify scheduler and Home Assistant capabilities
+  vars:
+    policy: "{{ hermes_agent_service_policy.content | b64decode | from_yaml }}"
+  ansible.builtin.set_fact:
+    hermes_agent_service_cron_enabled: >-
+      {{ policy.platform_toolsets is defined and policy.platform_toolsets.cli is defined
+         and policy.platform_toolsets.cli is sequence and policy.platform_toolsets.cli is not string
+         and policy.platform_toolsets.cli is not mapping and 'cronjob' in policy.platform_toolsets.cli
+         and policy.agent is defined and policy.agent.disabled_toolsets is defined
+         and policy.agent.disabled_toolsets is sequence and policy.agent.disabled_toolsets is not string
+         and policy.agent.disabled_toolsets is not mapping and 'cronjob' not in policy.agent.disabled_toolsets }}
+    hermes_agent_service_uses_ha: "{{ hermes_agent_home_assistant_mcp_name in (policy.mcp_servers | default({})) }}"
+  no_log: true
+
+- name: Verify the configured Home Assistant token before service startup
+  when: hermes_agent_service_uses_ha
+  ansible.builtin.include_tasks: validate-home-assistant-mcp-token.yml
+  vars:
+    hermes_agent_manage_home_assistant_mcp: true

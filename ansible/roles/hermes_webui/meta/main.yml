@@ -1,0 +1,21 @@
+---
+galaxy_info:
+  namespace: marcomc
+  role_name: hermes_webui
+  author: Marco Massari Calderone <marcomc@marcomc.com>
+  description: Deploy and manage Hermes WebUI (separate from Hermes Agent) as a system service.
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+  galaxy_tags:
+    - hermes
+    - webui
+    - dashboard
+    - ansible
+    - debian
+    - systemd
+dependencies: []

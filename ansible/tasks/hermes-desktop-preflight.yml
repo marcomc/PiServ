@@ -1,0 +1,43 @@
+---
+- name: Require an explicit safe Desktop DNS hostname
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_desktop_hostname is defined
+      - piserv_hermes_desktop_hostname is string
+      - piserv_hermes_desktop_hostname | length <= 253
+      - piserv_hermes_desktop_hostname == (piserv_hermes_desktop_hostname | trim)
+      - >-
+        piserv_hermes_desktop_hostname is match(
+        '^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$')
+      - piserv_hermes_desktop_tls_dir == '/etc/caddy/hermes-desktop'
+    fail_msg: Supply a lowercase DNS hostname with -e piserv_hermes_desktop_hostname=NAME.
+
+- name: Resolve the Desktop name to IPv4 addresses
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - 'import json, socket, sys; print(json.dumps(sorted({r[4][0] for r in socket.getaddrinfo(sys.argv[1], None, socket.AF_INET)})))'
+      - "{{ piserv_hermes_desktop_hostname }}"
+  register: piserv_hermes_desktop_resolution
+  changed_when: false
+  check_mode: false
+
+- name: Require a single locally assigned private IPv4 address
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_desktop_resolution.stdout | from_json | length == 1
+      - (piserv_hermes_desktop_resolution.stdout | from_json | first) in ansible_facts.all_ipv4_addresses
+      - >-
+        (piserv_hermes_desktop_resolution.stdout | from_json | first)
+        is match('^(10[.]|192[.]168[.]|172[.](1[6-9]|2[0-9]|3[01])[.])')
+
+- name: Select the resolved Desktop bind address
+  ansible.builtin.set_fact:
+    piserv_hermes_desktop_bind: "{{ piserv_hermes_desktop_resolution.stdout | from_json | first }}"
+
+- name: Validate the Desktop upstream before LAN publication
+  ansible.builtin.import_tasks: hermes-desktop-upstream.yml
+
+- name: Authenticate the Desktop listener and configuration before installation
+  ansible.builtin.import_tasks: hermes-desktop-ownership.yml

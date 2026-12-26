@@ -1,0 +1,44 @@
+---
+- name: Validate installed Hermes runtime locations
+  ansible.builtin.assert:
+    that:
+      - item is match('^(/[a-zA-Z0-9._-]+)+\\Z')
+      - item is not search('/[.]{1,2}(/|\\Z)')
+  loop:
+    - "{{ hermes_agent_install_dir }}"
+    - "{{ hermes_agent_home }}"
+
+- name: Inspect the installed Hermes runtime
+  ansible.builtin.include_tasks: inspect-runtime.yml
+
+- name: Inspect the selected Hermes Python executable
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_runtime_venv }}/bin/python"
+    follow: true
+    get_checksum: false
+  register: hermes_agent_installed_python
+
+- name: Determine whether an Agent installation is already present
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    get_checksum: false
+  loop:
+    - "{{ hermes_agent_install_dir }}/.git"
+    - "{{ hermes_agent_install_dir }}/.hermes-venv-managed.yml"
+    - /etc/systemd/system/hermes-gateway.service
+    - "{{ hermes_agent_home }}/installs"
+    - "{{ hermes_agent_managed_config_path }}"
+    - "{{ hermes_agent_home }}/config.yaml"
+    - "{{ hermes_agent_runtime_venv }}"
+  register: hermes_agent_installation_artifacts
+
+- name: Require a complete runtime or an empty fresh-host preview
+  ansible.builtin.assert:
+    that:
+      - >-
+        (hermes_agent_installed_python.stat.exists and hermes_agent_installed_python.stat.isreg
+        and hermes_agent_installed_python.stat.executable) or
+        (ansible_check_mode and not hermes_agent_installed_python.stat.exists and
+         hermes_agent_installation_artifacts.results | selectattr('stat.exists') | list | length == 0)
+    fail_msg: Install Hermes Agent or repair the incomplete runtime before managing dependent services.

@@ -1,0 +1,86 @@
+---
+- name: Install and serve the private Hermes WebUI on PiServ
+  hosts: piserv
+  gather_facts: false
+  become: true
+  vars_files:
+    - ../vars/hermes-webui.yml
+  vars:
+    piserv_hermes_https_port: 443
+    piserv_hermes_upstream: http://127.0.0.1:8787
+    hermes_webui_state: "{{ piserv_hermes_webui_state }}"
+    hermes_webui_service_started: true
+    piserv_hermes_publish: "{{ hermes_webui_state == 'present' and hermes_webui_service_started }}"
+  tasks:
+    - name: Require the intended WebUI service and Tailnet route
+      ansible.builtin.assert:
+        that:
+          - piserv_hermes_https_port == 443
+          - piserv_hermes_webui_password_regenerate in [true, false, 'true', 'false']
+          - hermes_webui_state in ['present', 'absent']
+          - hermes_webui_service_started is boolean
+          - hermes_webui_bind_port | default(8787) == 8787
+          - piserv_hermes_publish == (hermes_webui_state == 'present' and hermes_webui_service_started)
+
+    - name: Resolve the Tailnet node
+      ansible.builtin.import_tasks: ../tasks/hermes-tailnet-node.yml
+
+    - name: Reject conflicting routes before changing the WebUI
+      ansible.builtin.import_tasks: ../tasks/hermes-tailnet-inspect.yml
+
+    - name: Resolve and validate the shared Agent service policy
+      when: hermes_webui_state == 'present'
+      ansible.builtin.include_role:
+        name: hermes_agent
+        tasks_from: webui-runtime.yml
+      vars:
+        hermes_agent_user: "{{ piserv_hermes_webui_runtime_user }}"
+        hermes_agent_group: "{{ piserv_hermes_webui_runtime_group }}"
+        hermes_agent_install_dir: "{{ piserv_hermes_webui_hermes_agent_dir }}"
+        hermes_agent_home: "{{ piserv_hermes_webui_hermes_home }}"
+        hermes_agent_dashboard_bind_read_only_paths:
+          - source: /etc/hermes-agent/policies/smart-home-AGENTS.md
+            destination: "{{ hermes_agent_home }}/workspace/AGENTS.md"
+
+    - name: End fresh-host preview until Agent installation completes
+      when: ansible_check_mode and hermes_webui_state == 'present' and not hermes_agent_installed_python.stat.exists
+      ansible.builtin.meta: end_host
+
+    - name: Verify unit ownership before withdrawing an existing Serve route
+      when: not piserv_hermes_publish and piserv_hermes_route_owned
+      ansible.builtin.include_role:
+        name: hermes_webui
+        tasks_from: preflight.yml
+
+    - name: Refuse to withdraw a route without a managed service
+      when: not piserv_hermes_publish and piserv_hermes_route_owned
+      ansible.builtin.assert:
+        that: hermes_webui_unit.stat.exists
+        fail_msg: The WebUI route has no matching managed service. Check ownership before removing it.
+
+    - name: Withdraw Serve before stopping or retiring the private listener
+      when: not piserv_hermes_publish
+      ansible.builtin.include_tasks: ../tasks/hermes-tailnet-route.yml
+
+    - name: Configure the loopback WebUI
+      ansible.builtin.include_role:
+        name: hermes_webui
+      vars:
+        hermes_webui_runtime_user: "{{ piserv_hermes_webui_runtime_user }}"
+        hermes_webui_runtime_group: "{{ piserv_hermes_webui_runtime_group }}"
+        hermes_webui_password: "{{ piserv_hermes_webui_password | default('') }}"
+        hermes_webui_password_regenerate: "{{ piserv_hermes_webui_password_regenerate | bool }}"
+        hermes_webui_hermes_agent_dir: "{{ piserv_hermes_webui_hermes_agent_dir }}"
+        hermes_webui_hermes_home: "{{ piserv_hermes_webui_hermes_home }}"
+        hermes_webui_launcher_python: >-
+          {{ (hermes_agent_runtime_venv | default(hermes_webui_hermes_agent_dir ~ '/venv'))
+             ~ '/bin/python' }}
+        hermes_webui_agent_generation: "{{ hermes_agent_runtime_generation | default('') }}"
+        hermes_webui_managed_config: "{{ hermes_webui_hermes_agent_dir }}/.hermes-config.yaml"
+        hermes_webui_workspace_policy: /etc/hermes-agent/policies/smart-home-AGENTS.md
+        hermes_webui_agent_env_file: >-
+          {{ hermes_webui_hermes_home ~ '/home-assistant-mcp.env' if hermes_agent_service_uses_ha | default(false) else '' }}
+
+    - name: Publish only after authenticated WebUI verification
+      when: piserv_hermes_publish
+      ansible.builtin.include_tasks: ../tasks/hermes-tailnet-route.yml

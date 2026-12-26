@@ -17,6 +17,7 @@ This directory is prepared for later extraction into the planned
 - [Release selection](#release-selection)
 - [Role Variables](#role-variables)
 - [Example Playbook](#example-playbook)
+- [Scheduled jobs](#scheduled-jobs)
 - [Dashboard Authentication](#dashboard-authentication)
 - [Provider Login](#provider-login)
 - [Backups](#backups)
@@ -235,6 +236,45 @@ in both normal and check mode.
 
 The backup group and directory are deployment values. Do not put host-specific
 mount paths, credentials, or provider tokens into the role defaults.
+
+## Scheduled jobs
+
+First converge the Agent with `cronjob` enabled in the CLI toolset and absent
+from the disabled toolsets. Then include the role as root with
+`tasks_from: gateway.yml`. Pass the same home, installation directory, user,
+group and read-only workspace bindings used by the dashboard.
+
+The entry point verifies the managed policy against the runtime copy and
+selects the installed Python from package-manager state or a legacy virtual
+environment. It starts and enables `hermes-gateway.service` and waits for
+`cron status` to confirm automatic execution. It rejects foreign units,
+overrides and incomplete installations. The separate `webui-runtime.yml`
+entry point validates this shared runtime for a dependent WebUI without
+managing its service. Rerun dependent entry points after upgrades or changes
+to the shared policy, workspace bindings or service credentials.
+
+The installer withdraws the previous runtime record before modifying the
+checkout. It publishes the replacement only after verifying the revision,
+interpreter and dependencies. The Agent, Gateway and WebUI use the same
+checkout validator. It checks the root-owned directory chain and Git metadata
+before running Git. Use a dedicated full or partial clone with a single
+configured origin, standard tracking branches and no local hooks, includes,
+external object stores or custom filters. Linked worktrees and shared Git
+objects are unsupported. The validator compares the complete index and tracked
+files against the commit, allowing removal of the upstream recovery marker.
+Each service checks the revision and dependency fingerprint against the private
+record.
+The package manager can reuse a damaged environment on reinstall. If its record
+is stale or missing, restore a verified checkout, package environment and
+matching record together before rerunning the role. An upgrade from a
+package-managed checkout must select a new environment.
+
+The role derives a runtime generation from the interpreter environment path
+and the root-private revision and dependency record. The dashboard and
+Gateway compare it with the running process, and the messaging bridge
+includes it in its restart record. The WebUI entry point exports the same
+generation. A rerun therefore recovers a missed restart even when the
+interpreter path and managed policy are unchanged.
 
 ## Dashboard Authentication
 

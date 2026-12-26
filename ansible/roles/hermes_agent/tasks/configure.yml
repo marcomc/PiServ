@@ -37,7 +37,19 @@
     - "{{ hermes_agent_home }}"
     - "{{ hermes_agent_codex_home }}"
     - "{{ hermes_agent_home }}/workspace"
+  register: hermes_agent_runtime_directory_setup
   when: hermes_agent_runtime_user_available
+
+- name: Prepare the shared workspace mount point before starting the dashboard
+  ansible.builtin.include_tasks: prepare-workspace-target.yml
+  when:
+    - hermes_agent_runtime_user_available
+    - not ansible_check_mode or not hermes_agent_runtime_directory_setup.changed
+    - hermes_agent_manage_dashboard and hermes_agent_dashboard_bind_read_only_paths | length > 0
+
+- name: Reconcile writable state after Agent installation
+  ansible.builtin.include_tasks: prepare-writable-state.yml
+  when: hermes_agent_runtime_user_available and hermes_agent_checkout.stat.exists
 
 - name: Remove superseded managed inference provenance plugin files
   ansible.builtin.file:
@@ -402,6 +414,7 @@
   ansible.builtin.command:
     argv:
       - "{{ hermes_agent_runtime_venv }}/bin/python"
+      - -B
       - -c
       - |
         import json
@@ -616,7 +629,9 @@
     mode: "0640"
   no_log: true
   when: hermes_agent_runtime_user_available
-  notify: Restart Hermes Agent dashboard
+  notify:
+    - Restart Hermes Agent dashboard
+    - Reload active Gateway after Agent configuration changes
 
 - name: Install Hermes runtime configuration mount point
   ansible.builtin.template:
@@ -628,6 +643,12 @@
   no_log: true
   when: hermes_agent_runtime_user_available
   notify: Restart Hermes Agent dashboard
+
+- name: Ensure the Agent can resume last-good configuration backups
+  ansible.builtin.include_tasks: seed-runtime-backup.yml
+  when:
+    - hermes_agent_runtime_user_available and hermes_agent_checkout.stat.exists
+    - not ansible_check_mode or (not hermes_agent_writable_state.changed and not hermes_agent_runtime_directory_setup.changed)
 
 - name: Inspect Hermes environment file
   ansible.builtin.stat:
@@ -684,6 +705,7 @@
   ansible.builtin.command:
     argv:
       - "{{ hermes_agent_runtime_venv }}/bin/python"
+      - -B
       - -c
       - >-
         from dotenv import dotenv_values;
@@ -904,6 +926,13 @@
   when:
     - hermes_agent_manage_dashboard
     - not ansible_check_mode or hermes_agent_dashboard_dist.stat.exists
+
+- name: Reconcile the running dashboard with its installed runtime and policy
+  ansible.builtin.include_tasks: reconcile-service-policy.yml
+  vars:
+    hermes_agent_policy_unit: "{{ hermes_agent_dashboard_service_name }}"
+    hermes_agent_policy_handler: Restart Hermes Agent dashboard
+  when: hermes_agent_manage_dashboard and not ansible_check_mode
 
 - name: Reconcile previously managed Hermes Agent backup service
   ansible.builtin.include_tasks: reconcile-managed-systemd-unit.yml

@@ -10,12 +10,6 @@
     hermes_agent_user: nobody
     hermes_agent_group: root
     hermes_agent_runtime_user_available: true
-    hermes_agent_checkout:
-      stat:
-        exists: true
-    hermes_agent_codex_binary:
-      stat:
-        exists: false
     hermes_agent_manage_dashboard: false
     hermes_agent_effective_version: 0.0.0
   block:

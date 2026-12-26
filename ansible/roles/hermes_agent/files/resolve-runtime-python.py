@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Locate the dependency environment selected by Hermes PM, or a legacy venv."""
 
 import hashlib
@@ -19,6 +18,8 @@ def main():
         if path.is_symlink():
             raise SystemExit("Hermes PM state contains a symbolic link")
     if not facts.exists():
+        if (state / "environments").exists():
+            raise SystemExit("Hermes PM is missing its selection record")
         if (root / "venv").is_symlink():
             raise SystemExit("Legacy Hermes environment is a symbolic link")
         print(root / "venv")

@@ -13,6 +13,7 @@ SupplementaryGroups={{ hermes_agent_backup_group }}
 {% endif %}
 Environment=HOME={{ hermes_agent_home }}
 Environment=HERMES_HOME={{ hermes_agent_home }}
+Environment=HERMES_AGENT_RUNTIME_GENERATION={{ hermes_agent_runtime_generation }}
 Environment=CODEX_HOME={{ hermes_agent_codex_home }}
 {% if hermes_agent_manage_dashboard_chat %}
 Environment=HERMES_TUI_DIR={{ hermes_agent_dashboard_tui_runtime_dir }}

@@ -145,6 +145,8 @@
   ansible.builtin.stat:
     path: "{{ hermes_agent_install_dir }}"
     follow: false
+    get_checksum: false
+    get_mime: false
   register: hermes_agent_install_root_state
   changed_when: false
   check_mode: false
@@ -154,129 +156,15 @@
   ansible.builtin.stat:
     path: "{{ hermes_agent_install_dir }}/.git"
     follow: false
+    get_checksum: false
+    get_mime: false
   register: hermes_agent_install_provenance_state
   changed_when: false
   check_mode: false
   when: hermes_agent_runtime_user_phase == 'preflight'
 
-- name: Read existing Hermes Agent checkout origin
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/git
-      - -C
-      - "{{ hermes_agent_install_dir }}"
-      - config
-      - --get
-      - remote.origin.url
-  register: hermes_agent_existing_checkout_origin
-  changed_when: false
-  check_mode: false
-  when:
-    - hermes_agent_runtime_user_phase == 'preflight'
-    - hermes_agent_install_provenance_state.stat.exists
-
-- name: Require expected Hermes Agent checkout origin
-  ansible.builtin.assert:
-    that:
-      - hermes_agent_existing_checkout_origin.rc == 0
-      - >-
-        hermes_agent_existing_checkout_origin.stdout ==
-        hermes_agent_expected_repo_origin
-    fail_msg: >-
-      An existing Hermes checkout must have the exact configured upstream
-      origin before the role can mutate host state. Found
-      {{ hermes_agent_existing_checkout_origin.stdout | default('unreadable') | to_json }},
-      expected {{ hermes_agent_expected_repo_origin | to_json }}.
-  when:
-    - hermes_agent_runtime_user_phase == 'preflight'
-    - hermes_agent_install_provenance_state.stat.exists
-
-- name: Verify existing Hermes Agent tracked checkout content
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/git
-      - -C
-      - "{{ hermes_agent_install_dir }}"
-      - diff
-      - --quiet
-      - --ignore-submodules
-      - --
-      - .
-      - ':(exclude).lazy-refresh-incomplete'
-  register: hermes_agent_existing_checkout_content
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  when:
-    - hermes_agent_runtime_user_phase == 'preflight'
-    - hermes_agent_install_provenance_state.stat.exists
-
-- name: Verify existing Hermes Agent staged checkout content
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/git
-      - -C
-      - "{{ hermes_agent_install_dir }}"
-      - diff
-      - --cached
-      - --quiet
-      - --ignore-submodules
-      - --
-      - .
-      - ':(exclude).lazy-refresh-incomplete'
-  register: hermes_agent_existing_checkout_index_content
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  when:
-    - hermes_agent_runtime_user_phase == 'preflight'
-    - hermes_agent_install_provenance_state.stat.exists
-
-- name: Verify existing Hermes Agent tracked checkout ownership
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/python3
-      - -c
-      - |
-        import os
-        import subprocess
-        import sys
-
-        checkout = sys.argv[1]
-        lazy_marker = '.lazy-refresh-incomplete'
-        entries = subprocess.check_output(
-            ['/usr/bin/git', '-C', checkout, 'ls-files', '-s', '-z']
-        ).split(b'\0')
-        for entry in filter(None, entries):
-            mode, _, path = entry.split(b' ', 2)
-            _, path = path.split(b'\t', 1)
-            path = path.decode()
-            if path == lazy_marker:
-                continue
-            state = os.lstat(os.path.join(checkout, path))
-            if state.st_uid != 0 or state.st_gid != 0:
-                raise SystemExit(1)
-            if (state.st_mode & 0o777) != (int(mode[-3:], 8)):
-                raise SystemExit(1)
-      - "{{ hermes_agent_install_dir }}"
-  register: hermes_agent_existing_checkout_ownership
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  when:
-    - hermes_agent_runtime_user_phase == 'preflight'
-    - hermes_agent_install_provenance_state.stat.exists
-
-- name: Require pristine root-owned existing Hermes Agent checkout
-  ansible.builtin.assert:
-    that:
-      - hermes_agent_existing_checkout_content.rc == 0
-      - hermes_agent_existing_checkout_index_content.rc == 0
-      - hermes_agent_existing_checkout_ownership.rc == 0
-    fail_msg: >-
-      Existing Hermes checkout tracked content and ownership must be pristine
-      and root-owned before the role can mutate host state. The intentionally
-      removed upstream .lazy-refresh-incomplete marker is excluded.
+- name: Authenticate the existing checkout before changing the host
+  ansible.builtin.include_tasks: validate-checkout.yml
   when:
     - hermes_agent_runtime_user_phase == 'preflight'
     - hermes_agent_install_provenance_state.stat.exists

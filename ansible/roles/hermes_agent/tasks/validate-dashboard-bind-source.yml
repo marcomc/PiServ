@@ -3,6 +3,7 @@
   ansible.builtin.stat:
     path: "{{ hermes_agent_dashboard_bind.source }}"
     follow: false
+    checksum_algorithm: sha256
   register: hermes_agent_dashboard_bind_source
 
 - name: Resolve canonical Hermes dashboard bind source
@@ -64,6 +65,7 @@
       - hermes_agent_dashboard_bind_source.stat.exists
       - hermes_agent_dashboard_bind_source.stat.isreg
       - not hermes_agent_dashboard_bind_source.stat.islnk
+      - hermes_agent_dashboard_bind_source.stat.nlink == 1
       - hermes_agent_dashboard_bind_source.stat.uid == 0
       - hermes_agent_dashboard_bind_source.stat.mode is match('^[0-7][0-7][0145][0145]$')
       - hermes_agent_dashboard_bind_source_realpath.rc == 0

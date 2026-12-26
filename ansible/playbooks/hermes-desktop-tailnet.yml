@@ -1,0 +1,25 @@
+---
+- name: Serve the authenticated Hermes Desktop backend on the Tailnet
+  hosts: piserv
+  become: true
+  gather_facts: false
+  vars:
+    piserv_hermes_https_port: 8443
+    piserv_hermes_upstream: http://127.0.0.1:9119
+    piserv_hermes_publish: "{{ piserv_hermes_desktop_tailnet_enabled | default(true) }}"
+  tasks:
+    - name: Require the dedicated Desktop HTTPS port
+      ansible.builtin.assert:
+        that:
+          - piserv_hermes_https_port == 8443
+          - piserv_hermes_publish is boolean
+
+    - name: Resolve the Tailnet node
+      ansible.builtin.import_tasks: ../tasks/hermes-tailnet-node.yml
+
+    - name: Validate Desktop authentication before publishing
+      when: piserv_hermes_publish
+      ansible.builtin.include_tasks: ../tasks/hermes-desktop-upstream.yml
+
+    - name: Manage the Desktop route independently of WebUI
+      ansible.builtin.import_tasks: ../tasks/hermes-tailnet-route.yml

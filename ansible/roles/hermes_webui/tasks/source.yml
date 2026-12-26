@@ -1,0 +1,96 @@
+---
+- name: Create the private WebUI state directory as the runtime user
+  become: true
+  become_user: "{{ hermes_webui_runtime_user }}"
+  ansible.builtin.file:
+    state: directory
+    path: "{{ hermes_webui_hermes_home }}/.hermes/webui"
+    mode: "0700"
+    follow: false
+
+- name: Prepare the isolated Python package directory
+  ansible.builtin.file:
+    path: "{{ hermes_webui_repo_root }}/python"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Expose only Debian PyYAML to the selected Agent Python
+  ansible.builtin.file:
+    src: /usr/lib/python3/dist-packages/yaml
+    dest: "{{ hermes_webui_repo_root }}/python/yaml"
+    state: link
+    follow: false
+  notify: Restart hermes-webui
+
+- name: Verify imports and workspace access under the runtime identity
+  become: true
+  become_user: "{{ hermes_webui_runtime_user }}"
+  environment:
+    HOME: "{{ hermes_webui_hermes_home }}"
+    HERMES_HOME: "{{ hermes_webui_hermes_home }}"
+    PYTHONPATH: "{{ hermes_webui_repo_root }}/python"
+  ansible.builtin.command:
+    argv:
+      - "{{ hermes_webui_launcher_python }}"
+      - -B
+      - -c
+      - |
+        import os
+        import yaml
+        from run_agent import AIAgent
+        if not os.access(os.path.join(os.environ['HERMES_HOME'], 'workspace'), os.W_OK | os.X_OK):
+            raise SystemExit('Hermes workspace is not writable')
+    chdir: "{{ hermes_webui_hermes_agent_dir }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Create an unprivileged WebUI checkout directory
+  when: hermes_webui_installation.stdout | trim != 'checkout'
+  ansible.builtin.file:
+    path: "{{ hermes_webui_repo_root }}/source"
+    state: directory
+    owner: "{{ hermes_webui_runtime_user }}"
+    group: "{{ hermes_webui_runtime_group }}"
+    mode: "0750"
+
+- name: Install or explicitly update the pinned WebUI revision
+  when: hermes_webui_installation.stdout | trim != 'checkout' or hermes_webui_repo_update
+  become: true
+  become_user: "{{ hermes_webui_runtime_user }}"
+  ansible.builtin.git:
+    repo: "{{ hermes_webui_repo_url }}"
+    dest: "{{ hermes_webui_repo_root }}/source"
+    version: "{{ hermes_webui_repo_version }}"
+    update: true
+    force: false
+  notify: Restart hermes-webui
+
+- name: Verify the WebUI remote, revision and tracked source
+  become: true
+  become_user: "{{ hermes_webui_runtime_user }}"
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], text=True).strip()
+
+        if git("remote", "get-url", "origin") != sys.argv[1]:
+            raise SystemExit("Unexpected WebUI origin")
+        if git("rev-parse", "HEAD") != sys.argv[2]:
+            raise SystemExit("Unexpected WebUI revision. Explicitly enable repo_update to change the pin.")
+        if git("status", "--porcelain") or not Path("server.py").is_file() or Path("server.py").is_symlink():
+            raise SystemExit("WebUI source must be a clean checkout with server.py")
+      - "{{ hermes_webui_repo_url }}"
+      - "{{ hermes_webui_repo_version }}"
+    chdir: "{{ hermes_webui_repo_root }}/source"
+  when: not ansible_check_mode or not hermes_webui_repo_update
+  check_mode: false
+  changed_when: false

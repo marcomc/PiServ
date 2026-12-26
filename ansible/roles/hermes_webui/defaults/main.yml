@@ -1,0 +1,28 @@
+---
+hermes_webui_state: present
+hermes_webui_service_name: hermes-webui.service
+hermes_webui_service_enabled: true
+hermes_webui_service_started: true
+hermes_webui_runtime_user: hermes-agent
+hermes_webui_runtime_group: hermes-agent
+hermes_webui_hermes_home: /var/lib/hermes-agent
+hermes_webui_hermes_agent_dir: /usr/local/lib/hermes-agent
+hermes_webui_launcher_python: "{{ hermes_webui_hermes_agent_dir }}/venv/bin/python"
+hermes_webui_agent_generation: ""
+hermes_webui_managed_config: ""
+hermes_webui_workspace_policy: ""
+hermes_webui_agent_env_file: ""
+hermes_webui_repo_root: /usr/local/lib/hermes-webui
+hermes_webui_repo_url: https://github.com/nesquena/hermes-webui.git
+hermes_webui_repo_version: d13e9221202b6645794927301f17aeef59a0e7da
+hermes_webui_repo_update: false
+hermes_webui_bind_port: 8787
+hermes_webui_password: ""
+hermes_webui_password_regenerate: false
+hermes_webui_apt_packages:
+  - ca-certificates
+  - git
+  - python3-yaml
+hermes_webui_systemd_restart_sec: 10
+hermes_webui_systemd_timeout_start: 120
+hermes_webui_systemd_timeout_stop: 30

@@ -16,14 +16,6 @@
     hermes_agent_manage_dashboard: false
     hermes_agent_manage_dashboard_chat: true
     hermes_agent_effective_repo_version: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    hermes_agent_checkout:
-      stat:
-        exists: true
-    hermes_agent_install:
-      changed: false
-    hermes_agent_pm_source_build:
-      stat:
-        exists: true
   block:
     - name: Create terminal UI fixture directories
       ansible.builtin.file:

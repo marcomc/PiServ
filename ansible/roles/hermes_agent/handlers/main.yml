@@ -1,4 +1,47 @@
 ---
+- name: Inspect the optional Gateway before refreshing its configuration
+  listen: Reload active Gateway after Agent configuration changes
+  when: not ansible_check_mode
+  ansible.builtin.stat:
+    path: /etc/systemd/system/hermes-gateway.service
+    follow: false
+  register: hermes_agent_optional_gateway
+
+- name: Identify the managed Gateway
+  listen: Reload active Gateway after Agent configuration changes
+  when:
+    - not ansible_check_mode
+    - hermes_agent_optional_gateway.stat.exists
+    - hermes_agent_optional_gateway.stat.isreg and hermes_agent_optional_gateway.stat.uid == 0
+    - hermes_agent_optional_gateway.stat.nlink == 1 and hermes_agent_optional_gateway.stat.mode == '0644'
+  ansible.builtin.slurp:
+    src: /etc/systemd/system/hermes-gateway.service
+  register: hermes_agent_optional_gateway_content
+  no_log: true
+
+- name: Collect service state after updating Agent configuration
+  listen: Reload active Gateway after Agent configuration changes
+  when: not ansible_check_mode
+  ansible.builtin.service_facts:
+
+- name: Restart the active Gateway after updating Agent configuration
+  listen: Reload active Gateway after Agent configuration changes
+  when:
+    - not ansible_check_mode
+    - ansible_facts.services.get('hermes-gateway.service', {}).get('state') == 'running'
+    - >-
+      (hermes_agent_optional_gateway_content.content | default('') | b64decode).startswith('# Managed by marcomc.hermes_agent\n')
+  ansible.builtin.systemd_service:
+    name: hermes-gateway.service
+    state: restarted
+
+- name: Restart Hermes Gateway
+  when: not ansible_check_mode
+  ansible.builtin.systemd_service:
+    name: hermes-gateway.service
+    state: restarted
+    daemon_reload: true
+
 - name: Restart Hermes Agent dashboard
   ansible.builtin.systemd_service:
     name: "{{ hermes_agent_dashboard_service_name }}"

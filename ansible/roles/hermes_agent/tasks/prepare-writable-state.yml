@@ -1,0 +1,13 @@
+---
+- name: Reconcile existing Hermes writable state without following links
+  ansible.builtin.script:
+    cmd: >-
+      prepare-writable-state.py
+      {{ hermes_agent_home | quote }}
+      {{ hermes_agent_user | quote }}
+      {{ hermes_agent_group | quote }}
+      {{ '--check' if ansible_check_mode else '' }}
+    executable: /usr/bin/python3
+  register: hermes_agent_writable_state
+  check_mode: false
+  changed_when: hermes_agent_writable_state.stdout | trim == 'changed'
