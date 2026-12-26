@@ -327,20 +327,8 @@
   loop_control:
     label: "{{ item.item.path }}"
 
-- name: Read existing Hermes MCP SSH lifecycle state
-  ansible.builtin.slurp:
-    src: "{{ piserv_hermes_mcp_ssh_state_path }}"
-  register: piserv_hermes_mcp_ssh_lifecycle_state_raw
-  no_log: true
-  when: piserv_hermes_mcp_ssh_privileged_artifact_state.results[0].stat.exists
-
-- name: Decode existing Hermes MCP SSH lifecycle state
-  ansible.builtin.set_fact:
-    piserv_hermes_mcp_ssh_lifecycle_state: >-
-      {{ piserv_hermes_mcp_ssh_lifecycle_state_raw.content | b64decode |
-      from_json }}
-  no_log: true
-  when: piserv_hermes_mcp_ssh_privileged_artifact_state.results[0].stat.exists
+- name: Read lifecycle provenance for the current Hermes MCP SSH endpoint
+  ansible.builtin.import_tasks: hermes-mcp-ssh-read-lifecycle.yml
 
 - name: Validate Hermes MCP SSH lifecycle provenance before adoption
   ansible.builtin.import_tasks: hermes-mcp-ssh-provenance.yml

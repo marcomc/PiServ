@@ -1,0 +1,68 @@
+---
+- name: Verify SSH lifecycle state isolation between endpoints
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create a private lifecycle fixture
+      ansible.builtin.tempfile:
+        state: directory
+      register: fixture_root
+      check_mode: false
+
+    - name: Exercise consecutive endpoint lifecycle reads
+      block:
+        - name: Write the messaging lifecycle record
+          ansible.builtin.copy:
+            dest: "{{ fixture_root.path }}/messaging.json"
+            content: '{"phase":"active"}'
+            mode: "0600"
+          check_mode: false
+
+        - name: Inspect the messaging lifecycle record
+          ansible.builtin.stat:
+            path: "{{ fixture_root.path }}/messaging.json"
+          register: messaging_state
+          check_mode: false
+
+        - name: Read the messaging lifecycle record
+          ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-read-lifecycle.yml
+          vars:
+            piserv_hermes_mcp_ssh_state_path: "{{ fixture_root.path }}/messaging.json"
+            piserv_hermes_mcp_ssh_privileged_artifact_state:
+              results:
+                - stat: "{{ messaging_state.stat }}"
+
+        - name: Require the messaging phase
+          ansible.builtin.assert:
+            that:
+              - piserv_hermes_mcp_ssh_lifecycle_state.phase == 'active'
+
+        - name: Inspect the absent delegation lifecycle record
+          ansible.builtin.stat:
+            path: "{{ fixture_root.path }}/delegation.json"
+          register: delegation_state
+          check_mode: false
+
+        - name: Read the absent delegation lifecycle record
+          ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-read-lifecycle.yml
+          vars:
+            piserv_hermes_mcp_ssh_state_path: "{{ fixture_root.path }}/delegation.json"
+            piserv_hermes_mcp_ssh_privileged_artifact_state:
+              results:
+                - stat: "{{ delegation_state.stat }}"
+
+        - name: Select the new delegation lifecycle phase
+          ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-lifecycle-phase.yml
+
+        - name: Require a fresh provisioning phase without inherited state
+          ansible.builtin.assert:
+            that:
+              - piserv_hermes_mcp_ssh_lifecycle_state == {}
+              - piserv_hermes_mcp_ssh_lifecycle_phase == 'provisioning'
+      always:
+        - name: Remove the private lifecycle fixture
+          ansible.builtin.file:
+            path: "{{ fixture_root.path }}"
+            state: absent
+          check_mode: false

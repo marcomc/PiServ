@@ -48,3 +48,10 @@
   loop: "{{ piserv_hermes_mcp_ssh_trusted_preceding_match_configs }}"
   loop_control:
     label: "{{ item.path }}"
+  when: >-
+    not (
+    ansible_check_mode and
+    item.path in (piserv_hermes_mcp_ssh_predicted_preceding_config_paths | default([])) and
+    (piserv_hermes_mcp_ssh_preceding_sshd_config.results |
+    selectattr('item', 'equalto', item.path) | list | length == 0)
+    )
