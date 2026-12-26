@@ -177,6 +177,9 @@ Planned minor release: 0.7.0 (provisional).
 
 ### Hermes Agent
 
+- Align terminal UI fingerprints with rsync exclusions at every depth and
+  record the verified post-sync runtime digest.
+
 - Validate hidden `a2a` against the effective Hermes resolver while keeping
   the deny policy and exact comparison of visible CLI toolsets.
 

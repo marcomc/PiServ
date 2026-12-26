@@ -113,6 +113,13 @@ content.
 
 ## Upgrade validation and rollback
 
+Terminal UI fingerprints exclude `node_modules`, `dist` and managed markers
+at every depth, matching the rsync exclusions. The role verifies the runtime
+source digest after synchronization before recording it. A previously
+incorrect manifest can converge in place when the canonical source and
+runtime fingerprints match and the existing runtime metadata is recognized.
+Unrecognized runtime source drift still stops the deployment.
+
 A previous v1.1.1 upgrade attempt was rolled back. The
 release resolver initially hit the unauthenticated GitHub API rate limit.
 The revised resolver uses the public release redirect and Git tag lookup.
