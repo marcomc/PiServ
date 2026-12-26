@@ -124,6 +124,25 @@
                 ansible_failed_task.name ==
                 'Require bounded Hermes delegation MCP adapter settings'
 
+    - name: Reject a malformed broker client filename
+      block:
+        - name: Validate a broker client path with a literal backslash
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
+          vars:
+            piserv_hermes_delegation_mcp_broker_client_path: >-
+              /usr/local/libexec/hermes-agent/broker-client\.py
+
+        - name: Fail if a malformed broker client path was accepted
+          ansible.builtin.fail:
+            msg: The broker client must use a regular Python filename.
+      rescue:
+        - name: Assert malformed client path failed in the intended task
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require bounded Hermes delegation MCP adapter settings'
+
     - name: Reject overlapping broker and adapter artifacts
       block:
         - name: Validate overlapping delegation paths

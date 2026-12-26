@@ -16,7 +16,7 @@
         '^/usr/local/libexec/hermes-agent/[a-z0-9_-]+\.py$')
       - >-
         piserv_hermes_delegation_mcp_broker_client_path is match(
-        '^/usr/local/libexec/hermes-agent/[a-z0-9_-]+\\.py$')
+        '^/usr/local/libexec/hermes-agent/[a-z0-9_-]+\.py$')
       - >-
         piserv_hermes_delegation_mcp_broker_wrapper_path is match(
         '^/usr/local/libexec/hermes-agent/[a-z0-9_-]+$')

@@ -22,6 +22,7 @@
       - "{{ piserv_hermes_delegation_mcp_config_path }}"
       - "{{ piserv_hermes_delegation_mcp_adapter_path }}"
       - "{{ piserv_hermes_delegation_mcp_broker_path }}"
+      - "{{ piserv_hermes_delegation_mcp_broker_path | regex_replace('[.]py$', '-supervisor.py') }}"
       - "{{ piserv_hermes_delegation_mcp_broker_client_path }}"
       - "{{ piserv_hermes_delegation_mcp_broker_wrapper_path }}"
       - "{{ piserv_hermes_delegation_mcp_broker_sudoers_path }}"
@@ -248,13 +249,8 @@
     - not piserv_hermes_delegation_mcp_is_fresh_check_mode
     - not ansible_check_mode
 
-- name: Read the isolated Hermes delegation configuration
-  ansible.builtin.slurp:
-    src: "{{ piserv_hermes_delegation_mcp_config_path }}"
-  register: piserv_hermes_delegation_mcp_config_content
-  changed_when: false
-  check_mode: false
-  no_log: true
+- name: Read the published delegation configuration when available
+  ansible.builtin.include_tasks: hermes-delegation-mcp-config-read.yml
   when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
 
 - name: Parse the isolated Hermes delegation configuration
@@ -265,8 +261,7 @@
           'ansible.builtin.template',
           playbook_dir ~ '/templates/hermes-delegation-config.yaml.j2'
         ) | from_yaml)
-        if (ansible_check_mode and
-        piserv_hermes_delegation_mcp_config_publication.changed)
+        if piserv_hermes_delegation_mcp_config_deferred
         else (piserv_hermes_delegation_mcp_config_content.content |
         b64decode | from_yaml)
       }}
@@ -372,6 +367,7 @@
   when:
     - not piserv_hermes_delegation_mcp_is_fresh_check_mode
     - hermes_agent_runtime_user_available | default(false)
+    - not piserv_hermes_delegation_mcp_config_deferred
     - >-
       not ansible_check_mode or
       (piserv_hermes_delegation_mcp_base_config_state.stat.exists and

@@ -52,6 +52,7 @@
             [
               piserv_hermes_delegation_mcp_adapter_path,
               piserv_hermes_delegation_mcp_broker_path,
+              (piserv_hermes_delegation_mcp_broker_path | regex_replace('\.py$', '-supervisor.py')),
               piserv_hermes_delegation_mcp_broker_client_path,
               piserv_hermes_delegation_mcp_broker_sudoers_path,
               piserv_hermes_delegation_mcp_broker_wrapper_path,
@@ -95,6 +96,7 @@
             [
               piserv_hermes_delegation_mcp_adapter_path,
               piserv_hermes_delegation_mcp_broker_path,
+              (piserv_hermes_delegation_mcp_broker_path | regex_replace('\.py$', '-supervisor.py')),
               piserv_hermes_delegation_mcp_broker_client_path,
               piserv_hermes_delegation_mcp_broker_sudoers_path,
               piserv_hermes_delegation_mcp_broker_wrapper_path,
