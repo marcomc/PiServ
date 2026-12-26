@@ -136,11 +136,13 @@ is installed in the root-owned Hermes checkout. The managed config enables it
 without the optional tools surface.
 
 The role migrates the recognized loopback HTTP launcher with a systemd
-override, preserving the existing environment and port. It verifies the
-messaging tool catalog through HTTP under the runtime identity and restores
-the prior managed files if migration fails. A fresh host receives a loopback
-service. The Home Assistant checks use the SDK and Hermes client without
-calling any tools.
+override, preserving other environment settings and applying the configured
+port after any environment files. It verifies that the service process owns
+the loopback listener and checks the messaging tool catalog under the runtime
+identity. A failed migration restores the prior managed files. A fresh host
+receives a loopback service. Start an existing service with environment files
+before migration so the role can inspect its effective settings. The Home
+Assistant checks use the SDK and Hermes client without calling any tools.
 
 The messaging HTTP endpoint has no application authentication. Loopback
 binding permits access from other local processes, including access to

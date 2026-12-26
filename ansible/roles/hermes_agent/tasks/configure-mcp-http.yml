@@ -18,7 +18,7 @@
       - systemctl
       - show
       - "{{ hermes_agent_mcp_http_service }}"
-      - --property=LoadState,User,Group,Environment,ExecStart
+      - --property=LoadState,User,Group,Environment,EnvironmentFiles,ExecStart,MainPID
   register: hermes_agent_mcp_service_state
   changed_when: false
   failed_when: false
@@ -29,21 +29,6 @@
   ansible.builtin.set_fact:
     hermes_agent_mcp_service_exists: >-
       {{ 'LoadState=loaded' in hermes_agent_mcp_service_state.stdout }}
-
-- name: Require a recognized messaging service before migration
-  ansible.builtin.assert:
-    that:
-      - >-
-        not hermes_agent_mcp_service_exists or
-        (('User=' ~ hermes_agent_user) in hermes_agent_mcp_service_state.stdout_lines and
-         ('Group=' ~ hermes_agent_group) in hermes_agent_mcp_service_state.stdout_lines and
-         'FASTMCP_HOST=127.0.0.1' in hermes_agent_mcp_service_state.stdout and
-         ('FASTMCP_PORT=' ~ hermes_agent_mcp_http_port | string) in hermes_agent_mcp_service_state.stdout and
-         'FASTMCP_STATELESS_HTTP=true' in hermes_agent_mcp_service_state.stdout and
-         (hermes_agent_mcp_http_launcher in hermes_agent_mcp_service_state.stdout or
-          '/usr/local/libexec/hermes-agent/hermes-mcp-http-server.py' in hermes_agent_mcp_service_state.stdout))
-    fail_msg: Existing messaging service does not match the supported launcher and loopback policy.
-  no_log: true
 
 - name: Inspect managed messaging artifacts
   ansible.builtin.stat:
@@ -86,6 +71,78 @@
       - "'Managed by marcomc.hermes_agent' in (item.content | b64decode)"
   loop: "{{ hermes_agent_mcp_backups.results }}"
   when: item.content is defined
+  no_log: true
+
+- name: Determine whether the messaging override is managed
+  ansible.builtin.set_fact:
+    hermes_agent_mcp_override_managed: >-
+      {{
+        (hermes_agent_mcp_backups.results |
+         selectattr('item.item', 'equalto',
+                    '/etc/systemd/system/' ~ hermes_agent_mcp_http_service ~ '.d/50-hermes-mcp.conf') |
+         selectattr('content', 'defined') | map(attribute='content') | first | default('') |
+         b64decode | length) > 0
+      }}
+
+- name: Read the running messaging service environment
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'read-mcp-service-environment.py') }}"
+      - "{{ hermes_agent_mcp_http_service }}"
+  register: hermes_agent_mcp_running_environment
+  changed_when: false
+  check_mode: false
+  no_log: true
+  when:
+    - hermes_agent_mcp_service_exists
+    - hermes_agent_mcp_service_state.stdout_lines | select('match', '^MainPID=[1-9][0-9]*$') | length > 0
+
+- name: Reject an inactive service with an unverified environment file
+  ansible.builtin.assert:
+    that:
+      - >-
+        not hermes_agent_mcp_service_exists or
+        hermes_agent_mcp_running_environment is not skipped or
+        (hermes_agent_mcp_service_state.stdout_lines |
+         select('match', '^EnvironmentFiles=.+') | length) == 0
+    fail_msg: Start the existing service before migrating its environment files.
+
+- name: Read the effective messaging service environment
+  ansible.builtin.set_fact:
+    hermes_agent_mcp_service_environment: >-
+      {{
+        [
+          'FASTMCP_HOST=' ~ (hermes_agent_mcp_running_environment.stdout | from_json).get('FASTMCP_HOST', ''),
+          'FASTMCP_PORT=' ~ (hermes_agent_mcp_running_environment.stdout | from_json).get('FASTMCP_PORT', ''),
+          'FASTMCP_STATELESS_HTTP=' ~ (hermes_agent_mcp_running_environment.stdout | from_json).get('FASTMCP_STATELESS_HTTP', '')
+        ] if hermes_agent_mcp_running_environment is not skipped else
+        (hermes_agent_mcp_service_state.stdout_lines |
+         select('match', '^Environment=') | first | default('') |
+         regex_replace('^Environment=', '') | split)
+      }}
+  no_log: true
+
+- name: Require a recognized messaging service before migration
+  ansible.builtin.assert:
+    that:
+      - >-
+        not hermes_agent_mcp_service_exists or
+        (('User=' ~ hermes_agent_user) in hermes_agent_mcp_service_state.stdout_lines and
+         ('Group=' ~ hermes_agent_group) in hermes_agent_mcp_service_state.stdout_lines and
+         'FASTMCP_HOST=127.0.0.1' in hermes_agent_mcp_service_environment and
+         'FASTMCP_STATELESS_HTTP=true' in hermes_agent_mcp_service_environment and
+         (
+           (('FASTMCP_PORT=' ~ (hermes_agent_mcp_http_port | string)) in
+            hermes_agent_mcp_service_environment and
+            (hermes_agent_mcp_http_launcher in hermes_agent_mcp_service_state.stdout or
+             '/usr/local/libexec/hermes-agent/hermes-mcp-http-server.py' in hermes_agent_mcp_service_state.stdout)) or
+           (hermes_agent_mcp_override_managed and
+            hermes_agent_mcp_http_launcher in hermes_agent_mcp_service_state.stdout and
+            (hermes_agent_mcp_service_environment | select('match', '^FASTMCP_PORT=[0-9]+$') | length) == 1)
+         ))
+    fail_msg: Existing messaging service does not match the supported launcher and loopback policy.
   no_log: true
 
 - name: Determine the messaging process generation
@@ -175,6 +232,26 @@
       retries: 5
       delay: 2
       until: hermes_agent_mcp_http_probe.rc == 0
+
+    - name: Verify the running messaging process uses the selected settings
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - "{{ lookup('ansible.builtin.file', 'read-mcp-service-environment.py') }}"
+          - "{{ hermes_agent_mcp_http_service }}"
+          - --require-listener
+      register: hermes_agent_mcp_verified_environment
+      changed_when: false
+      failed_when: false
+      retries: 5
+      delay: 2
+      until: >-
+        hermes_agent_mcp_verified_environment.rc == 0 and
+        (hermes_agent_mcp_verified_environment.stdout | from_json) ==
+        {'FASTMCP_HOST': '127.0.0.1', 'FASTMCP_PORT': hermes_agent_mcp_http_port | string,
+         'FASTMCP_STATELESS_HTTP': 'true'}
+      no_log: true
 
     - name: Enable the verified messaging service
       ansible.builtin.systemd:
