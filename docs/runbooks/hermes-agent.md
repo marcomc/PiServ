@@ -113,6 +113,13 @@ content.
 
 ## Upgrade validation and rollback
 
+The version probe runs as the Hermes runtime identity with a process-local
+Git `safe.directory` entry for the configured checkout. This permits upstream
+version discovery in the root-owned checkout without changing Git configuration
+for services or other commands. The probe clears inherited safe-directory
+entries for its process before adding the checkout. Preflight rejects checkout
+paths ending in `/*`, which Git interprets as a wildcard.
+
 Terminal UI fingerprints exclude `node_modules`, `dist` and managed markers
 at every depth, matching the rsync exclusions. The role verifies the runtime
 source digest after synchronization before recording it. A previously

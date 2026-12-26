@@ -7,6 +7,7 @@
       - hermes_agent_home is match('^/')
       - hermes_agent_home not in ['/', '/tmp', '/var', '/var/lib', '/usr', '/usr/local', '/etc', '/run', '/home', '/opt']
       - hermes_agent_install_dir is match('^/')
+      - not hermes_agent_install_dir.endswith('/*')
       - hermes_agent_install_dir not in ['/', '/tmp', '/var', '/var/lib', '/usr', '/usr/local', '/etc', '/run', '/home', '/opt']
       - hermes_agent_installer_path is match('^/')
       - hermes_agent_codex_home is match('^/')

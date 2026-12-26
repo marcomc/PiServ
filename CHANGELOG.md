@@ -177,6 +177,9 @@ Planned minor release: 0.7.0 (provisional).
 
 ### Hermes Agent
 
+- Trust the configured root-owned Hermes checkout only for the runtime version
+  probe, without changing global Git configuration.
+
 - Align terminal UI fingerprints with rsync exclusions at every depth and
   record the verified post-sync runtime digest.
 
