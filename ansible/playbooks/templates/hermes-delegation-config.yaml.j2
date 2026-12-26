@@ -1,4 +1,5 @@
 ---
+# Managed by Ansible. Hermes delegation configuration.
 {% set active_integration_toolsets =
   piserv_hermes_delegation_mcp_integration_toolsets %}
 {% set delegation_mcp_servers =
@@ -9,8 +10,8 @@
 {% set sanitized_integration = integration | dict2items |
   rejectattr('key', 'in', ['env', 'headers', 'url']) | items2dict |
   combine({
-    'command': '/usr/bin/sudo',
-    'args': ['-n', piserv_hermes_delegation_mcp_broker_wrapper_path]
+    'command': piserv_hermes_delegation_mcp_broker_client_path,
+    'args': []
   }, recursive=true) %}
 {% set ignored = delegation_brokered_mcp_servers.update({
   integration_name: sanitized_integration

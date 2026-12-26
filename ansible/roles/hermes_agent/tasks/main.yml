@@ -1,4 +1,14 @@
 ---
+- name: Resolve the latest stable Hermes release
+  ansible.builtin.import_tasks: resolve-release.yml
+
+- name: Resolve the latest stable Codex release
+  ansible.builtin.import_tasks: resolve-codex-release.yml
+
+- name: Resolve the local model runtime release
+  ansible.builtin.import_tasks: resolve-local-runtime-release.yml
+  when: hermes_agent_manage_local_models
+
 - name: Validate Hermes Agent target and policy
   ansible.builtin.import_tasks: validate-target.yml
 
@@ -60,10 +70,17 @@
 - name: Validate the operator-provisioned Home Assistant MCP token
   ansible.builtin.import_tasks: validate-home-assistant-mcp-token.yml
 
-- name: Install pinned Hermes Agent runtime
+- name: Install resolved Hermes Agent runtime
   ansible.builtin.import_tasks: install-hermes.yml
 
-- name: Install pinned Codex CLI
+- name: Install the official messaging MCP plugin
+  ansible.builtin.import_tasks: install-mcp-serve.yml
+  when:
+    - hermes_agent_manage_mcp_serve | bool
+    - hermes_agent_effective_version is version(hermes_agent_mcp_serve_min_version, '>=')
+    - not ansible_check_mode or (hermes_agent_checkout.stat.exists | default(false))
+
+- name: Install the resolved Codex CLI
   ansible.builtin.import_tasks: install-codex.yml
 
 - name: Reconcile managed local-model service units
@@ -82,5 +99,16 @@
 - name: Configure Hermes Agent state and services
   ansible.builtin.import_tasks: configure.yml
 
+- name: Reconcile the messaging MCP HTTP launcher
+  ansible.builtin.import_tasks: configure-mcp-http.yml
+  when:
+    - hermes_agent_manage_mcp_serve | bool
+    - hermes_agent_manage_mcp_http_bridge | bool
+    - hermes_agent_effective_version is version(hermes_agent_mcp_serve_min_version, '>=')
+    - not ansible_check_mode
+
 - name: Validate Hermes Agent installation
   ansible.builtin.import_tasks: validate-install.yml
+
+- name: Validate Hermes MCP compatibility
+  ansible.builtin.import_tasks: validate-mcp-compatibility.yml

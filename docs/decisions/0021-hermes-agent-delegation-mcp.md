@@ -44,11 +44,13 @@ override alone cannot enable the required stateful tools. Ansible therefore
 derives a delegation-only config from the authenticated managed config, removes
 only the required native toolsets from its global deny-list, disables the
 memory and skill write-approval staging gates, and omits dashboard credentials.
-It replaces the Home Assistant MCP configuration with a fixed sudo-mediated
-stdio broker. The delegation service receives no Home Assistant token
+It replaces the Home Assistant MCP configuration with a fixed socket
+stdio client. The delegation service receives no Home Assistant token
 environment and an `InaccessiblePaths` bind hides the private token file. The
-broker runs in a separate transient `DynamicUser` service, reads the token
+broker runs in a separate root-supervised transient service, reads the token
 there, and forwards bounded JSON-RPC only to the configured `/api/mcp` target.
+The endpoint-local supervisor starts a broker per turn and confirms its stop
+before the adapter returns. The sandbox retains `NoNewPrivileges`.
 The wrapper binds this artifact over `config.yaml` only inside the transient
 delegation service, applies `MemoryMax` and `LimitAS` containment, and starts
 Hermes with `--yolo`; the dashboard and conversations MCP retain their original

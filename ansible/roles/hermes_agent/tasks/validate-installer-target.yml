@@ -8,14 +8,37 @@
   changed_when: false
   check_mode: false
 
+- name: Inspect Hermes installer ownership record
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_installer_path }}.managed.yml"
+    follow: false
+  register: hermes_agent_installer_record
+  changed_when: false
+  check_mode: false
+
+- name: Require a private regular installer ownership record
+  ansible.builtin.assert:
+    that:
+      - >-
+        not hermes_agent_installer_record.stat.exists or
+        (hermes_agent_installer_record.stat.isreg and
+        not hermes_agent_installer_record.stat.islnk and
+        hermes_agent_installer_record.stat.pw_name == 'root' and
+        hermes_agent_installer_record.stat.gr_name == 'root' and
+        hermes_agent_installer_record.stat.mode == '0600' and
+        hermes_agent_installer_record.stat.nlink == 1)
+
+- name: Read authenticated installer ownership record
+  ansible.builtin.slurp:
+    src: "{{ hermes_agent_installer_path }}.managed.yml"
+  register: hermes_agent_installer_record_content
+  changed_when: false
+  when: hermes_agent_installer_record.stat.exists
+
 - name: Refuse foreign Hermes installer destinations
   ansible.builtin.assert:
     that:
-      - hermes_agent_installer_checksum is match('^sha256:[a-fA-F0-9]{64}$')
-      - >-
-        hermes_agent_previous_installer_checksums | select('match',
-        '^sha256:[a-fA-F0-9]{64}$') | list | length ==
-        hermes_agent_previous_installer_checksums | length
+      - hermes_agent_effective_installer_checksum is match('^sha256:[a-fA-F0-9]{64}$')
       - >-
         not hermes_agent_installer_target_state.stat.exists or
         (hermes_agent_installer_target_state.stat.isreg | default(false) and
@@ -23,9 +46,12 @@
         hermes_agent_installer_target_state.stat.pw_name | default('') == 'root' and
         hermes_agent_installer_target_state.stat.gr_name | default('') == 'root' and
         hermes_agent_installer_target_state.stat.mode | default('') == '0755' and
-        hermes_agent_installer_target_state.stat.checksum | default('') in
-        (([hermes_agent_installer_checksum] + hermes_agent_previous_installer_checksums)
-        | map('regex_replace', '^sha256:', '') | map('lower') | list))
+        (hermes_agent_installer_target_state.stat.checksum | default('')) in
+        [hermes_agent_effective_installer_checksum | regex_replace('^sha256:', '') | lower,
+         '45f589461248c7a6ec3aecd7522a69dd49c5c8dbf4798ba1296af5c0c5e7ccd3',
+         'c118ff31618dc70339049ce71061b8f1351a1c70d9c2a236ed50d8a2550c550d',
+         ((hermes_agent_installer_record_content | default({})).get('content', '') |
+          b64decode | from_yaml | default({}, true)).get('sha256', '')])
     fail_msg: >-
       An existing Hermes installer destination must be the root-owned,
-      checksum-pinned installer currently or previously accepted by this role.
+      checksum-pinned installer previously accepted by this role.

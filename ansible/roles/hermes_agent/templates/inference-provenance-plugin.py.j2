@@ -1,13 +1,30 @@
 """Managed response provenance for a locked-down Hermes profile."""
 
 import datetime as dt
+import hashlib
 import json
 import logging
 import os
 import pathlib
+import threading
 import uuid
+from collections import OrderedDict
 
 LOGGER = logging.getLogger(__name__)
+_observations = OrderedDict()
+_lock = threading.Lock()
+
+
+def observe_request(session_id, turn_id, provider, model, assistant_message, **_kwargs):
+    """Keep only a digest of a successful final assistant response for this turn."""
+    key = (session_id, turn_id)
+    content = getattr(assistant_message, "content", None)
+    with _lock:
+        _observations.pop(key, None)
+        if session_id and turn_id and isinstance(content, str) and content and not getattr(assistant_message, "tool_calls", None):
+            _observations[key] = (hashlib.sha256(content.encode()).digest(), provider, model)
+            while len(_observations) > 1024:
+                _observations.popitem(last=False)
 
 
 def _route_reason(model: str) -> str:
@@ -30,17 +47,22 @@ def _append_audit(record: dict) -> None:
         os.close(fd)
 
 
-def add_provenance(response_text: str, session_id: str, model: str, platform: str, **_kwargs):
+def add_provenance(response_text: str, session_id: str, model: str, platform: str, turn_id=None, **_kwargs):
     if not response_text:
         return None
 
+    with _lock:
+        observation = _observations.pop((session_id, turn_id), None)
+    if not observation or observation[0] != hashlib.sha256(response_text.encode()).digest() or observation[2] != model:
+        return None
+    provider = observation[1] or "unknown"
     record = {
         "data_classification": "not_classified",
         "event_id": str(uuid.uuid4()),
         "model": model or "unknown",
-        "outcome": "response_delivered",
+        "outcome": "response_observed",
         "platform": platform or "unknown",
-        "provider": "openai-codex",
+        "provider": provider,
         "request_id": session_id or "unavailable",
         "route_reason": _route_reason(model),
         "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -49,9 +71,10 @@ def add_provenance(response_text: str, session_id: str, model: str, platform: st
         _append_audit(record)
     except OSError:
         LOGGER.exception("Failed to append inference provenance audit record")
-    label = {{ hermes_agent_inference_provenance_label | to_json }}
+    label = {{ hermes_agent_inference_provenance_label | to_json }} + f" ({provider})"
     return f"{response_text}\n\n[Inference: {label}, {model or 'unknown model'}]"
 
 
 def register(ctx):
+    ctx.register_hook("post_api_request", observe_request)
     ctx.register_hook("transform_llm_output", add_provenance)

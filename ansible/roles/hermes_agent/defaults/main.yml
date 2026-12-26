@@ -9,17 +9,38 @@ hermes_agent_venv_state_file: >-
   {{ hermes_agent_install_dir }}/.hermes-venv-managed.yml
 hermes_agent_expected_repo_origin: https://github.com/NousResearch/hermes-agent.git
 hermes_agent_binary_path: /usr/local/bin/hermes
-hermes_agent_repo_version: 222465d84709379b65173b0283a6eea87516acfa
-hermes_agent_version: "0.20.0"
+hermes_agent_repo_version: latest
+hermes_agent_version: latest
+hermes_agent_manage_mcp_serve: true
+hermes_agent_mcp_serve_min_version: "0.22.0"
+hermes_agent_mcp_plugin_revision: latest
+hermes_agent_manage_mcp_http_bridge: true
+hermes_agent_mcp_http_service: hermes-mcp-http.service
+hermes_agent_mcp_http_port: 8765
+hermes_agent_mcp_http_launcher: "{{ hermes_agent_installer_path }}.mcp-http.py"
+hermes_agent_mcp_plugin_files:
+  - __init__.py
+  - bridge.py
+  - cli.py
+  - hermes_tools.py
+  - plugin.yaml
 hermes_agent_installer_url: >-
   https://raw.githubusercontent.com/NousResearch/hermes-agent/{{
   hermes_agent_repo_version }}/scripts/install.sh
 hermes_agent_installer_path: /usr/local/libexec/hermes-agent-installer
-hermes_agent_installer_checksum: >-
-  sha256:c118ff31618dc70339049ce71061b8f1351a1c70d9c2a236ed50d8a2550c550d
-# Accept only this immediately preceding, root-owned installer during the
-# one-way upgrade to the current checksum-pinned revision.
-hermes_agent_previous_installer_checksums: []
+hermes_agent_installer_checksum: ""
+hermes_agent_effective_repo_version: >-
+  {{ hermes_agent_resolved_repo_version if hermes_agent_repo_version == 'latest'
+     else hermes_agent_repo_version }}
+hermes_agent_effective_version: >-
+  {{ hermes_agent_resolved_version if hermes_agent_repo_version == 'latest'
+     else hermes_agent_version }}
+hermes_agent_effective_installer_url: >-
+  {{ hermes_agent_resolved_installer_url if hermes_agent_repo_version == 'latest'
+     else hermes_agent_installer_url }}
+hermes_agent_effective_installer_checksum: >-
+  {{ hermes_agent_resolved_installer_checksum if hermes_agent_repo_version == 'latest'
+     else hermes_agent_installer_checksum }}
 hermes_agent_uv_python_install_dir: /usr/local/share/uv/python
 hermes_agent_uv_python_bin_dir: /usr/local/share/uv/bin
 hermes_agent_supported_architectures:
@@ -56,20 +77,19 @@ hermes_agent_home_assistant_mcp_connect_timeout: 15
 hermes_agent_enabled_toolsets:
   - memory
   - skills
-hermes_agent_disabled_toolsets:
-  - bfl
+hermes_agent_catalog_disabled_candidates:
+  - a2a
   - browser
   - clarify
   - code_execution
   - computer_use
-  - context_engine
+  - connections
   - cronjob
   - delegation
   - file
-  - homeassistant
   - image_gen
+  - kanban
   - session_search
-  - spotify
   - stt
   - terminal
   - todo
@@ -79,7 +99,8 @@ hermes_agent_disabled_toolsets:
   - vision
   - web
   - x_search
-  - yuanbao
+hermes_agent_disabled_toolsets: >-
+  {{ hermes_agent_catalog_disabled_candidates | difference(hermes_agent_enabled_toolsets) | sort }}
 hermes_agent_dashboard_host: 127.0.0.1
 hermes_agent_dashboard_port: 9119
 hermes_agent_dashboard_service_name: hermes-agent-dashboard.service
@@ -99,21 +120,23 @@ hermes_agent_dashboard_basic_auth_state_file: >-
   /root/hermes-agent-dashboard-auth.yaml
 hermes_agent_dashboard_basic_auth_bootstrap_password_file: >-
   /root/hermes-agent-dashboard-bootstrap-password
-hermes_agent_dashboard_basic_auth_rotation_intent_file: >-
-  /root/hermes-agent-dashboard-rotation-intent.yaml
 hermes_agent_dashboard_basic_auth_session_ttl_seconds: 43200
 hermes_agent_dashboard_rotate_basic_auth: false
-hermes_agent_dashboard_defer_bootstrap_password_publication: false
-hermes_agent_codex_version: "0.145.0"
+hermes_agent_codex_version: latest
+hermes_agent_codex_archive_checksum: ""
+hermes_agent_effective_codex_version: >-
+  {{ (hermes_agent_resolved_codex_version | default('latest')) if hermes_agent_codex_version == 'latest'
+     else hermes_agent_codex_version }}
+hermes_agent_effective_codex_checksum: >-
+  {{ (hermes_agent_resolved_codex_checksum | default('')) if hermes_agent_codex_version == 'latest'
+     else hermes_agent_codex_archive_checksum }}
 hermes_agent_download_cache_dir: /var/cache/hermes-agent
 hermes_agent_codex_archive_url: >-
   https://github.com/openai/codex/releases/download/rust-v{{
-  hermes_agent_codex_version }}/codex-aarch64-unknown-linux-musl.tar.gz
-hermes_agent_codex_archive_checksum: >-
-  sha256:d384f90bc842450b42bd675feef06a12a46a3b1ca97efcb22566b270e4a11227
+  hermes_agent_effective_codex_version }}/codex-aarch64-unknown-linux-musl.tar.gz
 hermes_agent_codex_archive_binary_name: codex-aarch64-unknown-linux-musl
 hermes_agent_codex_install_dir: >-
-  /usr/local/lib/codex/{{ hermes_agent_codex_version }}
+  /usr/local/lib/codex/{{ hermes_agent_effective_codex_version }}
 hermes_agent_codex_binary_path: /usr/local/bin/codex
 hermes_agent_codex_link_managed_state_file: >-
   {{ hermes_agent_codex_binary_path }}.hermes-agent-managed.yml
@@ -137,15 +160,22 @@ hermes_agent_local_model_packages:
   - ca-certificates
   - curl
   - jq
-hermes_agent_local_model_runtime_version: b9637
+hermes_agent_local_model_runtime_version: latest
+hermes_agent_local_model_runtime_archive_checksum: ""
+hermes_agent_effective_local_model_runtime_version: >-
+  {{ (hermes_agent_resolved_local_model_runtime_version | default('latest'))
+     if hermes_agent_local_model_runtime_version == 'latest'
+     else hermes_agent_local_model_runtime_version }}
+hermes_agent_effective_local_model_runtime_checksum: >-
+  {{ (hermes_agent_resolved_local_model_runtime_checksum | default(''))
+     if hermes_agent_local_model_runtime_version == 'latest'
+     else hermes_agent_local_model_runtime_archive_checksum }}
 hermes_agent_local_model_runtime_archive_url: >-
   https://github.com/ggml-org/llama.cpp/releases/download/{{
-  hermes_agent_local_model_runtime_version
-  }}/llama-{{ hermes_agent_local_model_runtime_version }}-bin-ubuntu-arm64.tar.gz
-hermes_agent_local_model_runtime_archive_checksum: >-
-  sha256:211d9e9ee738698beb7ca271be82661ae2b5da3fbb489cf7d9e4e6ed601be106
+  hermes_agent_effective_local_model_runtime_version }}/llama-{{
+  hermes_agent_effective_local_model_runtime_version }}-bin-ubuntu-arm64.tar.gz
 hermes_agent_local_model_runtime_dir: >-
-  /usr/local/lib/llama.cpp/{{ hermes_agent_local_model_runtime_version }}
+  /usr/local/lib/llama.cpp/{{ hermes_agent_effective_local_model_runtime_version }}
 hermes_agent_local_model_runtime_managed_state_file: >-
   {{ hermes_agent_local_model_runtime_dir }}/.hermes-agent-managed.yml
 hermes_agent_local_model_llama_cli_path: /usr/local/bin/llama-cli

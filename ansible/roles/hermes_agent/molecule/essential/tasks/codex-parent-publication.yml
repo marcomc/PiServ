@@ -14,7 +14,7 @@
         name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
         tasks_from: validate-codex-link.yml
       vars:
-        hermes_agent_codex_install_dir: /var/tmp/hermes-intent-collision/0.145.0
+        hermes_agent_codex_install_dir: /var/tmp/hermes-intent-collision/{{ hermes_agent_fixture_version.content | b64decode | trim }}
         hermes_agent_dashboard_service_managed_state_file: >-
           /var/tmp/hermes-intent-collision.hermes-agent-staging.intent.yml
     - name: Fail if publication intent collision was accepted
@@ -63,7 +63,7 @@
         name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
         tasks_from: validate-codex-link.yml
       vars:
-        hermes_agent_codex_install_dir: /var/tmp/hermes-staging-collision/0.145.0
+        hermes_agent_codex_install_dir: /var/tmp/hermes-staging-collision/{{ hermes_agent_fixture_version.content | b64decode | trim }}
         hermes_agent_dashboard_tui_runtime_dir: >-
           /var/tmp/hermes-staging-collision.hermes-agent-staging
     - name: Fail if publication staging collision was accepted
@@ -122,14 +122,14 @@
     name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
     tasks_from: validate-codex-installation.yml
   vars:
-    hermes_agent_codex_install_dir: /var/tmp/hermes-interrupted-codex-parent/0.145.0
+    hermes_agent_codex_install_dir: /var/tmp/hermes-interrupted-codex-parent/{{ hermes_agent_fixture_version.content | b64decode | trim }}
 
 - name: Resume interrupted Codex parent publication
   ansible.builtin.include_role:
     name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
     tasks_from: install-codex.yml
   vars:
-    hermes_agent_codex_install_dir: /var/tmp/hermes-interrupted-codex-parent/0.145.0
+    hermes_agent_codex_install_dir: /var/tmp/hermes-interrupted-codex-parent/{{ hermes_agent_fixture_version.content | b64decode | trim }}
     hermes_agent_codex_binary_path: /usr/local/bin/codex-interrupted-parent
     hermes_agent_codex_link_managed_state_file: >-
       /usr/local/bin/codex-interrupted-parent.hermes-agent-managed.yml
@@ -166,7 +166,7 @@
         tasks_from: validate-codex-link.yml
       vars:
         hermes_agent_dashboard_service_managed_state_file: >-
-          /usr/local/lib/codex/0.145.0/.hermes-agent-managed.yml
+          /usr/local/lib/codex/{{ hermes_agent_fixture_version.content | b64decode | trim }}/.hermes-agent-managed.yml
     - name: Fail if direct versioned Codex marker collision was accepted
       ansible.builtin.fail:
         msg: Versioned Codex provenance must be a distinct managed output.
@@ -187,7 +187,7 @@
   ansible.builtin.command:
     argv:
       - /usr/bin/ln
-      - /usr/local/lib/codex/0.145.0/.hermes-agent-managed.yml
+      - /usr/local/lib/codex/{{ hermes_agent_fixture_version.content | b64decode | trim }}/.hermes-agent-managed.yml
       - /usr/local/bin/codex-version-marker-hardlink
   changed_when: true
 
@@ -216,7 +216,7 @@
     path: "{{ item }}"
     checksum_algorithm: sha256
   loop:
-    - /usr/local/lib/codex/0.145.0/.hermes-agent-managed.yml
+    - /usr/local/lib/codex/{{ hermes_agent_fixture_version.content | b64decode | trim }}/.hermes-agent-managed.yml
     - /usr/local/bin/codex-version-marker-hardlink
   register: hermes_agent_essential_codex_marker_collisions
 

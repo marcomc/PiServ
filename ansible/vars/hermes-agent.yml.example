@@ -68,7 +68,7 @@ piserv_hermes_delegation_mcp_ssh_source_authorized_keys_path: >-
 piserv_hermes_delegation_mcp_adapter_path: >-
   /usr/local/libexec/hermes-agent/hermes-delegation-mcp.py
 piserv_hermes_delegation_mcp_python_path: >-
-  /usr/local/lib/hermes-agent/venv/bin/python
+  {{ hermes_agent_runtime_venv }}/bin/python
 piserv_hermes_delegation_mcp_timeout_seconds: 300
 piserv_hermes_delegation_mcp_terminate_grace_seconds: 5
 piserv_hermes_delegation_mcp_max_prompt_bytes: 32768

@@ -1,8 +1,8 @@
 # Ansible Role: hermes_agent
 
 Install a locked-down [Nous Hermes Agent](https://github.com/NousResearch/hermes-agent)
-service backed by the OpenAI Codex CLI. The role pins and verifies both upstream
-artifacts, runs Hermes as an unprivileged system user, keeps the dashboard on
+service backed by the OpenAI Codex CLI. The role verifies upstream artifacts,
+resolves the latest stable Hermes release by default, runs Hermes as an unprivileged system user, keeps the dashboard on
 loopback by default, can expose it with native password authentication, and can
 schedule private state backups to a caller-provided path.
 
@@ -14,6 +14,7 @@ This directory is prepared for later extraction into the planned
 - [Requirements](#requirements)
 - [Security Posture](#security-posture)
 - [Installation](#installation)
+- [Release selection](#release-selection)
 - [Role Variables](#role-variables)
 - [Example Playbook](#example-playbook)
 - [Dashboard Authentication](#dashboard-authentication)
@@ -32,7 +33,7 @@ This directory is prepared for later extraction into the planned
 | Target CPU | ARM64 (`aarch64` or `arm64`) |
 | Ansible | `ansible-core >= 2.16` |
 | Privilege escalation | Required |
-| Network | HTTPS access to the pinned Hermes and Codex release artifacts |
+| Network | HTTPS access to GitHub release metadata and Hermes and Codex artifacts |
 
 The default role policy deliberately supports only the `openai-codex` provider
 and a loopback-bound dashboard. It does not authenticate the provider or store
@@ -53,6 +54,12 @@ Hermes runs as the non-login `hermes-agent` system user. Its systemd services
 use a private state directory, `NoNewPrivileges`, a cleared capability set, and
 a strict read-only system filesystem with explicit writable paths.
 
+The optional messaging MCP HTTP bridge binds to loopback and retains the
+existing unauthenticated client interface. Any local process able to connect
+can access its messaging tools, including write and permission-response tools.
+Enable it only on hosts where local users and processes are trusted, or
+provide an independently managed local access restriction.
+
 The dashboard binds to `127.0.0.1` by default. A consuming deployment may bind
 to `0.0.0.0` only with `hermes_agent_dashboard_manage_basic_auth: true`; the
 role creates a random one-time password, persists only an scrypt hash and a
@@ -64,8 +71,20 @@ When `hermes_agent_manage_dashboard_chat` is enabled, the role builds the
 terminal UI into a separate root-owned runtime directory and configures
 `HERMES_TUI_DIR` for the dashboard service. The unprivileged service therefore
 executes a prebuilt bundle instead of attempting an `npm install` at chat time.
-A root-owned revision marker rebuilds that bundle whenever the pinned Hermes
+A root-owned revision marker rebuilds that bundle whenever the resolved Hermes
 revision changes.
+
+## Release selection
+
+The default `latest` resolves the latest stable GitHub release during each
+playbook run. The role resolves its tag to a commit and verifies the installer
+against the checksum computed from that commit. A later run installs a newer
+release when the resolved commit changes. Check mode also queries GitHub.
+
+To pin a release, set `hermes_agent_repo_version` to its full commit SHA,
+`hermes_agent_version` to the expected CLI version and
+`hermes_agent_installer_checksum` to `sha256:<digest>`. The installer URL
+defaults to the upstream file at that commit.
 
 ## Installation
 
@@ -99,14 +118,13 @@ Until then, include the local role by its role directory name:
 | `hermes_agent_venv_state_file` | `{{ hermes_agent_install_dir }}/.hermes-venv-managed.yml` | Root-private revision and digest record for the installed virtual environment. |
 | `hermes_agent_expected_repo_origin` | canonical upstream URL | Required origin for an existing checkout. |
 | `hermes_agent_binary_path` | `/usr/local/bin/hermes` | Fixed Hermes CLI path installed upstream. |
-| `hermes_agent_repo_version` | pinned commit | Hermes upstream commit to install. |
-| `hermes_agent_version` | `0.20.0` | Expected Hermes CLI version. |
-| `hermes_agent_installer_url` | pinned upstream URL | Hermes installer URL. |
+| `hermes_agent_repo_version` | `latest` | Resolve the latest stable GitHub release on each run, or specify a full commit SHA. |
+| `hermes_agent_version` | `latest` | Expected CLI version when explicitly pinning a commit. |
+| `hermes_agent_installer_url` | upstream commit URL | Installer URL for an explicit pin. |
 | `hermes_agent_installer_path` | `/usr/local/libexec/hermes-agent-installer` | Root-owned local installer path outside shared temporary directories. |
 | `hermes_agent_uv_python_install_dir` | `/usr/local/share/uv/python` | uv Python runtime directory. |
 | `hermes_agent_uv_python_bin_dir` | `/usr/local/share/uv/bin` | uv binary directory. |
-| `hermes_agent_installer_checksum` | pinned SHA-256 | Installer integrity check. |
-| `hermes_agent_previous_installer_checksums` | `[]` | Exact prior installer checksums accepted during a root-owned installer migration. |
+| `hermes_agent_installer_checksum` | empty | Required SHA-256 for an explicit pin. |
 | `hermes_agent_supported_architectures` | `aarch64`, `arm64` | CPU architectures permitted by the role. |
 | `hermes_agent_packages` | role list | Debian package prerequisites. |
 | `hermes_agent_model` | `gpt-5.5` | Hermes default model. |
@@ -143,14 +161,12 @@ Until then, include the local role by its role directory name:
 | `hermes_agent_dashboard_basic_auth_username` | empty | Dashboard username. |
 | `hermes_agent_dashboard_basic_auth_state_file` | `/root/hermes-agent-dashboard-auth.yaml` | Root-only scrypt hash and session-secret state. |
 | `hermes_agent_dashboard_basic_auth_bootstrap_password_file` | root-only path | One-time generated password file tracked by a sibling managed-state record. |
-| `hermes_agent_dashboard_basic_auth_rotation_intent_file` | `/root/hermes-agent-dashboard-rotation-intent.yaml` | Root-only recovery journal for a dedicated credential rotation. |
 | `hermes_agent_dashboard_basic_auth_session_ttl_seconds` | `43200` | Authenticated session lifetime (60-86400 seconds). |
-| `hermes_agent_dashboard_rotate_basic_auth` | `false` | Internal one-shot control used only by the dedicated rotation playbook. |
-| `hermes_agent_dashboard_defer_bootstrap_password_publication` | `false` | Internal dedicated-rotation control; retains the current proposal until restart succeeds. |
-| `hermes_agent_codex_version` | `0.145.0` | Codex CLI release version. |
+| `hermes_agent_dashboard_rotate_basic_auth` | `false` | Generate replacement credentials on this convergence. |
+| `hermes_agent_codex_version` | `latest` | Resolve the latest stable Codex release or specify a version. |
 | `hermes_agent_download_cache_dir` | `/var/cache/hermes-agent` | Canonical, root-owned, role-marked verified-download cache separated from runtime roots. |
-| `hermes_agent_codex_archive_url` | pinned upstream URL | ARM64 Codex archive URL. |
-| `hermes_agent_codex_archive_checksum` | pinned SHA-256 | Codex archive integrity check. |
+| `hermes_agent_codex_archive_url` | resolved upstream URL | ARM64 Codex archive URL. |
+| `hermes_agent_codex_archive_checksum` | empty | SHA-256 required for an explicit pin. |
 | `hermes_agent_codex_archive_binary_name` | `codex-aarch64-unknown-linux-musl` | Binary name in the archive. |
 | `hermes_agent_codex_install_dir` | versioned path | Root-owned Codex installation directory. |
 | `hermes_agent_codex_binary_path` | `/usr/local/bin/codex` | Active Codex CLI symlink. |
@@ -166,11 +182,11 @@ Until then, include the local role by its role directory name:
 | `hermes_agent_backup_on_calendar` | `*-*-* 03:20:00` | systemd calendar schedule. |
 | `hermes_agent_backup_timezone` | `UTC` | Time zone used by the schedule. |
 | `hermes_agent_backup_randomized_delay` | `30m` | Maximum random start delay. |
-| `hermes_agent_manage_local_models` | `false` | Install pinned local llama.cpp benchmark services. |
+| `hermes_agent_manage_local_models` | `false` | Install local llama.cpp benchmark services. |
 | `hermes_agent_local_model_packages` | role list | Debian packages used by the benchmark helper. |
-| `hermes_agent_local_model_runtime_version` | `b9637` | llama.cpp runtime version. |
-| `hermes_agent_local_model_runtime_archive_url` | pinned upstream URL | ARM64 llama.cpp archive URL. |
-| `hermes_agent_local_model_runtime_archive_checksum` | pinned SHA-256 | Runtime archive integrity check. |
+| `hermes_agent_local_model_runtime_version` | `latest` | Resolve the latest supported llama.cpp release or specify a build. |
+| `hermes_agent_local_model_runtime_archive_url` | resolved upstream URL | ARM64 llama.cpp archive URL. |
+| `hermes_agent_local_model_runtime_archive_checksum` | empty | SHA-256 required for an explicit pin. |
 | `hermes_agent_local_model_runtime_dir` | versioned path | Root-owned llama.cpp installation directory. |
 | `hermes_agent_local_model_llama_cli_path` | `/usr/local/bin/llama-cli` | Active llama.cpp CLI. |
 | `hermes_agent_local_model_llama_server_path` | `/usr/local/bin/llama-server` | Active llama.cpp server. |
@@ -237,9 +253,8 @@ Treat it as a password-manager entry and remove the file after recording it:
 sudo rm /root/hermes-agent-dashboard-bootstrap-password
 ```
 
-PiServ operators should use its dedicated, confirmation-gated rotation
-playbook rather than setting `hermes_agent_dashboard_rotate_basic_auth` in
-inventory. The role variable remains an internal one-shot convergence control.
+To rotate, set `hermes_agent_dashboard_rotate_basic_auth: true` for one
+convergence, retrieve the replacement, then return the variable to `false`.
 
 ## Provider Login
 
@@ -264,7 +279,7 @@ storage path.
 ## Local Models
 
 `hermes_agent_manage_local_models` is disabled by default. When enabled, the
-role installs a pinned ARM64 llama.cpp release and checksum-pinned model files,
+role installs the resolved ARM64 llama.cpp release and checksum-pinned model files,
 then provides one loopback-only systemd service per configured model. It does
 not create, format, mount, or otherwise adopt storage.
 
@@ -289,7 +304,7 @@ Hermes, Codex, or use a provider account. Docker must be running.
 
 `essential` is the required validation gate while the role is developed inside
 its parent repository. It remains deployment-agnostic and covers fresh check
-mode, convergence, idempotence, the pinned Hermes and Codex installation, the
+mode, convergence, idempotence, the fixture Hermes and Codex installation, the
 loopback dashboard and terminal UI, scheduled backups, and the default-disabled
 local-model capability.
 

@@ -19,8 +19,8 @@
     url: "{{ hermes_agent_local_model_runtime_archive_url }}"
     dest: >-
       {{ hermes_agent_download_cache_dir }}/llama-{{
-      hermes_agent_local_model_runtime_version }}-ubuntu-arm64.tar.gz
-    checksum: "{{ hermes_agent_local_model_runtime_archive_checksum }}"
+      hermes_agent_effective_local_model_runtime_version }}-ubuntu-arm64.tar.gz
+    checksum: "{{ hermes_agent_effective_local_model_runtime_checksum }}"
     owner: root
     group: root
     mode: "0644"

@@ -26,6 +26,7 @@
       - >-
         ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA1
         test@example.invalid
+    hermes_agent_runtime_venv: /usr/local/lib/hermes-agent/venv
     piserv_hermes_delegation_mcp_python_path: >-
       /usr/local/lib/hermes-agent/venv/bin/python
     piserv_hermes_delegation_mcp_adapter_path: >-
@@ -41,6 +42,8 @@
     piserv_hermes_delegation_mcp_limit_as_bytes: 1073741824
     piserv_hermes_delegation_mcp_broker_path: >-
       /usr/local/libexec/hermes-agent/hermes-home-assistant-mcp-broker.py
+    piserv_hermes_delegation_mcp_broker_client_path: >-
+      /usr/local/libexec/hermes-agent/hermes-home-assistant-mcp-broker-client.py
     piserv_hermes_delegation_mcp_broker_wrapper_path: >-
       /usr/local/libexec/hermes-agent/hermes-home-assistant-mcp-broker
     piserv_hermes_delegation_mcp_broker_sudoers_path: >-
@@ -102,6 +105,8 @@
           destination: adapter.py
         - source: ../playbooks/templates/hermes-delegation-home-assistant-mcp-broker.py.j2
           destination: broker.py
+        - source: ../playbooks/templates/hermes-delegation-home-assistant-mcp-broker-client.py.j2
+          destination: broker-client.py
         - source: ../playbooks/templates/hermes-delegation-home-assistant-mcp-broker-wrapper.sh.j2
           destination: broker-wrapper.sh
         - source: ../playbooks/templates/hermes-delegation-home-assistant-mcp-broker-sudoers.j2
@@ -116,6 +121,8 @@
           destination: sudoers
         - source: ../playbooks/templates/hermes-delegation-config.yaml.j2
           destination: delegation-config.yaml
+        - source: ../playbooks/templates/hermes-delegation-broker-supervisor.py.j2
+          destination: broker-supervisor.py
 
     - name: Render a Home Assistant-disabled delegation policy
       ansible.builtin.template:
@@ -165,6 +172,44 @@
           - shellcheck
           - --enable=all
           - "{{ hermes_delegation_mcp_template_test_directory.path }}/broker-wrapper.sh"
+      changed_when: false
+
+    - name: Validate rendered delegation shell wrappers
+      ansible.builtin.command:
+        argv:
+          - shellcheck
+          - --enable=all
+          - "{{ hermes_delegation_mcp_template_test_directory.path }}/{{ item }}"
+      loop:
+        - wrapper.sh
+        - wrapper-no-ha.sh
+      changed_when: false
+
+    - name: Compile the rendered broker supervisor
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -m
+          - py_compile
+          - "{{ hermes_delegation_mcp_template_test_directory.path }}/broker-supervisor.py"
+      changed_when: false
+
+    - name: Exercise the rendered broker supervisor on Linux
+      ansible.builtin.command:
+        argv:
+          - python3
+          - >-
+            {{ playbook_dir }}/../../scripts/tests/test-hermes-delegation-supervisor.py
+          - "{{ hermes_delegation_mcp_template_test_directory.path }}/broker-supervisor.py"
+      changed_when: false
+
+    - name: Compile the rendered Home Assistant MCP broker client
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -m
+          - py_compile
+          - "{{ hermes_delegation_mcp_template_test_directory.path }}/broker-client.py"
       changed_when: false
 
     - name: Compile the rendered delegation MCP adapter
@@ -286,23 +331,20 @@
             ['delegation', 'file', 'memory', 'session_search', 'skills',
             'terminal', 'todo', 'home-assistant-assist']
           - >-
-            hermes_delegation_mcp_config.mcp_servers['home-assistant-assist'].command == '/usr/bin/sudo'
+            hermes_delegation_mcp_config.mcp_servers['home-assistant-assist'].command ==
+            piserv_hermes_delegation_mcp_broker_client_path
           - >-
-            hermes_delegation_mcp_config.mcp_servers['home-assistant-assist'].args ==
-            ['-n', '/usr/local/libexec/hermes-agent/hermes-home-assistant-mcp-broker']
+            hermes_delegation_mcp_config.mcp_servers['home-assistant-assist'].args == []
           - >-
             hermes_delegation_mcp_config.mcp_servers['home-assistant-assist'].headers is not defined
           - >-
             hermes_delegation_mcp_config.mcp_servers['home-assistant-assist'].env is not defined
           - >-
-            '--property=DynamicUser=yes'
-            in (hermes_delegation_mcp_rendered_templates.results[5].content | b64decode)
+            'RuntimeMaxSec=' in (hermes_delegation_mcp_rendered_templates.results[5].content | b64decode)
           - >-
-            '--property=EnvironmentFile=/var/lib/hermes-agent/home-assistant-mcp.env'
-            in (hermes_delegation_mcp_rendered_templates.results[5].content | b64decode)
+            '/usr/bin/systemctl stop' in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - >-
-            'hermes-agent ALL=(root) NOPASSWD: /usr/local/libexec/hermes-agent/hermes-home-assistant-mcp-broker ""'
-            in (hermes_delegation_mcp_rendered_templates.results[6].content | b64decode)
+            'HERMES_DELEGATION_CONTROL_SOCKET' in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - hermes_delegation_mcp_no_ha_config.mcp_servers == {}
           - >-
             'InaccessiblePaths=/var/lib/hermes-agent/home-assistant-mcp.env'

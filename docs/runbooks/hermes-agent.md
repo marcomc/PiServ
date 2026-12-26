@@ -6,6 +6,7 @@
 - [Current State](#current-state)
 - [Planned Inference Routing](#planned-inference-routing)
 - [Model Selection and Escalation](#model-selection-and-escalation)
+- [Upgrade validation and rollback](#upgrade-validation-and-rollback)
 - [Home Assistant Capability Gateway](#home-assistant-capability-gateway)
 - [Configure the Home Assistant Token](#configure-the-home-assistant-token)
 - [Local Model Benchmarks](#local-model-benchmarks)
@@ -13,7 +14,6 @@
 - [Deploy](#deploy)
 - [Complete ChatGPT Login](#complete-chatgpt-login)
 - [Open the Dashboard](#open-the-dashboard)
-- [Use Hermes Desktop with PiServ](#use-hermes-desktop-with-piserv)
 - [Validate](#validate)
 - [Backup and Restore](#backup-and-restore)
 - [Recovery](#recovery)
@@ -30,10 +30,10 @@ Live state observed on 2026-07-31:
 
 | Item | State |
 | --- | --- |
-| Hermes | `0.20.0`, upstream revision `222465d84709379b65173b0283a6eea87516acfa` (Desktop backend contract 6) |
+| Hermes target | Latest stable GitHub release, resolved on each deployment |
 | Runtime identity | `hermes-agent`, system account with no login shell |
 | Persistent data | `/var/lib/hermes-agent`, mode `0700` |
-| Codex CLI | `0.145.0`, official ARM64 archive with SHA-256 verification |
+| Codex CLI | Latest stable release, official ARM64 archive with SHA-256 verification |
 | Provider | `openai-codex`, authenticated through ChatGPT device authorization |
 | Enabled toolsets | `memory`, `skills`, `terminal` |
 | Write gates | Memory and skill writes require approval; smart-home writes follow the managed activity policy |
@@ -52,7 +52,7 @@ On 2026-07-31, Hermes returned a minimal authenticated `openai-codex` response
 in 10 seconds. The direct Codex CLI returned an equivalent read-only response
 in 22 seconds without an API key.
 
-The pinned upstream revision contains a tracked, process-specific
+The inspected upstream revision contained a tracked, process-specific
 `.lazy-refresh-incomplete` marker. The role removes it after installation so
 the unprivileged runtime does not attempt package repair on every command.
 
@@ -109,6 +109,78 @@ managed provenance plugin also appends one private JSONL audit record containing
 only timestamp, event ID, session ID, provider, model, route reason, data
 classification, platform, and outcome. It does not store prompt or response
 content.
+
+## Upgrade validation and rollback
+
+A previous v1.1.1 upgrade attempt was rolled back. The
+release resolver initially hit the unauthenticated GitHub API rate limit.
+The revised resolver uses the public release redirect and Git tag lookup.
+The subsequent installation reached v1.1.1, but the existing messaging MCP
+service could not import `mcp_serve`. The gateway also reported an incompatible
+MCP client argument. Runtime state ownership and the tool catalog required
+changes during the attempt.
+
+The rollback restored the previous revision and CLI version. The gateway,
+dashboard, messaging MCP and WebUI services were active after restoration.
+The operator retained the backup and
+failed upgrade artifacts in a private root-owned directory.
+
+The read-only SSH inspection confirmed the restored revision and version.
+The legacy messaging launcher imports `mcp_serve`. Home Assistant discovery
+completed successfully.
+
+The role resolves the official messaging plugin repository HEAD on each
+deployment, or uses an explicitly configured commit. It retrieves each file
+from the selected commit and verifies its SHA-256 on the target. The plugin
+is installed in the root-owned Hermes checkout. The managed config enables it
+without the optional tools surface.
+
+The role migrates the recognized loopback HTTP launcher with a systemd
+override, preserving other environment settings and applying the configured
+port after any environment files. It verifies that the service process owns
+the loopback listener and checks the messaging tool catalog under the runtime
+identity. A failed migration restores the prior managed files. A fresh host
+receives a loopback service. Start an existing service with environment files
+before migration so the role can inspect its effective settings. The Home
+Assistant checks use the SDK and Hermes client without calling any tools.
+
+The messaging HTTP endpoint has no application authentication. Loopback
+binding permits access from other local processes, including access to
+messaging write and permission-response tools. Before enabling it on a
+multi-user host, establish a local access restriction compatible with the
+existing clients.
+
+The default resolves the latest stable release on every deployment. Codex
+and the optional llama.cpp runtime also resolve their releases and verify
+the published archive digest. A missing compatible artifact stops the
+deployment. To pin,
+set the full `hermes_agent_repo_version` commit, `hermes_agent_version`,
+`hermes_agent_installer_url` and `hermes_agent_installer_checksum` together.
+Review the resolved release and plugin compatibility before authorizing a live
+upgrade. A second convergence must report no unexpected changes.
+
+Integrate the routing policy before deploying this upgrade. Preserve the
+GPT-6 provider order and the enabled `cronjob` toolset, and validate the
+complete catalog against that policy. The upgrade branch alone contains the
+previous model selection.
+
+After authorization and a fresh private backup of the source checkout,
+runtime environment, Hermes home, service units and overrides, apply the
+integrated playbook to the verified host.
+
+```sh
+ansible-playbook ansible/playbooks/hermes-agent.yml --limit piserv01 \
+  -e ansible_host=piserv.example.com
+```
+
+Run the same command a second time and inspect the change count. Verify
+gateway and dashboard health, messaging discovery, Home Assistant discovery,
+runtime ownership and the exact tool catalog. Preserve the existing WebUI URL.
+If the upgrade fails, restore the pre-upgrade runtime, home and service
+configuration from the fresh backup, reload systemd, restart the affected
+services and repeat the read-only checks. The launcher recovery restores
+its managed files; a runtime rollback also requires the matching source and
+dependency environment.
 
 ## Home Assistant Capability Gateway
 
@@ -432,32 +504,9 @@ TLS reverse-proxy deployment is approved.
 
 The username is a deployment variable, while the password is generated on the
 Pi. Hermes stores only an scrypt hash and session-signing secret in its private
-state. Rotate it with the dedicated playbook; this avoids a full Hermes
-convergence:
-
-```sh
-ansible-playbook -i ansible/inventory.ini \
-  ansible/playbooks/hermes-dashboard-credential-rotation.yml \
-  --tags rotate-dashboard-credentials \
-  -e piserv_hermes_agent_rotate_dashboard_basic_auth=true
-```
-
-Do not add the confirmation variable to inventory or local vars. The playbook
-leaves the root-only proposal file in place and never prints it. It journals an
-in-progress rotation root-only, keeps the existing proposal until the new
-dashboard has restarted, and recovers a previous interrupted rotation before
-allowing another one. Retrieve the proposal privately, verify a new
-authenticated dashboard session, then remove it:
-
-```sh
-ssh admin@PiServ.local \
-  'sudo cat /root/hermes-agent-dashboard-bootstrap-password'
-ssh admin@PiServ.local \
-  'sudo rm /root/hermes-agent-dashboard-bootstrap-password'
-```
-
-Do not use `--diff` or high-verbosity output for credential rotation, and do
-not place passwords in variables, extra vars, logs, or chat.
+state. To replace the password, set
+`hermes_agent_dashboard_rotate_basic_auth: true` for one playbook run, retrieve
+the new proposal, then return it to `false`.
 
 Keep SSH tunneling available as the recovery path:
 
@@ -478,43 +527,6 @@ The managed deployment builds the terminal UI under
 `/usr/local/lib/hermes-agent-runtime/tui` and exposes it through
 `HERMES_TUI_DIR`. A healthy chat launch must not emit `Installing TUI
 dependencies` or `npm install failed`.
-
-## Use Hermes Desktop with PiServ
-
-Hermes Desktop supports two distinct remote modes. Choose one deliberately;
-they are not interchangeable.
-
-| Mode | Agent and state | Where terminal commands run | Provider configuration | Use it when |
-| --- | --- | --- | --- | --- |
-| SSH | Desktop on the Mac | PiServ through SSH | Mac | You want a Mac-resident agent to execute terminal commands on PiServ. |
-| Remote URL | PiServ | PiServ | PiServ | You want the Desktop UI to use PiServ's sessions, memory, skills, provider login, and policy. |
-
-For the PiServ deployment, use **Remote URL**. SSH mode does not attach Desktop
-to PiServ's Hermes backend; it starts a local backend and requires a local
-inference provider. It is therefore expected to fail with `No inference
-provider configured` when the Mac has not been configured separately.
-
-In Hermes Desktop, open the top-right **Open settings** button, choose
-**Gateway**, select **Remote URL**, then provide one of these URLs:
-
-```text
-http://<piserv-tailnet-name>:9119
-http://<piserv-lan-ip>:9119
-```
-
-Prefer the Tailnet address away from the trusted LAN. Enter the existing Hermes
-dashboard username and password only in the Desktop sign-in form; do not place
-them in Desktop environment variables, Ansible variables, or shell commands.
-Save and reconnect. The backend and Desktop must expose the same Desktop
-backend contract; the managed PiServ lock currently requires contract 6.
-
-If Remote URL is unavailable or reports an outdated backend, check the lock
-and deployed contract before changing any client configuration:
-
-```sh
-ssh "admin@${PISERV_IP:-PiServ.local}" \
-  "sudo rg '^DESKTOP_BACKEND_CONTRACT = ' /usr/local/lib/hermes-agent/tui_gateway/server.py"
-```
 
 ## Validate
 

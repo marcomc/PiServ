@@ -9,10 +9,13 @@
       /usr/local/libexec/hermes-agent/hermes-delegation-mcp.py
     piserv_hermes_delegation_mcp_config_path: >-
       /usr/local/lib/hermes-agent/.hermes-delegation-config.yaml
+    hermes_agent_runtime_venv: /usr/local/lib/hermes-agent/venv
     piserv_hermes_delegation_mcp_python_path: >-
       /usr/local/lib/hermes-agent/venv/bin/python
     piserv_hermes_delegation_mcp_broker_path: >-
       /usr/local/libexec/hermes-agent/hermes-home-assistant-mcp-broker.py
+    piserv_hermes_delegation_mcp_broker_client_path: >-
+      /usr/local/libexec/hermes-agent/hermes-home-assistant-mcp-broker-client.py
     piserv_hermes_delegation_mcp_broker_wrapper_path: >-
       /usr/local/libexec/hermes-agent/hermes-home-assistant-mcp-broker
     piserv_hermes_delegation_mcp_broker_sudoers_path: >-
@@ -115,6 +118,25 @@
             msg: Adapter publication must stay in the managed libexec root.
       rescue:
         - name: Assert unsafe path failed in the intended validation task
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require bounded Hermes delegation MCP adapter settings'
+
+    - name: Reject overlapping broker and adapter artifacts
+      block:
+        - name: Validate overlapping delegation paths
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
+          vars:
+            piserv_hermes_delegation_mcp_broker_client_path: >-
+              {{ piserv_hermes_delegation_mcp_broker_path | regex_replace('\.py$', '-supervisor.py') }}
+
+        - name: Fail if overlapping delegation paths were accepted
+          ansible.builtin.fail:
+            msg: The broker supervisor and client must be distinct.
+      rescue:
+        - name: Assert overlapping paths failed in the intended validation task
           ansible.builtin.assert:
             that:
               - >-

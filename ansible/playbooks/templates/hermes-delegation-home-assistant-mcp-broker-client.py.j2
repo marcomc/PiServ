@@ -1,0 +1,71 @@
+#!{{ piserv_hermes_delegation_mcp_python_path }}
+"""Connect one unprivileged Hermes MCP process to its supervised broker."""
+
+from __future__ import annotations
+
+import os
+import socket
+import stat
+import sys
+import threading
+
+SOCKET_ENV_VAR = "HERMES_DELEGATION_BROKER_SOCKET"
+
+
+def _validate_socket_path(path: str) -> None:
+    """Accept only a root-owned per-turn broker socket with group access."""
+    resolved_path = os.path.realpath(path)
+    parent = os.path.dirname(resolved_path)
+    parent_state = os.lstat(parent)
+    socket_state = os.lstat(resolved_path)
+    if (
+        path != resolved_path
+        or not resolved_path.startswith("/run/hermes-delegation-mcp.")
+        or os.path.basename(resolved_path) != "broker.sock"
+        or not stat.S_ISDIR(parent_state.st_mode)
+        or parent_state.st_uid != 0
+        or stat.S_IMODE(parent_state.st_mode) != 0o2710
+        or not stat.S_ISSOCK(socket_state.st_mode)
+        or socket_state.st_uid != 0
+        or socket_state.st_gid != os.getgid()
+        or stat.S_IMODE(socket_state.st_mode) != 0o660
+    ):
+        raise RuntimeError("Home Assistant MCP broker socket is unavailable")
+
+
+def _copy_stdin(connection: socket.socket) -> None:
+    """Forward MCP input and signal EOF without closing readable responses."""
+    try:
+        while chunk := os.read(sys.stdin.fileno(), 8192):
+            connection.sendall(chunk)
+        connection.shutdown(socket.SHUT_WR)
+    except OSError:
+        return
+
+
+def main() -> int:
+    """Bridge stdio to the per-turn root-supervised UNIX socket."""
+    socket_path = os.environ.get(SOCKET_ENV_VAR, "")
+    if not socket_path:
+        raise SystemExit("Home Assistant MCP broker socket is unavailable")
+    try:
+        _validate_socket_path(socket_path)
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        connection.connect(socket_path)
+    except OSError as error:
+        raise SystemExit("Home Assistant MCP broker socket is unavailable") from error
+
+    with connection:
+        writer = threading.Thread(target=_copy_stdin, args=(connection,), daemon=True)
+        writer.start()
+        try:
+            while response := connection.recv(8192):
+                sys.stdout.buffer.write(response)
+                sys.stdout.buffer.flush()
+        except OSError as error:
+            raise SystemExit("Home Assistant MCP broker connection failed") from error
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

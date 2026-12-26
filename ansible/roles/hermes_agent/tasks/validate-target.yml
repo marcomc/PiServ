@@ -70,18 +70,6 @@
         hermes_agent_dashboard_basic_auth_bootstrap_password_file
       - >-
         not hermes_agent_dashboard_manage_basic_auth or
-        hermes_agent_dashboard_basic_auth_rotation_intent_file is match('^/')
-      - >-
-        not hermes_agent_dashboard_manage_basic_auth or
-        hermes_agent_dashboard_basic_auth_rotation_intent_file not in [
-          hermes_agent_dashboard_basic_auth_state_file,
-          hermes_agent_dashboard_basic_auth_bootstrap_password_file,
-          hermes_agent_dashboard_basic_auth_bootstrap_password_file ~ '.managed.yml',
-          hermes_agent_managed_config_path,
-          hermes_agent_home ~ '/config.yaml'
-        ]
-      - >-
-        not hermes_agent_dashboard_manage_basic_auth or
         hermes_agent_dashboard_basic_auth_session_ttl_seconds >= 60
       - >-
         not hermes_agent_dashboard_manage_basic_auth or
@@ -101,15 +89,17 @@
         hermes_agent_codex_archive_binary_name is
         match('^[A-Za-z0-9][A-Za-z0-9._-]*$')
       - hermes_agent_codex_archive_binary_name != 'codex'
-      - hermes_agent_provider == "openai-codex"
+      - hermes_agent_provider in ["openai-codex", "openai-api"]
       - >-
-        hermes_agent_enabled_toolsets | difference(["memory", "skills", "terminal"]) | length == 0
+        hermes_agent_enabled_toolsets | difference(["memory", "skills", "terminal", "cronjob"]) | length == 0
       - >-
         hermes_agent_enabled_toolsets | intersect(hermes_agent_disabled_toolsets) | length == 0
       - "'file' in hermes_agent_disabled_toolsets"
       - "'browser' in hermes_agent_disabled_toolsets"
       - "'code_execution' in hermes_agent_disabled_toolsets"
-      - "'homeassistant' in hermes_agent_disabled_toolsets"
+      - >-
+        hermes_agent_effective_version is version(hermes_agent_mcp_serve_min_version, '>=') or
+        'homeassistant' in hermes_agent_disabled_toolsets
       - not hermes_agent_manage_backup or hermes_agent_backup_group | length > 0
       - hermes_agent_dashboard_port >= 1
       - hermes_agent_dashboard_port <= 65535
@@ -191,7 +181,7 @@
       This role currently supports Debian architectures declared in
       hermes_agent_supported_architectures, a loopback dashboard or an
       authenticated wildcard dashboard,
-      the openai-codex provider, memory/skills-only access, an explicit backup
+      an OpenAI provider, the approved toolsets, an explicit backup
       group when backups are enabled, and a valid Assist MCP endpoint with a
       private token file when Home Assistant access is enabled.
 

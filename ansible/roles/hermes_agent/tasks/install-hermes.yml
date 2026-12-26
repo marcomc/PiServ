@@ -18,12 +18,21 @@
 
 - name: Download checksum-pinned Hermes installer
   ansible.builtin.get_url:
-    url: "{{ hermes_agent_installer_url }}"
+    url: "{{ hermes_agent_effective_installer_url }}"
     dest: "{{ hermes_agent_installer_path }}"
-    checksum: "{{ hermes_agent_installer_checksum }}"
+    checksum: "{{ hermes_agent_effective_installer_checksum }}"
     owner: root
     group: root
     mode: "0755"
+
+- name: Record authenticated Hermes installer checksum
+  ansible.builtin.copy:
+    content: "sha256: {{ hermes_agent_effective_installer_checksum | regex_replace('^sha256:', '') }}\n"
+    dest: "{{ hermes_agent_installer_path }}.managed.yml"
+    owner: root
+    group: root
+    mode: "0600"
+  when: not ansible_check_mode
 
 - name: Inspect Hermes source checkout
   ansible.builtin.stat:
@@ -43,12 +52,29 @@
   check_mode: false
   when: hermes_agent_checkout.stat.exists
 
+- name: Locate the installed Hermes dependency environment
+  ansible.builtin.script:
+    cmd: >-
+      resolve-runtime-python.py {{ hermes_agent_install_dir | quote }}
+      {{ hermes_agent_home | quote }}
+    executable: /usr/bin/python3
+  register: hermes_agent_runtime_environment
+  changed_when: false
+  check_mode: false
+  when: hermes_agent_checkout.stat.exists
+
+- name: Select the installed Hermes dependency environment
+  ansible.builtin.set_fact:
+    hermes_agent_runtime_venv: >-
+      {{ (hermes_agent_runtime_environment.stdout | default('') | trim)
+         if hermes_agent_checkout.stat.exists else hermes_agent_install_dir ~ '/venv' }}
+
 - name: Resolve installed Hermes virtual environment interpreter
   ansible.builtin.command:
     argv:
       - readlink
       - -f
-      - "{{ hermes_agent_install_dir }}/venv/bin/python"
+      - "{{ hermes_agent_runtime_venv }}/bin/python"
   register: hermes_agent_venv_interpreter
   changed_when: false
   failed_when: false
@@ -101,7 +127,7 @@
                 raise SystemExit(f'unsupported venv entry: {relative}')
             digest.update(record)
         print(digest.hexdigest())
-      - "{{ hermes_agent_install_dir }}/venv"
+      - "{{ hermes_agent_runtime_venv }}"
   register: hermes_agent_venv_digest
   changed_when: false
   failed_when: false
@@ -111,7 +137,7 @@
 - name: Calculate expected Hermes virtual environment state
   ansible.builtin.set_fact:
     hermes_agent_expected_venv_state: >-
-      schema=1;revision={{ hermes_agent_repo_version }};venv_sha256={{
+      schema=1;revision={{ hermes_agent_effective_repo_version }};venv_sha256={{
       (hermes_agent_venv_digest | default({})).get('stdout', '') }}
 
 - name: Determine Hermes virtual environment provenance validity
@@ -128,25 +154,16 @@
          b64decode) == hermes_agent_expected_venv_state
       }}
 
-- name: Remove an unauthenticated Hermes virtual environment before reinstall
-  ansible.builtin.file:
-    path: "{{ hermes_agent_install_dir }}/venv"
-    state: absent
-  when:
-    - not ansible_check_mode
-    - hermes_agent_checkout.stat.exists
-    - not hermes_agent_venv_provenance_valid
-
-- name: Install Hermes at the pinned revision
+- name: Install Hermes at the resolved revision
   ansible.builtin.command:
     argv:
       - "{{ hermes_agent_installer_path }}"
       - --skip-setup
       - --skip-browser
-      - --no-skills
-      - --force-commit
+      - --skip-computer-use
+      - --no-gateway-service
       - --commit
-      - "{{ hermes_agent_repo_version }}"
+      - "{{ hermes_agent_effective_repo_version }}"
       - --dir
       - "{{ hermes_agent_install_dir }}"
       - --hermes-home
@@ -157,6 +174,7 @@
     HERMES_HOME: "{{ hermes_agent_home }}"
     UV_PYTHON_INSTALL_DIR: "{{ hermes_agent_uv_python_install_dir }}"
     UV_PYTHON_BIN_DIR: "{{ hermes_agent_uv_python_bin_dir }}"
+    UV_LINK_MODE: copy
   register: hermes_agent_install
   changed_when: true
   notify: Restart Hermes Agent dashboard
@@ -165,7 +183,7 @@
     - >-
       not hermes_agent_checkout.stat.exists or
       hermes_agent_installed_revision.stdout | default("") !=
-      hermes_agent_repo_version or
+      hermes_agent_effective_repo_version or
       hermes_agent_venv_interpreter.rc | default(1) != 0 or
       hermes_agent_venv_interpreter.stdout is match("^/root/") or
       not hermes_agent_venv_provenance_valid | default(false)
@@ -191,9 +209,40 @@
 - name: Assert installed Hermes revision
   ansible.builtin.assert:
     that:
-      - hermes_agent_installed_revision.stdout == hermes_agent_repo_version
+      - hermes_agent_installed_revision.stdout == hermes_agent_effective_repo_version
   when:
     - hermes_agent_checkout.stat.exists
+    - not ansible_check_mode
+
+- name: Locate the refreshed Hermes dependency environment
+  ansible.builtin.script:
+    cmd: >-
+      resolve-runtime-python.py {{ hermes_agent_install_dir | quote }}
+      {{ hermes_agent_home | quote }}
+    executable: /usr/bin/python3
+  register: hermes_agent_refreshed_environment
+  changed_when: false
+  check_mode: false
+  when: hermes_agent_checkout.stat.exists
+
+- name: Select the refreshed Hermes dependency environment
+  ansible.builtin.set_fact:
+    hermes_agent_runtime_venv: >-
+      {{ (hermes_agent_refreshed_environment.stdout | default('') | trim)
+         if hermes_agent_checkout.stat.exists else hermes_agent_install_dir ~ '/venv' }}
+
+- name: Inspect Hermes PM source build support
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_install_dir }}/scripts/build/tui.mjs"
+  register: hermes_agent_pm_source_build
+  changed_when: false
+  check_mode: false
+  when: hermes_agent_checkout.stat.exists
+
+- name: Reconcile Hermes PM runtime ownership
+  ansible.builtin.import_tasks: configure-pm-ownership.yml
+  when:
+    - hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
     - not ansible_check_mode
 
 - name: Resolve refreshed Hermes virtual environment interpreter
@@ -201,7 +250,7 @@
     argv:
       - readlink
       - -f
-      - "{{ hermes_agent_install_dir }}/venv/bin/python"
+      - "{{ hermes_agent_runtime_venv }}/bin/python"
   register: hermes_agent_venv_interpreter
   changed_when: false
   check_mode: false
@@ -238,7 +287,7 @@
                 raise SystemExit(f'unsupported venv entry: {relative}')
             digest.update(record)
         print(digest.hexdigest())
-      - "{{ hermes_agent_install_dir }}/venv"
+      - "{{ hermes_agent_runtime_venv }}"
   register: hermes_agent_refreshed_venv_digest
   changed_when: false
   check_mode: false
@@ -249,7 +298,7 @@
 - name: Record authenticated Hermes virtual environment state
   ansible.builtin.copy:
     content: >-
-      schema=1;revision={{ hermes_agent_repo_version }};venv_sha256={{
+      schema=1;revision={{ hermes_agent_effective_repo_version }};venv_sha256={{
       hermes_agent_refreshed_venv_digest.stdout }}
     dest: "{{ hermes_agent_venv_state_file }}"
     owner: root
@@ -269,6 +318,7 @@
   when:
     - hermes_agent_runtime_user_available
     - hermes_agent_install is changed
+    - not (hermes_agent_pm_source_build.stat.exists | default(false))
 
 - name: Require a safe installer-created Hermes node runtime
   ansible.builtin.assert:
@@ -281,6 +331,7 @@
   when:
     - hermes_agent_runtime_user_available
     - hermes_agent_install is changed
+    - not (hermes_agent_pm_source_build.stat.exists | default(false))
 
 - name: Hand Hermes persistent state root to the runtime identity
   ansible.builtin.file:
@@ -304,6 +355,7 @@
   when:
     - hermes_agent_runtime_user_available
     - hermes_agent_install is changed
+    - not (hermes_agent_pm_source_build.stat.exists | default(false))
 
 - name: Remove upstream lazy-refresh recovery marker
   ansible.builtin.file:
@@ -311,4 +363,4 @@
     state: absent
   when:
     - not ansible_check_mode or hermes_agent_checkout.stat.exists
-  # The pinned upstream revision accidentally tracks a process-specific marker.
+  # Some upstream revisions track a process-specific marker.

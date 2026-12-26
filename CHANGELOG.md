@@ -96,10 +96,11 @@ Planned minor release: 0.7.0 (provisional).
 - Kept the existing `hermes-piserv` messaging bridge bound to
   `hermes mcp serve`; delegation uses a separately named client entry without
   adding a network listener, shell access, general sudo, or credential output.
-- Moved the delegated Home Assistant bearer token into a separate fixed-target
-  `DynamicUser` MCP broker. Delegated Hermes now has explicit `MemoryMax` and
-  `LimitAS` containment, cannot read the token file, and can invoke only the
-  broker's exact sudo rule; convergence verifies the effective Hermes catalog.
+- Isolated the Home Assistant token in a root-supervised, fixed-target broker
+  for each delegation turn. Cancellation waits for broker cleanup, and the
+  sandbox retains `NoNewPrivileges`, `MemoryMax`, and `LimitAS`.
+- Added authenticated teardown for the dedicated endpoint while preserving
+  the conversations bridge and its SSH policy.
 
 ## [0.6.0] - 2026-10-24
 
@@ -212,6 +213,15 @@ Planned minor release: 0.7.0 (provisional).
   limits.
 
 ### Hermes Agent
+
+- Resolve the latest stable Hermes Agent release on each deployment, with
+  optional commit pinning and installer checksum verification. Resolve Codex
+  and the optional llama.cpp runtime from their latest releases as well.
+- Manage the official messaging MCP plugin and loopback HTTP launcher,
+  including recovery after interrupted updates and verification of Home
+  Assistant discovery through the Hermes client.
+- Resolve the active Python environment from Hermes PM state, enforce runtime
+  ownership safely, and validate the complete enabled and disabled tool catalog.
 
 - Made installer, inference-plugin, and backup-storage ownership checks fail
   before package, identity, download, or service mutations, preserving foreign

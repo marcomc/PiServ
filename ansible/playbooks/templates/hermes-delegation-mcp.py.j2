@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
+import socket
+import stat
 import signal
 import subprocess
 import tempfile
@@ -59,7 +63,38 @@ def _read_bounded(file_object, limit: int) -> bytes:
     return file_object.read(limit + 1)
 
 
-def _run_hermes(prompt: str) -> str:
+@contextlib.contextmanager
+def _broker_turn():
+    """Acquire a broker for this turn and wait for its stop acknowledgement."""
+{% if piserv_hermes_agent_manage_home_assistant_mcp | bool %}
+    path = os.environ.get("HERMES_DELEGATION_CONTROL_SOCKET", "")
+    if not path or os.path.realpath(path) != path:
+        raise ToolError("Hermes broker supervisor is unavailable")
+    info = os.lstat(path)
+    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != 0:
+        raise ToolError("Hermes broker supervisor is unavailable")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
+        control.settimeout(TIMEOUT_SECONDS + TERMINATE_GRACE_SECONDS + 20)
+        control.connect(path)
+        with control.makefile("rb") as response:
+            control.sendall(b"start\n")
+            reply = response.readline(256)
+            try:
+                broker_socket = json.loads(reply)["socket"]
+            except (ValueError, KeyError, TypeError) as error:
+                raise ToolError("Hermes broker could not start") from error
+            try:
+                yield broker_socket
+            finally:
+                control.sendall(b"stop\n")
+                if response.readline(256) != b"ok\n":
+                    raise ToolError("Hermes broker cleanup was not confirmed")
+{% else %}
+    yield None
+{% endif %}
+
+
+def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
     """Execute one Hermes chat turn without a shell or inherited stdin."""
     if not isinstance(prompt, str) or not prompt.strip():
         raise ToolError("prompt must be a non-empty string")
@@ -69,7 +104,13 @@ def _run_hermes(prompt: str) -> str:
         raise ToolError("Hermes delegation is already processing another task")
 
     try:
-        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+        with _broker_turn() as broker_socket, tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+            if cancelled is not None and cancelled.is_set():
+                raise ToolError("Hermes delegation cancelled")
+            child_env = os.environ.copy()
+            child_env.pop("HERMES_DELEGATION_CONTROL_SOCKET", None)
+            if broker_socket:
+                child_env["HERMES_DELEGATION_BROKER_SOCKET"] = broker_socket
             process = subprocess.Popen(
                 [
                     HERMES_BINARY,
@@ -90,24 +131,29 @@ def _run_hermes(prompt: str) -> str:
                 stderr=stderr_file,
                 start_new_session=True,
                 close_fds=True,
+                env=child_env,
             )
             deadline = time.monotonic() + TIMEOUT_SECONDS
             output_exceeded = False
 
-            while process.poll() is None:
-                if time.monotonic() >= deadline:
-                    _terminate_process_group(process)
-                    raise ToolError(
-                        f"Hermes delegation exceeded the {TIMEOUT_SECONDS}-second limit"
-                    )
-                if (
-                    os.fstat(stdout_file.fileno()).st_size > MAX_OUTPUT_BYTES
-                    or os.fstat(stderr_file.fileno()).st_size > MAX_OUTPUT_BYTES
-                ):
-                    output_exceeded = True
-                    _terminate_process_group(process)
-                    break
-                time.sleep(POLL_SECONDS)
+            try:
+                while process.poll() is None:
+                    if cancelled is not None and cancelled.is_set():
+                        raise ToolError("Hermes delegation cancelled")
+                    if time.monotonic() >= deadline:
+                        raise ToolError(
+                            f"Hermes delegation exceeded the {TIMEOUT_SECONDS}-second limit"
+                        )
+                    if (
+                        os.fstat(stdout_file.fileno()).st_size > MAX_OUTPUT_BYTES
+                        or os.fstat(stderr_file.fileno()).st_size > MAX_OUTPUT_BYTES
+                    ):
+                        output_exceeded = True
+                        break
+                    time.sleep(POLL_SECONDS)
+            finally:
+                # The leader may exit before a background descendant.
+                _terminate_process_group(process)
 
             stdout = _read_bounded(stdout_file, MAX_OUTPUT_BYTES)
             stderr = _read_bounded(stderr_file, MAX_OUTPUT_BYTES)
@@ -140,14 +186,93 @@ mcp = FastMCP(
 
 
 @mcp.tool()
-def delegate_task(prompt: str) -> str:
+async def delegate_task(prompt: str) -> str:
     """Run one bounded Hermes agent turn and return its final result.
 
     Args:
         prompt: Complete task and context for the Hermes agent.
     """
-    return _run_hermes(prompt)
+    # FastMCP cancels the async handler on a request cancellation. Keep the
+    # worker alive until its process group and broker have both been stopped.
+    import anyio
+
+    cancelled = threading.Event()
+    done = threading.Event()
+    outcome: list[object] = []
+
+    def run_turn() -> None:
+        try:
+            outcome.append(_run_hermes(prompt, cancelled))
+        except Exception as error:
+            outcome.append(error)
+        finally:
+            done.set()
+
+    threading.Thread(target=run_turn, daemon=True).start()
+    try:
+        while not done.is_set():
+            await anyio.sleep(POLL_SECONDS)
+    except BaseException:
+        cancelled.set()
+        with anyio.CancelScope(shield=True):
+            while not done.is_set():
+                await anyio.sleep(POLL_SECONDS)
+        raise
+    result = outcome[0]
+    if isinstance(result, Exception):
+        raise result
+    return str(result)
+
+
+async def run_stdio() -> None:
+    """Serve MCP stdio with a standards-compliant reply to unsupported discovery."""
+    import io
+    import sys
+
+    import anyio
+    from mcp import types
+    from mcp.shared.message import SessionMessage
+
+    # MCP v1 validates unknown requests against its client request union and
+    # replies Invalid params. Codex probes server/discover before initialize.
+    # Return Method not found so it can fall back to the supported handshake.
+    stdin = anyio.wrap_file(io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace"))
+    stdout = anyio.wrap_file(io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8"))
+    incoming, reader = anyio.create_memory_object_stream(0)
+    writer, outgoing = anyio.create_memory_object_stream(0)
+
+    async def read_requests() -> None:
+        async with incoming:
+            async for line in stdin:
+                try:
+                    message = types.JSONRPCMessage.model_validate_json(line)
+                except Exception as error:
+                    await incoming.send(error)
+                    continue
+                request = message.root
+                if isinstance(request, types.JSONRPCRequest) and request.method == "server/discover":
+                    reply = types.JSONRPCMessage(root=types.JSONRPCError(
+                        jsonrpc="2.0", id=request.id,
+                        error=types.ErrorData(code=-32601, message="Method not found"),
+                    ))
+                    await writer.send(SessionMessage(reply))
+                else:
+                    await incoming.send(SessionMessage(message))
+
+    async def write_responses() -> None:
+        async with outgoing:
+            async for message in outgoing:
+                await stdout.write(message.message.model_dump_json(by_alias=True, exclude_none=True) + "\n")
+                await stdout.flush()
+
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(read_requests)
+        tasks.start_soon(write_responses)
+        await mcp._mcp_server.run(reader, writer, mcp._mcp_server.create_initialization_options())
+        tasks.cancel_scope.cancel()
 
 
 if __name__ == "__main__":
-    mcp.run(transport="stdio")
+    import anyio
+
+    anyio.run(run_stdio)

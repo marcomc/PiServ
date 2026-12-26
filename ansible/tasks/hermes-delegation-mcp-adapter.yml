@@ -22,6 +22,7 @@
       - "{{ piserv_hermes_delegation_mcp_config_path }}"
       - "{{ piserv_hermes_delegation_mcp_adapter_path }}"
       - "{{ piserv_hermes_delegation_mcp_broker_path }}"
+      - "{{ piserv_hermes_delegation_mcp_broker_client_path }}"
       - "{{ piserv_hermes_delegation_mcp_broker_wrapper_path }}"
       - "{{ piserv_hermes_delegation_mcp_broker_sudoers_path }}"
   when: piserv_hermes_delegation_mcp_is_fresh_check_mode
@@ -294,10 +295,11 @@
       - >-
         not (piserv_hermes_agent_manage_home_assistant_mcp | bool) or
         (piserv_hermes_delegation_mcp_config.mcp_servers[
-        piserv_hermes_agent_home_assistant_mcp_name].command == '/usr/bin/sudo' and
+        piserv_hermes_agent_home_assistant_mcp_name].command ==
+        piserv_hermes_delegation_mcp_broker_client_path and
         piserv_hermes_delegation_mcp_config.mcp_servers[
         piserv_hermes_agent_home_assistant_mcp_name].args ==
-        ['-n', piserv_hermes_delegation_mcp_broker_wrapper_path] and
+        [] and
         piserv_hermes_delegation_mcp_config.mcp_servers[
         piserv_hermes_agent_home_assistant_mcp_name].headers is not defined and
         piserv_hermes_delegation_mcp_config.mcp_servers[

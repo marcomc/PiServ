@@ -1,14 +1,33 @@
 #!/bin/sh
-# Managed by Ansible. The fixed sudoers rule permits no arguments.
+# Managed by Ansible. Called only by the root delegation wrapper.
 set -eu
 
+: "${HERMES_DELEGATION_BROKER_SOCKET:?missing broker socket}"
+: "${HERMES_DELEGATION_BROKER_SOCKET_GROUP:?missing broker socket group}"
+: "${HERMES_DELEGATION_BROKER_UNIT:?missing broker unit}"
+broker_directory=${HERMES_DELEGATION_BROKER_SOCKET%/broker.sock}
+case "${broker_directory}" in
+  /run/hermes-delegation-mcp.????????) ;;
+  *)
+    printf '%s\n' 'Home Assistant MCP broker socket is invalid.' >&2
+    exit 1
+    ;;
+esac
+
 exec /usr/bin/systemd-run --quiet --wait --pipe --collect --service-type=exec \
-  --property=DynamicUser=yes \
+  --unit="${HERMES_DELEGATION_BROKER_UNIT}" \
+  --property=User=root \
+  --property=RuntimeMaxSec={{ piserv_hermes_delegation_mcp_timeout_seconds }}s \
+  --property=TimeoutStopSec={{ piserv_hermes_delegation_mcp_terminate_grace_seconds }}s \
+  --property=KillMode=control-group \
   --property=EnvironmentFile={{ hermes_agent_home_assistant_mcp_token_env_file | quote }} \
+  --setenv=HERMES_DELEGATION_BROKER_SOCKET="${HERMES_DELEGATION_BROKER_SOCKET}" \
+  --setenv=HERMES_DELEGATION_BROKER_SOCKET_GROUP="${HERMES_DELEGATION_BROKER_SOCKET_GROUP}" \
   --property=NoNewPrivileges=true \
   --property=PrivateTmp=true \
   --property=ProtectSystem=strict \
   --property=ProtectHome=true \
+  --property=ReadWritePaths="${broker_directory}" \
   --property=ProtectKernelTunables=true \
   --property=ProtectKernelModules=true \
   --property=ProtectControlGroups=true \

@@ -22,10 +22,10 @@ hermes-agent: delegation MCP adapter
   | argv, no shell
   v
 hermes chat --query PROMPT --quiet --source tool
-  | exact sudo rule for home-assistant-assist only
+  | private per-session Unix socket
   v
-root-owned Home Assistant MCP broker wrapper
-  | transient DynamicUser sandbox reads the private token file
+root-supervised Home Assistant MCP broker
+  | separate bounded systemd service reads the private token file
   v
 configured Home Assistant `/api/mcp` target
 ```
@@ -48,18 +48,25 @@ The wrapper binds a delegation-only config over Hermes's runtime `config.yaml`.
 Ansible derives it from the authenticated managed config, preserves provider,
 state, and non-credential MCP settings, removes the seven required native
 toolsets from the global deny-list, disables memory and skill write staging,
-and omits dashboard credentials. It replaces the configured Home Assistant MCP
-server with an exact no-argument `sudo` invocation of a root-owned broker. The
-delegation service receives neither the Home Assistant token environment nor
-access to its private file; its address space is capped with both `MemoryMax`
-and `LimitAS`. The broker runs with `DynamicUser=yes`, reads the token only in
-its separate transient service, and forwards only bounded JSON-RPC frames to
-the configured `/api/mcp` target. Hermes runs with `--yolo` because this
+and omits dashboard credentials. It replaces the configured Home Assistant MCP server with an unprivileged
+socket client. The root SSH wrapper starts an endpoint-local supervisor. The
+adapter requests a fresh broker for each turn through a peer-authenticated
+control socket. The broker validates the socket directory and forwards
+bounded JSON-RPC frames only to the configured target. Its systemd unit has a
+runtime limit and control-group cleanup. The supervisor confirms the broker
+has stopped before acknowledging turn cleanup. The wrapper stops the adapter
+and supervisor on exit. The broker exits when its client disconnects, including
+during a blocked upstream request. A subsequent turn receives a new broker.
+The stdio transport answers the unsupported `server/discover` probe with
+JSON-RPC `-32601`, allowing current Codex clients to fall back to
+`initialize`. The MCP v1 default can otherwise reject this probe as invalid
+parameters and leave the tool unavailable.
+Hermes runs with `--yolo` because this
 non-interactive endpoint has no approval callback. This policy exists only
 inside the transient delegation service; the dashboard and conversations MCP
 remain unchanged.
 
-The server and broker have no listening socket. The SSH account is password-locked and
+The broker uses a private Unix socket and has no network listener. The SSH account is password-locked and
 cannot obtain a shell, PTY, forwarding, arbitrary remote command, or general
 sudo access. Its wrapper reuses the hardened conversations-MCP transient
 systemd sandbox, including `ProtectSystem=strict`, `NoNewPrivileges`, private
@@ -328,7 +335,7 @@ acceptance.
 On 2026-08-15, the targeted hardened deployment completed with `failed=0`.
 The sandboxed catalog listed exactly `delegation`, `file`, `memory`,
 `session_search`, `skills`, `terminal`, and `todo`, plus only
-`home-assistant-assist`. A `tools/list` request sent through the exact
+`home-assistant-assist`. A `tools/list` request sent through the earlier
 `hermes-agent` broker sudo rule reached the configured Home Assistant MCP target
 and returned its tool catalog; no entity state or other Home Assistant data was
 changed. The state-changing matrix row remains pending explicit operator
@@ -345,5 +352,26 @@ codex mcp remove hermes-delegate-piserv
 To revoke server access immediately, empty the dedicated
 `/var/lib/codex-hermes-delegate/.ssh/authorized_keys` file through an
 administrator session. The steady-state playbook does not delete an active
-access path. A permanent removal requires an explicit teardown that removes
-the dedicated account, SSH match block, sudoers rule, wrapper, and adapter.
+access path.
+
+For permanent removal, the [teardown script](../../scripts/teardown-hermes-delegation-mcp.py)
+supports the tracked default identity and paths with Home Assistant enabled.
+It refuses unknown identities, unexpected artifact metadata or markers, unsafe
+SSH configuration context, active sessions, and active broker units. Run it on PiServ as root through an administrator
+session. The default invocation authenticates without deleting anything.
+
+```sh
+ssh "admin@${PISERV_IP:-PiServ.local}"   'sudo -n python3 -' < scripts/teardown-hermes-delegation-mcp.py
+```
+
+After reviewing the preflight, explicitly execute the removal with
+`sudo -n python3 - --execute` in the same SSH command. The script installs
+and verifies a temporary SSH deny policy before removing the account, keys,
+sudo rules, wrapper, adapter, configuration and broker files. It compares the
+conversation endpoint's effective SSH policy before and after the drain and
+removal. On failure it
+leaves the deny policy and lifecycle record for administrator inspection.
+Remove the local Codex registration and set
+`piserv_hermes_delegation_mcp_ssh_manage: false` after successful removal.
+Custom paths require a separately reviewed teardown. The conversations bridge
+has its own lifecycle and must remain untouched.

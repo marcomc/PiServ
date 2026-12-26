@@ -4,14 +4,18 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
+import select
+import socket
 import subprocess
 import sys
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import ClassVar
 
 
 def load_broker(broker_path: Path):
@@ -27,11 +31,11 @@ def load_broker(broker_path: Path):
 class HomeAssistantFixture(BaseHTTPRequestHandler):
     """Record one broker request and reply with a compact JSON-RPC result."""
 
-    received_headers: dict[str, str] = {}
+    received_headers: ClassVar[dict[str, str]] = {}
     received_body: bytes = b""
     request_count = 0
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         type(self).request_count += 1
         content_length = int(self.headers["Content-Length"])
         type(self).received_headers = dict(self.headers.items())
@@ -96,6 +100,41 @@ class BrokerTests(unittest.TestCase):
                 None,
             )
 
+    @unittest.skipUnless(hasattr(select, "POLLRDHUP"), "Linux socket polling required")
+    def test_disconnect_stops_broker_during_blocked_request(self) -> None:
+        parent, child = socket.socketpair()
+        runner = """
+import importlib.util, socket, sys, threading, time
+spec = importlib.util.spec_from_file_location("broker", sys.argv[1])
+broker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(broker)
+connection = socket.socket(fileno=int(sys.argv[2]))
+threading.Thread(target=broker._stop_on_disconnect, args=(connection,), daemon=True).start()
+print("ready", flush=True)
+time.sleep(20)
+raise SystemExit(1)
+"""
+        process = subprocess.Popen(
+            [sys.executable, "-c", runner, str(Path(sys.argv[1])), str(child.fileno())],
+            pass_fds=(child.fileno(),), stdout=subprocess.PIPE,
+        )
+        child.close()
+        try:
+            self.assertEqual(process.stdout.readline(), b"ready\n")
+            parent.close()
+            self.assertEqual(process.wait(timeout=3), 0)
+        finally:
+            parent.close()
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            process.stdout.close()
+
+    def test_boundary_rejection_preserves_the_next_frame(self) -> None:
+        valid = b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+        stream = io.BytesIO(b"x" * (self.broker.MAX_FRAME_BYTES + 1) + b"\n" + valid + b"\n")
+        self.assertEqual(list(self.broker._bounded_frames(stream)), [None, valid])
+
     def test_main_rejects_an_oversized_stdin_line_before_upstream_connection(self) -> None:
         request_count_before = HomeAssistantFixture.request_count
         runner = """
@@ -119,8 +158,7 @@ raise SystemExit(broker.main())
                 f"http://127.0.0.1:{self.server.server_port}/api/mcp",
             ],
             input=b"x" * (self.broker.MAX_FRAME_BYTES + 1) + b"\n",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             check=False,
             env=environment,
             timeout=5,

@@ -10,7 +10,7 @@
     CODEX_HOME: "{{ hermes_agent_codex_home }}"
   become: true
   become_user: "{{ hermes_agent_user }}"
-  register: hermes_agent_version_output
+  register: hermes_agent_effective_version_output
   changed_when: false
   check_mode: false
   when:
@@ -21,11 +21,14 @@
   ansible.builtin.assert:
     that:
       - >-
-        'Hermes Agent v' + hermes_agent_version in
-        hermes_agent_version_output.stdout
+        hermes_agent_effective_version_output.stdout is
+        search('(?m)^Hermes Agent v' ~ (hermes_agent_effective_version | regex_escape) ~ '(?:\\s|$)')
   when:
     - hermes_agent_runtime_user_available
     - hermes_agent_checkout.stat.exists
+    - >-
+      not ansible_check_mode or
+      (hermes_agent_installed_revision.stdout | default('')) == hermes_agent_effective_repo_version
 
 - name: Inspect authoritative Hermes configuration before live probes
   ansible.builtin.stat:
@@ -64,7 +67,7 @@
     CODEX_HOME: "{{ hermes_agent_codex_home }}"
   become: true
   become_user: "{{ hermes_agent_user }}"
-  register: hermes_agent_codex_version_output
+  register: hermes_agent_effective_codex_version_output
   changed_when: false
   check_mode: false
   when: hermes_agent_codex_binary.stat.exists
@@ -73,8 +76,8 @@
   ansible.builtin.assert:
     that:
       - >-
-        'codex-cli ' + hermes_agent_codex_version in
-        hermes_agent_codex_version_output.stdout
+        hermes_agent_effective_codex_version_output.stdout is
+        search('(?m)^codex-cli ' ~ (hermes_agent_effective_codex_version | regex_escape) ~ '(?:\\s|$)')
   when: hermes_agent_codex_binary.stat.exists
 
 - name: Validate Hermes Agent dashboard

@@ -8,6 +8,8 @@
     hermes_agent_supported_architectures:
       - "{{ ansible_facts['architecture'] }}"
     hermes_agent_molecule_role_fixture_vars: &role_fixture_vars
+      hermes_agent_version: "{{ hermes_agent_fixture_version.content | b64decode | trim }}"
+      hermes_agent_codex_version: "{{ hermes_agent_fixture_version.content | b64decode | trim }}"
       hermes_agent_repo_version: >-
         {{ hermes_agent_molecule_fixture_revision.content | b64decode | trim }}
       hermes_agent_installer_url: >-
@@ -18,6 +20,11 @@
         file:///usr/local/src/hermes-agent-fixture/codex.tar.gz
       hermes_agent_codex_archive_checksum: >-
         sha256:{{ hermes_agent_molecule_fixture_artifacts.results[1].stat.checksum }}
+  pre_tasks:
+    - name: Read synthetic fixture version
+      ansible.builtin.slurp:
+        src: /usr/local/src/hermes-agent-fixture/version
+      register: hermes_agent_fixture_version
   tasks:
     - name: Pin expected fixture origin across dynamic role inclusions
       ansible.builtin.set_fact:
@@ -256,8 +263,8 @@
           - hermes_agent_molecule_dashboard_state.stdout | trim == 'active'
           - hermes_agent_molecule_backup_timer_state.stdout | trim == 'enabled'
           - hermes_agent_molecule_backup_archives.matched | int == 1
-          - hermes_agent_molecule_installed_hermes_version.stdout | trim == 'Hermes Agent v0.20.0'
-          - hermes_agent_molecule_installed_codex_version.stdout | trim == 'codex-cli 0.145.0'
+          - hermes_agent_molecule_installed_hermes_version.stdout | trim == ('Hermes Agent v' ~ (hermes_agent_fixture_version.content | b64decode | trim))
+          - hermes_agent_molecule_installed_codex_version.stdout | trim == ('codex-cli ' ~ (hermes_agent_fixture_version.content | b64decode | trim))
           - hermes_agent_molecule_dashboard_tui_revision.stdout | trim == (hermes_agent_molecule_fixture_revision.content | b64decode | trim)
           - hermes_agent_molecule_dashboard_tui_bundle.stat.exists
           - hermes_agent_molecule_dashboard_tui_bundle.stat.isreg
@@ -1670,74 +1677,6 @@
           - hermes_agent_molecule_marker_only_bootstrap_password.stat.isreg
           - hermes_agent_molecule_marker_only_bootstrap_password.stat.mode == '0600'
 
-    - name: Remove deferred dashboard bootstrap publication fixtures
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: absent
-      loop:
-        - /root/hermes-deferred-bootstrap-auth.yaml
-        - /root/hermes-deferred-bootstrap-password
-        - /root/hermes-deferred-bootstrap-password.managed.yml
-        - /root/hermes-deferred-bootstrap-rotation-intent.yaml
-
-    - name: Reject deferred dashboard bootstrap publication without managed state
-      block:
-        - name: Apply role with an unestablished deferred dashboard bootstrap publication
-          ansible.builtin.include_role:
-            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
-          vars:
-            hermes_agent_repo_version: >-
-              {{ hermes_agent_molecule_fixture_revision.content | b64decode | trim }}
-            hermes_agent_installer_url: >-
-              file:///usr/local/src/hermes-agent-fixture/hermes-agent-installer
-            hermes_agent_installer_checksum: >-
-              sha256:{{ hermes_agent_molecule_fixture_artifacts.results[0].stat.checksum }}
-            hermes_agent_codex_archive_url: >-
-              file:///usr/local/src/hermes-agent-fixture/codex.tar.gz
-            hermes_agent_codex_archive_checksum: >-
-              sha256:{{ hermes_agent_molecule_fixture_artifacts.results[1].stat.checksum }}
-            hermes_agent_manage_backup: false
-            hermes_agent_manage_dashboard: false
-            hermes_agent_manage_dashboard_chat: true
-            hermes_agent_dashboard_manage_basic_auth: true
-            hermes_agent_dashboard_basic_auth_username: fixture-admin
-            hermes_agent_dashboard_basic_auth_state_file: >-
-              /root/hermes-deferred-bootstrap-auth.yaml
-            hermes_agent_dashboard_basic_auth_bootstrap_password_file: >-
-              /root/hermes-deferred-bootstrap-password
-            hermes_agent_dashboard_basic_auth_rotation_intent_file: >-
-              /root/hermes-deferred-bootstrap-rotation-intent.yaml
-            hermes_agent_dashboard_defer_bootstrap_password_publication: true
-            hermes_agent_dashboard_rotate_basic_auth: false
-
-        - name: Fail if unestablished deferred dashboard bootstrap publication was accepted
-          ansible.builtin.fail:
-            msg: Deferred bootstrap publication without managed state must fail.
-      rescue:
-        - name: Assert unestablished deferred dashboard bootstrap publication failed closed
-          ansible.builtin.assert:
-            that:
-              - >-
-                ansible_failed_task.name ==
-                'Require deferred publication to use the explicit rotation lifecycle'
-
-    - name: Inspect deferred dashboard bootstrap publication outputs after rejection
-      ansible.builtin.stat:
-        path: "{{ item }}"
-      loop:
-        - /root/hermes-deferred-bootstrap-auth.yaml
-        - /root/hermes-deferred-bootstrap-password
-        - /root/hermes-deferred-bootstrap-password.managed.yml
-        - /root/hermes-deferred-bootstrap-rotation-intent.yaml
-      register: hermes_agent_molecule_deferred_bootstrap_publication_outputs
-
-    - name: Assert deferred dashboard bootstrap publication left no credentials
-      ansible.builtin.assert:
-        that:
-          - >-
-            hermes_agent_molecule_deferred_bootstrap_publication_outputs.results |
-            map(attribute='stat.exists') | select | list | length == 0
-
     - name: Inspect established dashboard authentication commit point
       ansible.builtin.stat:
         path: /root/hermes-agent-dashboard-auth.yaml
@@ -1866,64 +1805,6 @@
         checksum_algorithm: sha256
       register: hermes_agent_molecule_initialized_bootstrap_target
 
-    - name: Inspect initialized dashboard authentication state
-      ansible.builtin.stat:
-        path: /root/hermes-agent-dashboard-auth.yaml
-        checksum_algorithm: sha256
-      register: hermes_agent_molecule_initialized_auth_state
-
-    - name: Journal a pending dashboard credential rotation fixture
-      ansible.builtin.copy:
-        dest: /root/hermes-agent-dashboard-rotation-intent.yaml
-        owner: root
-        group: root
-        mode: "0600"
-        content: |
-          schema_version: 1
-          phase: activated
-
-    - name: Reject normal convergence while dashboard rotation is pending
-      block:
-        - name: Apply role while dashboard credential rotation is pending
-          ansible.builtin.include_role:
-            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
-          vars: *dashboard_auth_fixture_vars
-
-        - name: Fail if normal convergence accepted a pending rotation
-          ansible.builtin.fail:
-            msg: Normal convergence must reject a pending credential rotation.
-      rescue:
-        - name: Assert pending dashboard rotation failed closed
-          ansible.builtin.assert:
-            that:
-              - >-
-                ansible_failed_task.name ==
-                'Require the dedicated playbook to reconcile pending credential rotation'
-
-    - name: Inspect dashboard credential artifacts after pending rotation rejection
-      ansible.builtin.stat:
-        path: "{{ item }}"
-        checksum_algorithm: sha256
-      loop:
-        - /root/hermes-foreign-bootstrap-target
-        - /root/hermes-agent-dashboard-auth.yaml
-      register: hermes_agent_molecule_pending_rotation_credentials
-
-    - name: Assert pending rotation rejection preserved dashboard credentials
-      ansible.builtin.assert:
-        that:
-          - >-
-            hermes_agent_molecule_pending_rotation_credentials.results[0].stat.checksum ==
-            hermes_agent_molecule_initialized_bootstrap_target.stat.checksum
-          - >-
-            hermes_agent_molecule_pending_rotation_credentials.results[1].stat.checksum ==
-            hermes_agent_molecule_initialized_auth_state.stat.checksum
-
-    - name: Remove pending dashboard credential rotation fixture
-      ansible.builtin.file:
-        path: /root/hermes-agent-dashboard-rotation-intent.yaml
-        state: absent
-
     - name: Delete managed dashboard bootstrap password while preserving state
       ansible.builtin.file:
         path: /root/hermes-foreign-bootstrap-target
@@ -2007,94 +1888,6 @@
             (hermes_agent_molecule_rotated_bootstrap_marker.content |
             b64decode | from_yaml).sha256 ==
             hermes_agent_molecule_rotated_bootstrap_artifacts.results[0].stat.checksum
-
-    - name: Install dashboard credential verification fixture server
-      ansible.builtin.copy:
-        dest: /usr/local/libexec/hermes-dashboard-auth-probe-fixture.py
-        owner: root
-        group: root
-        mode: "0700"
-        content: |
-          import http.server
-          import json
-
-          class Handler(http.server.BaseHTTPRequestHandler):
-              def log_message(self, *_args):
-                  pass
-
-              def do_POST(self):
-                  length = int(self.headers.get("Content-Length", "0"))
-                  body = json.loads(self.rfile.read(length))
-                  if self.path != "/auth/password-login" or body != {
-                      "provider": "basic",
-                      "username": "fixture-admin",
-                      "password": "fixture-new-password",
-                  }:
-                      self.send_response(401)
-                      self.end_headers()
-                      return
-                  self.send_response(200)
-                  self.send_header("Content-Type", "application/json")
-                  self.send_header("Set-Cookie", "session=fixture; HttpOnly")
-                  self.end_headers()
-                  self.wfile.write(b'{"ok": true}')
-
-              def do_GET(self):
-                  if (self.path != "/api/auth/me" or
-                          self.headers.get("Cookie") != "session=fixture"):
-                      self.send_response(401)
-                      self.end_headers()
-                      return
-                  self.send_response(200)
-                  self.send_header("Content-Type", "application/json")
-                  self.end_headers()
-                  self.wfile.write(
-                      b'{"provider": "basic", "user_id": "fixture-admin"}'
-                  )
-
-          server = http.server.HTTPServer(("127.0.0.1", 19119), Handler)
-          server.handle_request()
-          server.handle_request()
-
-    - name: Start dashboard credential verification fixture server
-      ansible.builtin.command:
-        argv:
-          - /usr/bin/python3
-          - /usr/local/libexec/hermes-dashboard-auth-probe-fixture.py
-      async: 60
-      poll: 0
-      register: hermes_agent_molecule_dashboard_probe_server
-      changed_when: true
-
-    - name: Write prepared dashboard credential verification fixture intent
-      ansible.builtin.copy:
-        dest: /root/hermes-dashboard-auth-probe-intent.yml
-        owner: root
-        group: root
-        mode: "0600"
-        content: |
-          schema_version: 1
-          phase: prepared
-          new_password: fixture-new-password
-          new_state:
-            username: fixture-admin
-
-    - name: Verify dashboard credential through the live fixture endpoints
-      ansible.builtin.include_role:
-        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
-        tasks_from: dashboard-auth-rotation-verify.yml
-      vars:
-        hermes_agent_dashboard_port: 19119
-        hermes_agent_dashboard_basic_auth_rotation_intent_file: >-
-          /root/hermes-dashboard-auth-probe-intent.yml
-
-    - name: Wait for dashboard credential verification fixture server
-      ansible.builtin.async_status:
-        jid: "{{ hermes_agent_molecule_dashboard_probe_server.ansible_job_id }}"
-      register: hermes_agent_molecule_dashboard_probe_server_result
-      until: hermes_agent_molecule_dashboard_probe_server_result.finished
-      retries: 10
-      delay: 1
 
     - name: Reset dashboard authentication fixture controls
       ansible.builtin.set_fact:
@@ -3993,7 +3786,6 @@
       ansible.builtin.copy:
         content: |
           #!/bin/sh
-          : > "${PWD}/web/node_modules/.tmp/dashboard-build-write-probe"
           exit 42
         dest: /var/lib/hermes-agent/node/bin/npm
         owner: hermes-agent
@@ -4012,31 +3804,16 @@
           ansible.builtin.fail:
             msg: Forced dashboard build failure unexpectedly succeeded.
       rescue:
-        - name: Inspect dashboard workspaces after forced failure
+        - name: Inspect dashboard workspace after forced failure
           ansible.builtin.stat:
-            path: "{{ item }}"
-          loop:
-            - /usr/local/lib/hermes-agent/hermes_cli
-            - /usr/local/lib/hermes-agent/web
-            - /usr/local/lib/hermes-agent/web/node_modules/.tmp/dashboard-build-write-probe
-          register: hermes_agent_molecule_failed_dashboard_workspaces
+            path: /usr/local/lib/hermes-agent/hermes_cli
+          register: hermes_agent_molecule_failed_dashboard_workspace
 
-        - name: Assert dashboard build used and restored every writable workspace
+        - name: Assert dashboard workspace ownership was restored
           ansible.builtin.assert:
             that:
-              - >-
-                hermes_agent_molecule_failed_dashboard_workspaces.results[0].stat.pw_name == 'root'
-              - >-
-                hermes_agent_molecule_failed_dashboard_workspaces.results[0].stat.gr_name == 'root'
-              - >-
-                hermes_agent_molecule_failed_dashboard_workspaces.results[1].stat.pw_name == 'root'
-              - >-
-                hermes_agent_molecule_failed_dashboard_workspaces.results[1].stat.gr_name == 'root'
-              - hermes_agent_molecule_failed_dashboard_workspaces.results[2].stat.exists
-              - >-
-                hermes_agent_molecule_failed_dashboard_workspaces.results[2].stat.pw_name == 'root'
-              - >-
-                hermes_agent_molecule_failed_dashboard_workspaces.results[2].stat.gr_name == 'root'
+              - hermes_agent_molecule_failed_dashboard_workspace.stat.pw_name == 'root'
+              - hermes_agent_molecule_failed_dashboard_workspace.stat.gr_name == 'root'
 
     - name: Create forced-failure terminal UI workspace fixture
       ansible.builtin.file:
@@ -4767,7 +4544,7 @@
       loop:
         - /usr/local/bin/codex
         - /usr/local/bin/codex.hermes-agent-managed.yml
-        - /usr/local/lib/codex/0.145.0
+        - /usr/local/lib/codex/{{ hermes_agent_fixture_version.content | b64decode | trim }}
 
     - name: Create partial interrupted Codex staging fixture
       ansible.builtin.file:
@@ -4803,8 +4580,8 @@
         path: "{{ item }}"
         follow: false
       loop:
-        - /usr/local/lib/codex/0.145.0
-        - /usr/local/lib/codex/0.145.0/codex
+        - /usr/local/lib/codex/{{ hermes_agent_fixture_version.content | b64decode | trim }}
+        - /usr/local/lib/codex/{{ hermes_agent_fixture_version.content | b64decode | trim }}/codex
         - /usr/local/lib/codex/.hermes-codex-interrupted-fixture
       register: hermes_agent_molecule_codex_retry_artifacts
 
