@@ -23,6 +23,8 @@
   import_playbook: pcloudcc-install.yml
 - name: Install Home Assistant MQTT Agent
   import_playbook: ha-mqtt-agent.yml
+- name: Install Freebox OS CLI
+  import_playbook: freebox-cli.yml
 - name: Install Hermes Agent
   import_playbook: hermes-agent.yml
 - name: Deploy Jackett Search
