@@ -1,0 +1,54 @@
+---
+- name: Define the catalog verification runtime
+  ansible.builtin.set_fact:
+    hermes_agent_runtime_user_available: true
+    hermes_agent_checkout:
+      stat:
+        exists: true
+    hermes_agent_runtime_venv: /usr/local/lib/hermes-agent/venv
+
+- name: Validate the legacy catalog with visible a2a
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: validate-tool-catalog.yml
+
+- name: Require an exact legacy catalog without a hidden probe
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_hidden_toolsets | length == 0
+
+- name: Hide a2a from the CLI fixture
+  ansible.builtin.file:
+    path: /tmp/hermes-fixture-hide-a2a
+    state: touch
+    mode: "0600"
+
+- name: Verify the hidden a2a policy
+  block:
+    - name: Validate the catalog with hidden a2a
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: validate-tool-catalog.yml
+
+    - name: Require independent runtime proof for hidden a2a
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_hidden_toolsets == ['a2a']
+          - (hermes_agent_hidden_toolset_probe.stdout | from_json).a2a_disabled
+
+    - name: Reject unsafe catalog fixture variants
+      ansible.builtin.include_tasks: tool-catalog-negative.yml
+      loop:
+        - marker: hide-browser
+          failed_task: Require the complete configured Hermes CLI tool catalog
+        - marker: ignore-a2a-deny
+          failed_task: Prove hidden a2a is denied by the installed Hermes resolver
+        - marker: enable-a2a
+          failed_task: Prove hidden a2a is denied by the installed Hermes resolver
+      loop_control:
+        loop_var: hermes_agent_catalog_case
+  always:
+    - name: Restore the CLI fixture
+      ansible.builtin.file:
+        path: /tmp/hermes-fixture-hide-a2a
+        state: absent

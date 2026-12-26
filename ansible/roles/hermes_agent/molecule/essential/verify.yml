@@ -183,3 +183,6 @@
 
     - name: Verify PM runtime ownership and convergence
       ansible.builtin.include_tasks: tasks/pm-ownership.yml
+
+    - name: Verify visible and hidden tool catalog policy
+      ansible.builtin.include_tasks: tasks/tool-catalog.yml

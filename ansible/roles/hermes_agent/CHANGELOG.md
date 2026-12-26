@@ -4,6 +4,9 @@ All notable changes to this role are documented here.
 
 ## [Unreleased]
 
+- Accept an unlisted `a2a` only when the installed resolver proves the
+  explicit deny rule overrides an opt-in.
+
 - Detach selected PM files linked to the root-controlled uv wheel cache before
   reconciling ownership. Reject unrecognized shared files.
 

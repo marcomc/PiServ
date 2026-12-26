@@ -177,6 +177,9 @@ Planned minor release: 0.7.0 (provisional).
 
 ### Hermes Agent
 
+- Validate hidden `a2a` against the effective Hermes resolver while keeping
+  the deny policy and exact comparison of visible CLI toolsets.
+
 - Isolate selected PM dependency files from authenticated uv cache hard links
   before changing ownership, preserving the cache and other generations.
 
