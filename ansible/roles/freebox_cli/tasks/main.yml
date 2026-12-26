@@ -114,7 +114,7 @@
         (freebox_cli_artifact_contents.results |
         selectattr('item.name', 'equalto', 'wrapper') |
         map(attribute='content') | first | b64decode) is search(
-        'Managed by PiServ freebox_cli role'))
+        'Managed by freebox_cli role'))
       - >-
         not freebox_cli_artifact_stats.results[3].stat.exists or
         (freebox_cli_artifact_stats.results[3].stat.isdir and
@@ -276,7 +276,19 @@
       (freebox_cli_package_version == 'latest' and
       freebox_cli_version_probe.stdout is not match('^fbx [0-9]+\.[0-9]+\.[0-9]+$')) or
       (freebox_cli_package_version != 'latest' and
+      not ansible_check_mode and
       freebox_cli_version_probe.stdout != 'fbx ' ~ freebox_cli_package_version)
+
+- name: Report a pending Freebox CLI version transition in check mode
+  ansible.builtin.debug:
+    msg: >-
+      Check mode observed {{ freebox_cli_version_probe.stdout }} while the
+      requested Freebox CLI release is {{ freebox_cli_package_version }};
+      pip will apply this version transition during real convergence.
+  when:
+    - ansible_check_mode
+    - freebox_cli_package_version != 'latest'
+    - freebox_cli_version_probe.stdout != 'fbx ' ~ freebox_cli_package_version
 
 - name: Install the root-controlled Freebox CLI wrapper
   when:

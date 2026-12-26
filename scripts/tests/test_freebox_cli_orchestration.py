@@ -65,6 +65,20 @@ class FreeboxCliOrchestrationTests(unittest.TestCase):
         self.assertIn("freebox_cli_check_bootstrap_pending", report["when"])
         self.assertIn("not freebox_cli_check_bootstrap_pending", wrapper["when"])
 
+    def test_check_mode_reports_a_pending_pinned_version_transition(self) -> None:
+        tasks = load_yaml(ROLE / "tasks" / "main.yml")
+        report = next(
+            task for task in tasks
+            if task.get("name") == "Report a pending Freebox CLI version transition in check mode"
+        )
+        probe = next(
+            task for task in tasks
+            if task.get("name") == "Validate installed Freebox CLI binary"
+        )
+        self.assertIn("ansible_check_mode", report["when"])
+        self.assertIn("freebox_cli_package_version != 'latest'", report["when"])
+        self.assertIn("not ansible_check_mode", probe["failed_when"][0])
+
     def test_profile_creation_applies_configured_group(self) -> None:
         tasks = load_yaml(ROLE / "tasks" / "main.yml")
         profile_tasks = [
