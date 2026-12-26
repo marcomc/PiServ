@@ -2,12 +2,16 @@
 """Reconcile PM ownership without following links from runtime-writable state."""
 
 import contextlib
+import fcntl
+import functools
 import grp
 import hashlib
 import os
 import pathlib
 import pwd
 import re
+import secrets
+import shutil
 import stat
 import sys
 
@@ -31,12 +35,83 @@ def directory(path):
         os.close(fd)
 
 
-def reconcile(fd, uid, gid, mode, recursive, apply):
+def require_root_directory(fd):
+    """Authenticate a directory before trusting its entries for replacement."""
+    info = os.fstat(fd)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise ValueError("Unsafe PM directory")
+
+
+def cache_inodes(path):
+    """Index only root-controlled regular files in uv's extracted wheel cache."""
+    found = set()
+
+    def visit(fd):
+        require_root_directory(fd)
+        for name in os.listdir(fd):
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                child = os.open(name, DIRECTORY_FLAGS, dir_fd=fd)
+                try:
+                    visit(child)
+                finally:
+                    os.close(child)
+            elif stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022:
+                found.add((info.st_dev, info.st_ino))
+
+    try:
+        with directory(path) as fd:
+            visit(fd)
+    except FileNotFoundError:
+        return set()
+    return found
+
+
+def detach_file(fd, parent, name, uid, gid, mode, empty=False):
+    """Publish a private copy without changing the shared source inode."""
+    require_root_directory(parent)
+    original = os.fstat(fd)
+    temporary = ".pm-copy-" + secrets.token_hex(16)
+    output = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=parent)
+    try:
+        if not empty:
+            with os.fdopen(os.dup(fd), "rb") as source, os.fdopen(os.dup(output), "wb") as target:
+                shutil.copyfileobj(source, target)
+        os.fchown(output, uid, gid)
+        os.fchmod(output, mode)
+        os.fsync(output)
+        current = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        if (current.st_dev, current.st_ino) != (original.st_dev, original.st_ino):
+            raise ValueError("PM file changed during replacement")
+        os.replace(temporary, name, src_dir_fd=parent, dst_dir_fd=parent)
+    finally:
+        os.close(output)
+        try:
+            os.unlink(temporary, dir_fd=parent)
+        except FileNotFoundError:
+            pass
+
+
+def reconcile(fd, uid, gid, mode, recursive, apply, cache=None, parent=None, name=None,
+              root_child=False):
     """Inspect or change an already-open inode and optionally its descendants."""
     info = os.fstat(fd)
     is_dir = stat.S_ISDIR(info.st_mode)
     if not is_dir and not stat.S_ISREG(info.st_mode):
         raise ValueError("Unexpected PM artifact type")
+    if is_dir and cache is not None:
+        require_root_directory(fd)
+    if not is_dir and cache is not None and (info.st_uid != 0 or info.st_mode & 0o022):
+        # uv creates an empty, writable lock. Replace it without copying any
+        # data so a previously opened writable descriptor cannot alter it.
+        if (info.st_uid != 0 or not root_child or name != ".lock" or info.st_nlink != 1
+                or info.st_size != 0 or info.st_mode & 0o111 or parent is None):
+            raise ValueError("Unsafe PM file")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if apply:
+            detach_file(fd, parent, name, uid, gid, 0o640, empty=True)
+        return True
     if is_dir:
         target_mode = mode
     elif mode == 0o700:
@@ -47,7 +122,12 @@ def reconcile(fd, uid, gid, mode, recursive, apply):
         uid, gid, target_mode
     )
     if not is_dir and info.st_nlink != 1 and needs_change:
-        raise ValueError("Refusing to change a hard-linked PM file")
+        if (cache is None or parent is None or info.st_uid != 0 or info.st_mode & 0o022
+                or (info.st_dev, info.st_ino) not in cache()):
+            raise ValueError("Refusing to change a hard-linked PM file")
+        if apply:
+            detach_file(fd, parent, name, uid, gid, target_mode)
+        return True
     changed = needs_change
     if needs_change and apply:
         os.fchown(fd, uid, gid)
@@ -60,7 +140,8 @@ def reconcile(fd, uid, gid, mode, recursive, apply):
             flags = DIRECTORY_FLAGS if stat.S_ISDIR(child.st_mode) else FILE_FLAGS
             child_fd = os.open(name, flags, dir_fd=fd)
             try:
-                changed |= reconcile(child_fd, uid, gid, mode, True, apply)
+                changed |= reconcile(child_fd, uid, gid, mode, True, apply, cache, fd, name,
+                                     cache is not None and parent is None)
             finally:
                 os.close(child_fd)
     return changed
@@ -86,6 +167,15 @@ def main():
         (selected, 0, gid, 0o750, True),
         (state, uid, gid, 0o700, False),
     ]
+    # PM's uv subprocess filters UV_LINK_MODE. Only detach selected files
+    # authenticated by inode against the root-controlled extracted wheel cache.
+    @functools.lru_cache(maxsize=1)
+    def trusted_cache():
+        return cache_inodes(home / "cache" / "uv" / "archive-v0")
+
+    for path in (state / "environments", generation):
+        with directory(path) as fd:
+            require_root_directory(fd)
     tools = home / "tools"
     if tools.exists() or tools.is_symlink():
         targets.append((tools, 0, gid, 0o750, True))
@@ -99,7 +189,8 @@ def main():
     for apply in (False, True):
         for path, owner, group, mode, recursive in targets:
             with directory(path) as fd:
-                changed |= reconcile(fd, owner, group, mode, recursive, apply)
+                changed |= reconcile(fd, owner, group, mode, recursive, apply,
+                                     trusted_cache if path == selected else None)
         for name in ("facts.json", ".install.lock", ".recovery.lock", "declined-packages.json"):
             with directory(state) as parent:
                 try:

@@ -174,7 +174,6 @@
     HERMES_HOME: "{{ hermes_agent_home }}"
     UV_PYTHON_INSTALL_DIR: "{{ hermes_agent_uv_python_install_dir }}"
     UV_PYTHON_BIN_DIR: "{{ hermes_agent_uv_python_bin_dir }}"
-    UV_LINK_MODE: copy
   register: hermes_agent_install
   changed_when: true
   notify: Restart Hermes Agent dashboard

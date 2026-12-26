@@ -1,17 +1,17 @@
 ---
 - name: Define the isolated PM ownership fixture
   ansible.builtin.set_fact:
-    hermes_pm_fixture_home: /var/tmp/hermes-pm-fixture
-    hermes_pm_fixture_checkout: /usr/local/lib/hermes-agent
-    hermes_pm_fixture_key: "{{ ('/usr/local/lib/hermes-agent' | hash('sha256'))[:16] }}"
-    hermes_pm_fixture_generation: "0123456789abcdef0123456789abcdef"
+    hermes_agent_pm_fixture_home: /var/tmp/hermes-pm-fixture
+    hermes_agent_pm_fixture_checkout: /usr/local/lib/hermes-agent
+    hermes_agent_pm_fixture_key: "{{ ('/usr/local/lib/hermes-agent' | hash('sha256'))[:16] }}"
+    hermes_agent_pm_fixture_generation: "0123456789abcdef0123456789abcdef"
 
 - name: Define the fixture generation path
   ansible.builtin.set_fact:
-    hermes_pm_fixture_state: "{{ hermes_pm_fixture_home }}/installs/{{ hermes_pm_fixture_key }}"
-    hermes_pm_fixture_venv: >-
-      {{ hermes_pm_fixture_home }}/installs/{{ hermes_pm_fixture_key }}/environments/{{
-      hermes_pm_fixture_generation }}/venv
+    hermes_agent_pm_fixture_state: "{{ hermes_agent_pm_fixture_home }}/installs/{{ hermes_agent_pm_fixture_key }}"
+    hermes_agent_pm_fixture_venv: >-
+      {{ hermes_agent_pm_fixture_home }}/installs/{{ hermes_agent_pm_fixture_key }}/environments/{{
+      hermes_agent_pm_fixture_generation }}/venv
 
 - name: Create isolated PM ownership fixtures
   ansible.builtin.file:
@@ -21,20 +21,46 @@
     group: root
     mode: "0700"
   loop:
-    - "{{ hermes_pm_fixture_home }}"
-    - "{{ hermes_pm_fixture_home }}/installs"
-    - "{{ hermes_pm_fixture_state }}"
-    - "{{ hermes_pm_fixture_state }}/environments"
-    - "{{ hermes_pm_fixture_venv | dirname }}"
-    - "{{ hermes_pm_fixture_venv }}"
+    - "{{ hermes_agent_pm_fixture_home }}"
+    - "{{ hermes_agent_pm_fixture_home }}/installs"
+    - "{{ hermes_agent_pm_fixture_state }}"
+    - "{{ hermes_agent_pm_fixture_state }}/environments"
+    - "{{ hermes_agent_pm_fixture_venv | dirname }}"
+    - "{{ hermes_agent_pm_fixture_venv }}"
+    - "{{ hermes_agent_pm_fixture_home }}/cache/uv/archive-v0/package"
 
 - name: Create a private PM dependency fixture
   ansible.builtin.copy:
     content: fixture
-    dest: "{{ hermes_pm_fixture_venv }}/package"
+    dest: "{{ hermes_agent_pm_fixture_venv }}/package"
     owner: root
     group: root
     mode: "0600"
+
+- name: Create a root-controlled uv cache entry
+  ansible.builtin.copy:
+    content: cached dependency
+    dest: "{{ hermes_agent_pm_fixture_home }}/cache/uv/archive-v0/package/module.py"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Reset the selected cache-link fixture
+  ansible.builtin.file:
+    path: "{{ hermes_agent_pm_fixture_venv }}/module.py"
+    state: absent
+
+- name: Link the selected dependency to the uv cache
+  ansible.builtin.file:
+    src: "{{ hermes_agent_pm_fixture_home }}/cache/uv/archive-v0/package/module.py"
+    dest: "{{ hermes_agent_pm_fixture_venv }}/module.py"
+    state: hard
+    mode: "0644"
+
+- name: Inspect the original cache inode
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_pm_fixture_home }}/cache/uv/archive-v0/package/module.py"
+  register: hermes_agent_pm_original_cache
 
 - name: Create an external sentinel for link protection
   ansible.builtin.copy:
@@ -47,12 +73,12 @@
 - name: Add a symbolic link to the external sentinel
   ansible.builtin.file:
     src: /var/tmp/hermes-pm-sentinel
-    dest: "{{ hermes_pm_fixture_venv }}/external-link"
+    dest: "{{ hermes_agent_pm_fixture_venv }}/external-link"
     state: link
 
 - name: Assign the fixture home to the runtime identity
   ansible.builtin.file:
-    path: "{{ hermes_pm_fixture_home }}"
+    path: "{{ hermes_agent_pm_fixture_home }}"
     owner: hermes-agent
     group: hermes-agent
     mode: "0700"
@@ -62,9 +88,9 @@
     name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
     tasks_from: configure-pm-ownership.yml
   vars: &pm_fixture_vars
-    hermes_agent_home: "{{ hermes_pm_fixture_home }}"
-    hermes_agent_install_dir: "{{ hermes_pm_fixture_checkout }}"
-    hermes_agent_runtime_venv: "{{ hermes_pm_fixture_venv }}"
+    hermes_agent_home: "{{ hermes_agent_pm_fixture_home }}"
+    hermes_agent_install_dir: "{{ hermes_agent_pm_fixture_checkout }}"
+    hermes_agent_runtime_venv: "{{ hermes_agent_pm_fixture_venv }}"
 
 - name: Reconcile PM ownership a second time
   ansible.builtin.include_role:
@@ -74,8 +100,18 @@
 
 - name: Inspect the selected PM dependency
   ansible.builtin.stat:
-    path: "{{ hermes_pm_fixture_venv }}/package"
+    path: "{{ hermes_agent_pm_fixture_venv }}/package"
   register: hermes_agent_pm_fixture_package
+
+- name: Inspect the detached PM dependency
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_pm_fixture_venv }}/module.py"
+  register: hermes_agent_pm_selected_cache
+
+- name: Inspect the original uv cache entry after reconciliation
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_pm_fixture_home }}/cache/uv/archive-v0/package/module.py"
+  register: hermes_agent_pm_final_cache
 
 - name: Require stable runtime access to the selected generation
   ansible.builtin.assert:
@@ -84,13 +120,19 @@
       - hermes_agent_pm_fixture_package.stat.pw_name == 'root'
       - hermes_agent_pm_fixture_package.stat.gr_name == 'hermes-agent'
       - hermes_agent_pm_fixture_package.stat.mode == '0640'
+      - hermes_agent_pm_selected_cache.stat.inode != hermes_agent_pm_original_cache.stat.inode
+      - hermes_agent_pm_selected_cache.stat.gr_name == 'hermes-agent'
+      - hermes_agent_pm_selected_cache.stat.mode == '0640'
+      - hermes_agent_pm_final_cache.stat.inode == hermes_agent_pm_original_cache.stat.inode
+      - hermes_agent_pm_final_cache.stat.gr_name == 'root'
+      - hermes_agent_pm_final_cache.stat.mode == '0644'
 
 - name: Verify the runtime identity can read the dependency
   ansible.builtin.command:
     argv:
       - /usr/bin/test
       - -r
-      - "{{ hermes_pm_fixture_venv }}/package"
+      - "{{ hermes_agent_pm_fixture_venv }}/package"
   become: true
   become_user: hermes-agent
   changed_when: false
@@ -98,20 +140,20 @@
 - name: Inspect the external sentinel after reconciliation
   ansible.builtin.stat:
     path: /var/tmp/hermes-pm-sentinel
-  register: hermes_pm_sentinel
+  register: hermes_agent_pm_sentinel
 
 - name: Require that the external sentinel remains private
   ansible.builtin.assert:
     that:
-      - hermes_pm_sentinel.stat.pw_name == 'root'
-      - hermes_pm_sentinel.stat.mode == '0600'
+      - hermes_agent_pm_sentinel.stat.pw_name == 'root'
+      - hermes_agent_pm_sentinel.stat.mode == '0600'
 
 - name: Exercise rejection of a hard-linked external file
   block:
     - name: Link the private sentinel into the generation
       ansible.builtin.file:
         src: /var/tmp/hermes-pm-sentinel
-        dest: "{{ hermes_pm_fixture_venv }}/hard-link"
+        dest: "{{ hermes_agent_pm_fixture_venv }}/hard-link"
         state: hard
         mode: "0600"
 
@@ -132,5 +174,5 @@
   always:
     - name: Remove the hard-link fixture
       ansible.builtin.file:
-        path: "{{ hermes_pm_fixture_venv }}/hard-link"
+        path: "{{ hermes_agent_pm_fixture_venv }}/hard-link"
         state: absent

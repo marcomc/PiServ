@@ -4,6 +4,9 @@ All notable changes to this role are documented here.
 
 ## [Unreleased]
 
+- Detach selected PM files linked to the root-controlled uv wheel cache before
+  reconciling ownership. Reject unrecognized shared files.
+
 - GitHub CI for this role is intentionally disabled in this repository while
   Hermes Agent remains integrated inside PiServ. Local validation remains via
   the project playbooks; full role-level Molecule + lint CI is deferred to the
