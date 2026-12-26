@@ -112,7 +112,7 @@ content.
 
 ## Upgrade validation and rollback
 
-On 2026-12-26, the v1.1.1 upgrade was attempted and rolled back. The
+A previous v1.1.1 upgrade attempt was rolled back. The
 release resolver initially hit the unauthenticated GitHub API rate limit.
 The revised resolver uses the public release redirect and Git tag lookup.
 The subsequent installation reached v1.1.1, but the existing messaging MCP
@@ -120,15 +120,14 @@ service could not import `mcp_serve`. The gateway also reported an incompatible
 MCP client argument. Runtime state ownership and the tool catalog required
 changes during the attempt.
 
-The rollback restored revision `222465d84709379b65173b0283a6eea87516acfa`
-and CLI version 0.20.0. The gateway, dashboard, messaging MCP and WebUI
-services were active after restoration. The operator retained the backup and
+The rollback restored the previous revision and CLI version. The gateway,
+dashboard, messaging MCP and WebUI services were active after restoration.
+The operator retained the backup and
 failed upgrade artifacts in a private root-owned directory.
 
-The read-only SSH inspection confirmed the
-restored revision and version. The active messaging service uses
-`/usr/local/libexec/hermes-agent/hermes-mcp-http-server.py`, which imports
-`mcp_serve`. Home Assistant discovery returned 21 tools.
+The read-only SSH inspection confirmed the restored revision and version.
+The legacy messaging launcher imports `mcp_serve`. Home Assistant discovery
+completed successfully.
 
 The role resolves the official messaging plugin repository HEAD on each
 deployment, or uses an explicitly configured commit. It retrieves each file
