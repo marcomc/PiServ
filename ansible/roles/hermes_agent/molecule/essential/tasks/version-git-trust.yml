@@ -1,0 +1,227 @@
+---
+- name: Exercise process-local Git trust for the version probe
+  vars:
+    hermes_agent_git_trust_fixture: /var/tmp/hermes-version-git-trust-fixture
+    hermes_agent_install_dir: "{{ hermes_agent_git_trust_fixture }}/checkout"
+    hermes_agent_binary_path: "{{ hermes_agent_git_trust_fixture }}/hermes"
+    hermes_agent_home: "{{ hermes_agent_git_trust_fixture }}/home"
+    hermes_agent_codex_home: "{{ hermes_agent_git_trust_fixture }}/codex"
+    hermes_agent_managed_config_path: "{{ hermes_agent_git_trust_fixture }}/config.yaml"
+    hermes_agent_user: nobody
+    hermes_agent_group: root
+    hermes_agent_runtime_user_available: true
+    hermes_agent_checkout:
+      stat:
+        exists: true
+    hermes_agent_codex_binary:
+      stat:
+        exists: false
+    hermes_agent_manage_dashboard: false
+    hermes_agent_effective_version: 0.0.0
+  block:
+    - name: Reset isolated Git trust fixture
+      ansible.builtin.file:
+        path: "{{ hermes_agent_git_trust_fixture }}"
+        state: absent
+
+    - name: Create root-owned fixture directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - "{{ hermes_agent_git_trust_fixture }}"
+        - "{{ hermes_agent_install_dir }}"
+        - "{{ hermes_agent_home }}"
+
+    - name: Initialize the root-owned checkout
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/git
+          - -C
+          - "{{ hermes_agent_install_dir }}"
+          - init
+          - --quiet
+      changed_when: true
+
+    - name: Commit and tag the fixture checkout
+      ansible.builtin.command:
+        argv: "{{ item }}"
+      loop:
+        - - /usr/bin/git
+          - -C
+          - "{{ hermes_agent_install_dir }}"
+          - -c
+          - user.name=Fixture
+          - -c
+          - user.email=fixture@example.invalid
+          - commit
+          - --quiet
+          - --allow-empty
+          - -m
+          - fixture
+        - - /usr/bin/git
+          - -C
+          - "{{ hermes_agent_install_dir }}"
+          - tag
+          - "v{{ hermes_agent_effective_version }}"
+      changed_when: true
+
+    - name: Create the independent untrusted checkout
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/git
+          - clone
+          - --quiet
+          - --no-hardlinks
+          - "{{ hermes_agent_install_dir }}"
+          - "{{ hermes_agent_git_trust_fixture }}/other"
+      changed_when: true
+
+    - name: Install fixture version executable
+      ansible.builtin.copy:
+        dest: "{{ hermes_agent_binary_path }}"
+        mode: "0755"
+        content: |
+          #!/usr/bin/python3
+          import pathlib
+          import subprocess
+
+          checkout = pathlib.Path(__file__).parent / "checkout"
+          result = subprocess.run(
+              ["/usr/bin/git", "-C", str(checkout), "describe", "--tags", "--exact-match"],
+              capture_output=True, text=True, check=False,
+          )
+          version = result.stdout.strip().removeprefix("v") if result.returncode == 0 else "unknown"
+          print("Hermes Agent v" + version)
+
+    - name: Install fixture configuration
+      ansible.builtin.copy:
+        dest: "{{ hermes_agent_managed_config_path }}"
+        content: "{}\n"
+        owner: root
+        group: root
+        mode: "0640"
+
+    - name: Verify the runtime cannot read the root checkout without trust
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/git
+          - -c
+          - safe.directory=
+          - -C
+          - "{{ hermes_agent_install_dir }}"
+          - describe
+          - --tags
+          - --exact-match
+      environment:
+        HOME: "{{ hermes_agent_home }}"
+      become: true
+      become_user: "{{ hermes_agent_user }}"
+      register: hermes_agent_git_untrusted
+      changed_when: false
+      failed_when: false
+
+    - name: Require Git to reject the untrusted checkout
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_git_untrusted.rc != 0
+          - "'dubious ownership' in hermes_agent_git_untrusted.stderr"
+
+    - name: Reject a checkout path interpreted as a Git trust wildcard
+      block:
+        - name: Validate a wildcard checkout path
+          ansible.builtin.include_tasks: >-
+            {{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/tasks/runtime-user.yml
+          vars:
+            hermes_agent_runtime_user_phase: preflight
+            hermes_agent_group: nobody
+            hermes_agent_install_dir: "{{ hermes_agent_git_trust_fixture }}/*"
+            hermes_agent_installer_path: "{{ hermes_agent_git_trust_fixture }}/installer"
+            hermes_agent_expected_repo_origin: fixture
+
+        - name: Fail if a wildcard checkout was accepted
+          ansible.builtin.fail:
+            msg: The wildcard checkout path must be rejected.
+      rescue:
+        - name: Require rejection by the initial path validation
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Assert Hermes Agent runtime identity names are unprivileged'
+
+    - name: Run the actual Hermes installation validation without inherited trust
+      ansible.builtin.include_tasks: >-
+        {{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/tasks/validate-install.yml
+
+    - name: Provide an inherited global wildcard in the isolated home
+      ansible.builtin.copy:
+        dest: "{{ hermes_agent_home }}/.gitconfig"
+        content: |
+          [safe]
+              directory = *
+        mode: "0644"
+
+    - name: Run the actual Hermes installation validation
+      ansible.builtin.include_tasks: >-
+        {{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/tasks/validate-install.yml
+
+    - name: Verify trust does not extend to another checkout
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/git
+          - -C
+          - "{{ hermes_agent_git_trust_fixture }}/other"
+          - describe
+          - --tags
+          - --exact-match
+      environment:
+        HOME: "{{ hermes_agent_home }}"
+        GIT_CONFIG_COUNT: "2"
+        GIT_CONFIG_KEY_0: safe.directory
+        GIT_CONFIG_VALUE_0: ""
+        GIT_CONFIG_KEY_1: safe.directory
+        GIT_CONFIG_VALUE_1: "{{ hermes_agent_install_dir }}"
+      become: true
+      become_user: "{{ hermes_agent_user }}"
+      register: hermes_agent_git_other
+      changed_when: false
+      failed_when: false
+
+    - name: Require unrelated checkout to remain untrusted
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_git_other.rc != 0
+          - "'dubious ownership' in hermes_agent_git_other.stderr"
+
+    - name: Remove the isolated inherited Git configuration
+      ansible.builtin.file:
+        path: "{{ hermes_agent_home }}/.gitconfig"
+        state: absent
+
+    - name: Verify the probe did not persist Git trust
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/git
+          - config
+          - --global
+          - --get-all
+          - safe.directory
+      environment:
+        HOME: "{{ hermes_agent_home }}"
+      become: true
+      become_user: "{{ hermes_agent_user }}"
+      register: hermes_agent_git_global
+      changed_when: false
+      failed_when: false
+
+    - name: Require no global trust configuration
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_git_global.rc == 1
+  always:
+    - name: Remove isolated Git trust fixture
+      ansible.builtin.file:
+        path: "{{ hermes_agent_git_trust_fixture }}"
+        state: absent

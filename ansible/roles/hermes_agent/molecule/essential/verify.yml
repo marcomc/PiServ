@@ -189,3 +189,6 @@
 
     - name: Verify terminal UI fingerprint recovery and convergence
       ansible.builtin.include_tasks: tasks/tui-fingerprint.yml
+
+    - name: Verify scoped Git trust for the runtime version probe
+      ansible.builtin.include_tasks: tasks/version-git-trust.yml

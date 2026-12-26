@@ -8,6 +8,11 @@
     HOME: "{{ hermes_agent_home }}"
     HERMES_HOME: "{{ hermes_agent_home }}"
     CODEX_HOME: "{{ hermes_agent_codex_home }}"
+    GIT_CONFIG_COUNT: "2"
+    GIT_CONFIG_KEY_0: safe.directory
+    GIT_CONFIG_VALUE_0: ""
+    GIT_CONFIG_KEY_1: safe.directory
+    GIT_CONFIG_VALUE_1: "{{ hermes_agent_install_dir }}"
   become: true
   become_user: "{{ hermes_agent_user }}"
   register: hermes_agent_effective_version_output
