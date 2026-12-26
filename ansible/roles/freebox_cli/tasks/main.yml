@@ -57,6 +57,8 @@
       path: "{{ freebox_cli_runtime_home }}/.config"
     - name: config_dir
       path: "{{ freebox_cli_config_dir }}"
+    - name: binary
+      path: "{{ freebox_cli_binary_path }}"
   loop_control:
     label: "{{ item.name }}"
   register: freebox_cli_artifact_stats
@@ -128,6 +130,21 @@
       Refusing to adopt or remove a foreign Freebox CLI install, wrapper, or
       configuration directory.
 
+- name: Determine whether Freebox CLI check mode has pending bootstrap
+  ansible.builtin.set_fact:
+    freebox_cli_check_bootstrap_pending: >-
+      {{ ansible_check_mode and
+      (not freebox_cli_artifact_stats.results[0].stat.exists or
+      not freebox_cli_artifact_stats.results[5].stat.isreg | default(false)) }}
+
+- name: Report pending Freebox CLI check-mode bootstrap
+  ansible.builtin.debug:
+    msg: >-
+      Check mode cannot verify the selected Freebox CLI release or executable
+      on this host yet; package installation, binary validation, marker
+      publication, and wrapper preview are deferred until a real convergence.
+  when: freebox_cli_check_bootstrap_pending
+
 - name: Remove Freebox CLI installation
   when: freebox_cli_state == 'absent'
   block:
@@ -182,7 +199,9 @@
   become: true
 
 - name: Create the Freebox CLI virtual environment
-  when: freebox_cli_state == 'present'
+  when:
+    - freebox_cli_state == 'present'
+    - not freebox_cli_check_bootstrap_pending
   ansible.builtin.command:
     argv:
       - /usr/bin/python3
@@ -204,9 +223,10 @@
   ansible.builtin.file:
     path: "{{ freebox_cli_runtime_home }}/.config"
     state: directory
+    owner: "{{ freebox_cli_runtime_user }}"
+    group: "{{ freebox_cli_runtime_group }}"
     mode: "0700"
   become: true
-  become_user: "{{ freebox_cli_runtime_user }}"
 
 - name: Create the private Freebox CLI configuration directory
   when:
@@ -215,9 +235,10 @@
   ansible.builtin.file:
     path: "{{ freebox_cli_config_dir }}"
     state: directory
+    owner: "{{ freebox_cli_runtime_user }}"
+    group: "{{ freebox_cli_runtime_group }}"
     mode: "0700"
   become: true
-  become_user: "{{ freebox_cli_runtime_user }}"
 
 - name: Select the Freebox CLI package requirement
   when: freebox_cli_state == 'present'
@@ -241,12 +262,13 @@
 - name: Validate installed Freebox CLI binary
   when:
     - freebox_cli_state == 'present'
-    - not ansible_check_mode
+    - not freebox_cli_check_bootstrap_pending
   ansible.builtin.command:
     argv:
       - "{{ freebox_cli_binary_path }}"
       - --version
   register: freebox_cli_version_probe
+  check_mode: false
   changed_when: false
   failed_when:
     - >-
@@ -257,7 +279,9 @@
       freebox_cli_version_probe.stdout != 'fbx ' ~ freebox_cli_package_version)
 
 - name: Install the root-controlled Freebox CLI wrapper
-  when: freebox_cli_state == 'present'
+  when:
+    - freebox_cli_state == 'present'
+    - not freebox_cli_check_bootstrap_pending
   ansible.builtin.template:
     src: fbx-wrapper.sh.j2
     dest: "{{ freebox_cli_wrapper_path }}"

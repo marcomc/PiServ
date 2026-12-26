@@ -47,6 +47,38 @@ class FreeboxCliOrchestrationTests(unittest.TestCase):
         self.assertEqual(len(pip_tasks), 1)
         self.assertEqual(pip_tasks[0]["ansible.builtin.pip"]["state"], "{{ 'latest' if freebox_cli_package_version == 'latest' else 'present' }}")
 
+    def test_check_mode_reports_pending_bootstrap_and_gates_wrapper(self) -> None:
+        tasks = load_yaml(ROLE / "tasks" / "main.yml")
+        pending = next(
+            task for task in tasks
+            if task.get("name") == "Determine whether Freebox CLI check mode has pending bootstrap"
+        )
+        report = next(
+            task for task in tasks
+            if task.get("name") == "Report pending Freebox CLI check-mode bootstrap"
+        )
+        wrapper = next(
+            task for task in tasks
+            if task.get("name") == "Install the root-controlled Freebox CLI wrapper"
+        )
+        self.assertIn("ansible_check_mode", pending["ansible.builtin.set_fact"]["freebox_cli_check_bootstrap_pending"])
+        self.assertIn("freebox_cli_check_bootstrap_pending", report["when"])
+        self.assertIn("not freebox_cli_check_bootstrap_pending", wrapper["when"])
+
+    def test_profile_creation_applies_configured_group(self) -> None:
+        tasks = load_yaml(ROLE / "tasks" / "main.yml")
+        profile_tasks = [
+            task for task in tasks
+            if task.get("name") in {
+                "Create the private Freebox CLI parent configuration directory",
+                "Create the private Freebox CLI configuration directory",
+            }
+        ]
+        self.assertEqual(len(profile_tasks), 2)
+        for task in profile_tasks:
+            module = task["ansible.builtin.file"]
+            self.assertEqual(module["group"], "{{ freebox_cli_runtime_group }}")
+
 
 if __name__ == "__main__":
     unittest.main()
