@@ -34,8 +34,8 @@ Live state observed on 2026-07-31:
 | Runtime identity | `hermes-agent`, system account with no login shell |
 | Persistent data | `/var/lib/hermes-agent`, mode `0700` |
 | Codex CLI | Latest stable release, official ARM64 archive with SHA-256 verification |
-| Provider | `openai-codex`, authenticated through ChatGPT device authorization |
-| Enabled toolsets | `memory`, `skills`, `terminal` |
+| Provider | `openai-api` with `OPENAI_API_KEY`; `openai-codex` through ChatGPT device authorization |
+| Enabled toolsets | `memory`, `skills`, `terminal`, `cronjob` |
 | Write gates | Memory and skill writes require approval; smart-home writes follow the managed activity policy |
 | Disabled toolsets | File, browser, code execution, built-in Home Assistant, and all other bundled toolsets |
 | Dashboard | Authenticated on LAN and Tailnet, port `9119` |
@@ -79,33 +79,34 @@ task-complexity routing, and keeps the vision toolset disabled.
 
 ## Model Selection and Escalation
 
-The Ansible deployment configures `gpt-5.6-luna` as the default model and uses
-`gpt-5.3-codex-spark`, `gpt-5.6-terra`, then `gpt-5.6-sol`, only after a Luna
-provider failure (for example, rate limit, overload, connection failure, or
-authentication failure). This failure fallback does not classify task
-complexity. Spark is text-only and uses its separate ChatGPT Pro preview
-allowance; an image request must continue to a vision-capable fallback.
+The default is `gpt-6-luna` through `openai-api`. On an eligible
+provider failure Hermes tries `gpt-6-luna`, `gpt-6.1-terra`, then
+`gpt-6.2-sol` through `openai-codex`.
+The chain runs automatically for failures that Hermes considers eligible.
+A shared Codex quota can affect all three models. The chain does not route
+by task complexity.
 
-The default effort is `medium`. Model-specific overrides set Spark to `low`,
-Terra to `high`, and Sol to `xhigh`. `max` and `ultra` are not configured:
-they are explicit operator choices, and Ultra is inconsistent with the current
-disabled `delegation` toolset.
-
-For a deliberately more capable one-turn response in an interactive Hermes
-session, select one of these configured aliases:
+The default reasoning effort is `medium`. Terra uses `high` and Sol uses
+`xhigh`. The operator can select a model in the current Desktop chat or use
+one of the interactive session commands below.
 
 ```text
-/model terra
-/model sol
+/model luna --session
+/model luna-oauth --session
+/model terra --session
+/model sol --session
 ```
 
-These changes apply only to the current session. Use `--global` only for a
-deliberate persistent default change. Start a new session to return to Luna.
-Do not enable `smart_model_routing`: its task-complexity policy is not verified
-for this Hermes release.
+Session selection preserves the conversation. Use `--global` only to change
+the persistent default. Do not enable `smart_model_routing` without verifying
+its behavior for the deployed Hermes release.
 
-Every completed model response carries a compact provider/model note. The
-managed provenance plugin also appends one private JSONL audit record containing
+The Desktop Remote URL gateway supports session model selection. A previous
+controlled gateway test switched Luna to Terra and retained the conversation.
+
+A response with a matching observed provider carries a compact provider/model
+note. The plugin skips attribution when it cannot match the final text to an
+API response. It appends a private JSONL audit record containing
 only timestamp, event ID, session ID, provider, model, route reason, data
 classification, platform, and outcome. It does not store prompt or response
 content.

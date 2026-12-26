@@ -108,6 +108,11 @@ argument_specs:
           - openai-codex
           - openai-api
         description: Hermes provider configured by this locked-down role.
+      hermes_agent_openai_api_key:
+        type: str
+        default: ""
+        no_log: true
+        description: Optional operator-supplied OpenAI API key for the private Hermes environment.
       hermes_agent_fallback_providers:
         type: list
         elements: dict

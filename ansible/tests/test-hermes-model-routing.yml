@@ -1,0 +1,41 @@
+---
+- name: Verify model routing in Hermes playbooks
+  hosts: localhost
+  gather_facts: false
+  vars:
+    agent_play: >-
+      {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../playbooks/hermes-agent.yml') | from_yaml) | first }}
+    piserv_hermes_agent_enabled_toolsets: "{{ agent_play.vars.piserv_hermes_agent_enabled_toolsets }}"
+    role_defaults: >-
+      {{ lookup('ansible.builtin.file', playbook_dir ~ '/../roles/hermes_agent/defaults/main.yml') | from_yaml }}
+    agent_vars: "{{ (agent_play.roles | selectattr('role', 'equalto', 'hermes_agent') | first).vars }}"
+  tasks:
+    - name: Verify the GPT-6 policy in the Hermes playbook
+      ansible.builtin.assert:
+        that:
+          - agent_play.vars.piserv_hermes_agent_enabled_toolsets == ['memory', 'skills', 'terminal', 'cronjob']
+          - item.config.hermes_agent_enabled_toolsets is search('piserv_hermes_agent_enabled_toolsets')
+          - "'cronjob' in role_defaults.hermes_agent_catalog_disabled_candidates"
+          - >-
+            'cronjob' not in (role_defaults.hermes_agent_catalog_disabled_candidates |
+             difference(agent_play.vars.piserv_hermes_agent_enabled_toolsets) | sort)
+          - item.config.hermes_agent_model == 'gpt-6-luna'
+          - item.config.hermes_agent_provider == 'openai-api'
+          - >-
+            item.config.hermes_agent_fallback_providers ==
+            [{'provider': 'openai-codex', 'model': 'gpt-6-luna'},
+             {'provider': 'openai-codex', 'model': 'gpt-6.1-terra'},
+             {'provider': 'openai-codex', 'model': 'gpt-6.2-sol'}]
+          - "item.config.hermes_agent_reasoning_overrides == {'gpt-6.1-terra': 'high', 'gpt-6.2-sol': 'xhigh'}"
+          - >-
+            item.config.hermes_agent_model_aliases ==
+            {'luna': {'provider': 'openai-api', 'model': 'gpt-6-luna'},
+             'luna-oauth': {'provider': 'openai-codex', 'model': 'gpt-6-luna'},
+             'terra': {'provider': 'openai-codex', 'model': 'gpt-6.1-terra'},
+             'sol': {'provider': 'openai-codex', 'model': 'gpt-6.2-sol'}}
+          - item.config.hermes_agent_inference_provenance_default_models == ['gpt-6-luna']
+          - item.config.hermes_agent_inference_provenance_fallback_models == ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol']
+      loop:
+        - {name: agent, config: "{{ agent_vars }}"}
+      loop_control:
+        label: "{{ item.name }}"

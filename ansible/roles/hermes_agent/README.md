@@ -35,9 +35,8 @@ This directory is prepared for later extraction into the planned
 | Privilege escalation | Required |
 | Network | HTTPS access to GitHub release metadata and Hermes and Codex artifacts |
 
-The default role policy deliberately supports only the `openai-codex` provider
-and a loopback-bound dashboard. It does not authenticate the provider or store
-account credentials.
+The role supports `openai-codex` and `openai-api` with a loopback-bound dashboard
+by default. Provider authorization is performed by the operator.
 
 ## Security Posture
 
@@ -258,8 +257,7 @@ convergence, retrieve the replacement, then return the variable to `false`.
 
 ## Provider Login
 
-The role intentionally does not create credentials. Authenticate after the
-deployment as the runtime user:
+Authenticate Codex after deployment as the runtime user:
 
 ```sh
 sudo -u hermes-agent -H env \
@@ -267,6 +265,12 @@ sudo -u hermes-agent -H env \
   CODEX_HOME=/var/lib/hermes-agent/codex \
   hermes auth add openai-codex
 ```
+
+For `openai-api`, provision `OPENAI_API_KEY` in the runtime user's private
+Hermes `.env` file, or supply `hermes_agent_openai_api_key` from an Ansible
+Vault or other protected variable source. The role preserves existing entries
+when this variable is empty and checks for a key when the API provider is the
+default. Never commit the key. API billing and ChatGPT OAuth quotas are separate.
 
 ## Backups
 

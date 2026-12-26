@@ -27,8 +27,8 @@ def observe_request(session_id, turn_id, provider, model, assistant_message, **_
                 _observations.popitem(last=False)
 
 
-def _route_reason(model: str) -> str:
-    if model in {{ hermes_agent_inference_provenance_default_models | to_json }}:
+def _route_reason(model: str, provider: str) -> str:
+    if provider == {{ hermes_agent_provider | to_json }} and model in {{ hermes_agent_inference_provenance_default_models | to_json }}:
         return "configured_default"
     if model in {{ hermes_agent_inference_provenance_fallback_models | to_json }}:
         return "fallback_or_operator_selection"
@@ -64,7 +64,7 @@ def add_provenance(response_text: str, session_id: str, model: str, platform: st
         "platform": platform or "unknown",
         "provider": provider,
         "request_id": session_id or "unavailable",
-        "route_reason": _route_reason(model),
+        "route_reason": _route_reason(model, provider),
         "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
     try:
