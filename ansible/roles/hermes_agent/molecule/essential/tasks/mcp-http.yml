@@ -92,6 +92,18 @@
     hermes_agent_mcp_http_service: hermes-mcp-fixture.service
     hermes_agent_mcp_http_launcher: /usr/local/libexec/hermes-mcp-fixture.py
 
+- name: Inspect the role-neutral messaging override
+  ansible.builtin.stat:
+    path: /etc/systemd/system/hermes-mcp-fixture.service.d/50-hermes-mcp.conf
+  register: hermes_agent_mcp_fixture_override
+
+- name: Require the root-owned messaging override
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_mcp_fixture_override.stat.exists
+      - hermes_agent_mcp_fixture_override.stat.uid == 0
+      - hermes_agent_mcp_fixture_override.stat.mode == '0644'
+
 - name: Reconcile the migrated fixture launcher again
   ansible.builtin.include_role:
     name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
