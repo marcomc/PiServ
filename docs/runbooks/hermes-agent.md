@@ -183,6 +183,17 @@ services and repeat the read-only checks. The launcher recovery restores
 its managed files; a runtime rollback also requires the matching source and
 dependency environment.
 
+The upstream PM filters `UV_LINK_MODE` from its uv subprocess. A fresh
+generation can therefore share wheel files with `home/cache/uv/archive-v0`
+and other generations. The role verifies shared files against the
+root-controlled extracted cache and atomically replaces only the selected
+copies before setting their ownership and permissions. Unrecognized hard links
+and writable cache files stop reconciliation. The empty uv `venv/.lock` is
+replaced while holding a nonblocking lock. Do not run another installer or uv
+operation against the selected environment during reconciliation. The original
+cache inodes are never changed. If reconciliation fails, preserve the failed artifacts and
+restore the matching pre-upgrade runtime before retrying.
+
 ## Home Assistant Capability Gateway
 
 The managed integration connects Hermes to Home Assistant's official MCP

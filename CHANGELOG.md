@@ -177,6 +177,9 @@ Planned minor release: 0.7.0 (provisional).
 
 ### Hermes Agent
 
+- Isolate selected PM dependency files from authenticated uv cache hard links
+  before changing ownership, preserving the cache and other generations.
+
 - Prefer OpenAI API credits for Hermes inference and fall back to ChatGPT OAuth
   on eligible failures. Configure GPT-6 session aliases and provider provenance.
 
