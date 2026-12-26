@@ -4,6 +4,8 @@ All notable changes to this role are documented here.
 
 ## [Unreleased]
 
+- Pass the runtime home variables to the messaging MCP discovery subprocess.
+
 - Scope Git safe-directory trust to the runtime version probe for the
   configured Hermes checkout.
 

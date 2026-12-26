@@ -113,6 +113,10 @@ content.
 
 ## Upgrade validation and rollback
 
+The messaging MCP discovery probe passes `HOME` and `HERMES_HOME` to the
+SDK's stdio child so the launcher selects the runtime environment. Other
+application environment variables are not forwarded by the probe.
+
 The version probe runs as the Hermes runtime identity with a process-local
 Git `safe.directory` entry for the configured checkout. This permits upstream
 version discovery in the root-owned checkout without changing Git configuration

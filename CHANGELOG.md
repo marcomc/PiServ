@@ -177,6 +177,8 @@ Planned minor release: 0.7.0 (provisional).
 
 ### Hermes Agent
 
+- Preserve the Hermes runtime home for the messaging MCP discovery subprocess.
+
 - Trust the configured root-owned Hermes checkout only for the runtime version
   probe, without changing global Git configuration.
 
