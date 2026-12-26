@@ -12,6 +12,15 @@ Planned minor release: 0.7.0 (provisional).
 - Kept Iliadbox authorization operator-owned; Ansible never stores or manages
   the API token.
 
+### Hermes Desktop
+
+- Advanced the locked Hermes revision to Desktop backend contract 6 and
+  documented the distinction between Desktop SSH and Remote URL modes.
+- Added a confirmation-gated, standalone dashboard credential-rotation
+  playbook that avoids a full Hermes convergence.
+- Allowed the immediately preceding, root-owned installer checksum only during
+  the pinned Hermes installer migration.
+
 ### put.io CLI
 
 - Added the project-local `putio_cli` Galaxy-ready role and PiServ integration
@@ -64,6 +73,34 @@ Planned minor release: 0.7.0 (provisional).
   selectors, with isolated v3 state and an interactive recovery helper.
 - Route authentication notifications through the helper and preserve the
   legacy database with a private backup before clearing a rejected auth token.
+
+### Hermes MCP SSH Access
+
+- Added a password-locked `codex-hermes-mcp` SSH principal that runs
+  only the Hermes MCP stdio server as `hermes-agent` through a root-owned
+  wrapper and exact no-argument sudoers rule.
+- Added manual-key and automatic-copy modes. Automatic copy is enabled by
+  default and converts each current `admin` public key into a restricted
+  forced-command key; manual mode creates an empty private key file once and
+  preserves subsequent operator edits.
+- Documented Codex registration, validation, and revocation for SSH-only MCP
+  access without a LAN or Tailnet MCP listener.
+- Added a distinct `codex-hermes-delegate` SSH principal and bounded stdio MCP
+  adapter that exposes `delegate_task(prompt)` and runs one Hermes agent turn
+  with its persistent identity, configured tools, and Home Assistant MCP.
+- Isolated the delegated CLI policy from the dashboard and conversations MCP;
+  the native Hermes loop receives delegation, file, memory, session search,
+  skills, terminal, todo, and configured Home Assistant MCP tools rather than
+  stateless MCP callbacks. A delegation-only config bypasses non-interactive
+  approval staging without changing dashboard or conversations policy.
+- Kept the existing `hermes-piserv` messaging bridge bound to
+  `hermes mcp serve`; delegation uses a separately named client entry without
+  adding a network listener, shell access, general sudo, or credential output.
+- Isolated the Home Assistant token in a root-supervised, fixed-target broker
+  for each delegation turn. Cancellation waits for broker cleanup, and the
+  sandbox retains `NoNewPrivileges`, `MemoryMax`, and `LimitAS`.
+- Added authenticated teardown for the dedicated endpoint while preserving
+  the conversations bridge and its SSH policy.
 
 ## [0.6.0] - 2026-10-24
 

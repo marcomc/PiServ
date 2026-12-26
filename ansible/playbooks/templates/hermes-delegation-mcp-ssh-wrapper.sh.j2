@@ -1,0 +1,121 @@
+#!/bin/sh
+# Managed by Ansible. This entry point is callable only through the restricted
+# codex-hermes-delegate SSH principal's sudoers rule.
+set -eu
+
+{% if piserv_hermes_agent_manage_home_assistant_mcp | bool %}
+# Keep the broker root-supervised and per-turn. The unprivileged adapter can
+# reach it only through this unique UNIX socket, while its sandbox retains
+# NoNewPrivileges and never receives the Home Assistant token.
+umask 0077
+broker_directory=$(/usr/bin/mktemp -d /run/hermes-delegation-mcp.XXXXXXXX)
+control_socket="${broker_directory}/control.sock"
+adapter_unit="hermes-delegation-adapter-$(/usr/bin/basename "${broker_directory}")"
+supervisor_pid=''
+
+cleanup_broker() {
+  /usr/bin/systemctl stop "${adapter_unit}" >/dev/null 2>&1 || :
+  if [ -n "${supervisor_pid}" ]; then
+    /bin/kill "${supervisor_pid}" >/dev/null 2>&1 || :
+    wait "${supervisor_pid}" || :
+  fi
+  /usr/bin/rm -f "${control_socket}"
+  /usr/bin/rmdir "${broker_directory}" 2>/dev/null || :
+}
+
+trap cleanup_broker EXIT
+trap 'exit 143' HUP INT TERM
+/usr/bin/chgrp {{ hermes_agent_group | quote }} "${broker_directory}"
+/usr/bin/chmod 2710 "${broker_directory}"
+HERMES_DELEGATION_CONTROL_SOCKET="${control_socket}" \
+  {{ piserv_hermes_delegation_mcp_python_path | quote }} \
+  {{ (piserv_hermes_delegation_mcp_broker_path | regex_replace('\\.py$', '-supervisor.py')) | quote }} &
+supervisor_pid=$!
+start_attempt=0
+while [ ! -S "${control_socket}" ]; do
+  if [ "${start_attempt}" -ge $(({{ piserv_hermes_delegation_mcp_terminate_grace_seconds }} * 10)) ]; then
+    printf '%s\n' 'Home Assistant MCP supervisor did not start.' >&2
+    exit 1
+  fi
+  /bin/sleep 0.1
+  start_attempt=$((start_attempt + 1))
+done
+
+set +e
+/usr/bin/systemd-run --quiet --wait --pipe --collect --service-type=exec \
+  --unit="${adapter_unit}" \
+  --property=User={{ hermes_agent_user | quote }} \
+  --property=Group={{ hermes_agent_group | quote }} \
+  --property=WorkingDirectory={{ (hermes_agent_home ~ '/workspace') | quote }} \
+  --setenv=HOME={{ hermes_agent_home | quote }} \
+  --setenv=HERMES_HOME={{ hermes_agent_home | quote }} \
+  --setenv=CODEX_HOME={{ hermes_agent_codex_home | quote }} \
+  --setenv=HERMES_DELEGATION_CONTROL_SOCKET="${control_socket}" \
+  --setenv=PYTHONUNBUFFERED=1 \
+  --setenv=PYTHONWARNINGS=ignore \
+  --setenv=PATH=/usr/local/bin:/usr/bin:/bin \
+  --property=TimeoutStopSec={{ piserv_hermes_delegation_mcp_terminate_grace_seconds }}s \
+  --property=KillMode=control-group \
+  --property=MemoryMax={{ piserv_hermes_delegation_mcp_memory_max_bytes }} \
+  --property=LimitAS={{ piserv_hermes_delegation_mcp_limit_as_bytes }} \
+{% if piserv_hermes_agent_manage_home_assistant_mcp | bool %}
+  --property=InaccessiblePaths={{ hermes_agent_home_assistant_mcp_token_env_file | quote }} \
+  --property=UnsetEnvironment={{ hermes_agent_home_assistant_mcp_token_env_var }} \
+{% endif %}
+  --property=NoNewPrivileges=true \
+  --property=PrivateTmp=true \
+  --property=ProtectSystem=strict \
+  --property=ProtectHome=true \
+  --property=ReadWritePaths={{ hermes_agent_home | quote }} \
+  --property={{ ('BindReadOnlyPaths=' ~ piserv_hermes_delegation_mcp_config_path ~ ':' ~ hermes_agent_home ~ '/config.yaml') | quote }} \
+  --property={{ ('BindReadOnlyPaths=/etc/hermes-agent/policies/smart-home-AGENTS.md:' ~ hermes_agent_home ~ '/workspace/AGENTS.md') | quote }} \
+  --property=ProtectKernelTunables=true \
+  --property=ProtectKernelModules=true \
+  --property=ProtectControlGroups=true \
+  --property=RestrictSUIDSGID=true \
+  --property=LockPersonality=true \
+  --property=CapabilityBoundingSet= \
+  --property='RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' \
+  --property=UMask=0077 \
+  {{ piserv_hermes_delegation_mcp_python_path | quote }} \
+  {{ piserv_hermes_delegation_mcp_adapter_path | quote }}
+adapter_status=$?
+set -e
+cleanup_broker
+trap - EXIT
+exit "${adapter_status}"
+{% else %}
+# No credential broker is installed when the Home Assistant integration is
+# disabled, so retain the ordinary isolated delegation sandbox.
+exec /usr/bin/systemd-run --quiet --wait --pipe --collect --service-type=exec \
+  --property=User={{ hermes_agent_user | quote }} \
+  --property=Group={{ hermes_agent_group | quote }} \
+  --property=WorkingDirectory={{ (hermes_agent_home ~ '/workspace') | quote }} \
+  --setenv=HOME={{ hermes_agent_home | quote }} \
+  --setenv=HERMES_HOME={{ hermes_agent_home | quote }} \
+  --setenv=CODEX_HOME={{ hermes_agent_codex_home | quote }} \
+  --setenv=PYTHONUNBUFFERED=1 \
+  --setenv=PYTHONWARNINGS=ignore \
+  --setenv=PATH=/usr/local/bin:/usr/bin:/bin \
+  --property=TimeoutStopSec={{ piserv_hermes_delegation_mcp_terminate_grace_seconds }}s \
+  --property=KillMode=control-group \
+  --property=MemoryMax={{ piserv_hermes_delegation_mcp_memory_max_bytes }} \
+  --property=LimitAS={{ piserv_hermes_delegation_mcp_limit_as_bytes }} \
+  --property=NoNewPrivileges=true \
+  --property=PrivateTmp=true \
+  --property=ProtectSystem=strict \
+  --property=ProtectHome=true \
+  --property=ReadWritePaths={{ hermes_agent_home | quote }} \
+  --property={{ ('BindReadOnlyPaths=' ~ piserv_hermes_delegation_mcp_config_path ~ ':' ~ hermes_agent_home ~ '/config.yaml') | quote }} \
+  --property={{ ('BindReadOnlyPaths=/etc/hermes-agent/policies/smart-home-AGENTS.md:' ~ hermes_agent_home ~ '/workspace/AGENTS.md') | quote }} \
+  --property=ProtectKernelTunables=true \
+  --property=ProtectKernelModules=true \
+  --property=ProtectControlGroups=true \
+  --property=RestrictSUIDSGID=true \
+  --property=LockPersonality=true \
+  --property=CapabilityBoundingSet= \
+  --property='RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' \
+  --property=UMask=0077 \
+  {{ piserv_hermes_delegation_mcp_python_path | quote }} \
+  {{ piserv_hermes_delegation_mcp_adapter_path | quote }}
+{% endif %}
