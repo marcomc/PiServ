@@ -1,0 +1,130 @@
+---
+- name: Validate messaging MCP discovery as the runtime identity
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/systemd-run
+      - --quiet
+      - --wait
+      - --pipe
+      - --service-type=exec
+      - "--uid={{ hermes_agent_user }}"
+      - "--gid={{ hermes_agent_group }}"
+      - "--setenv=HOME={{ hermes_agent_home }}"
+      - "--setenv=HERMES_HOME={{ hermes_agent_home }}"
+      - --
+      - "{{ hermes_agent_runtime_venv }}/bin/python"
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'probe-mcp.py') }}"
+      - bridge
+      - "{{ hermes_agent_binary_path }}"
+  become: true
+  register: hermes_agent_bridge_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+  when:
+    - hermes_agent_runtime_user_available
+    - hermes_agent_manage_mcp_serve | bool
+    - hermes_agent_effective_version is version(hermes_agent_mcp_serve_min_version, '>=')
+    - not ansible_check_mode
+
+- name: Require messaging MCP discovery
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_bridge_probe.rc == 0
+      - "'MCP discovery succeeded:' in hermes_agent_bridge_probe.stdout"
+    fail_msg: Messaging MCP discovery failed under the runtime identity.
+  when:
+    - hermes_agent_bridge_probe is not skipped
+    - not ansible_check_mode
+
+- name: Validate Home Assistant MCP discovery as the runtime identity
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/systemd-run
+      - --quiet
+      - --wait
+      - --pipe
+      - --service-type=exec
+      - "--uid={{ hermes_agent_user }}"
+      - "--gid={{ hermes_agent_group }}"
+      - "--property=EnvironmentFile={{ hermes_agent_home_assistant_mcp_token_env_file }}"
+      - --
+      - "{{ hermes_agent_runtime_venv }}/bin/python"
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'probe-mcp.py') }}"
+      - http
+      - "{{ hermes_agent_home_assistant_mcp_url }}"
+      - "{{ hermes_agent_home_assistant_mcp_token_env_var }}"
+  become: true
+  register: hermes_agent_ha_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+  when:
+    - hermes_agent_runtime_user_available
+    - hermes_agent_manage_home_assistant_mcp | bool
+    - hermes_agent_effective_version is version(hermes_agent_mcp_serve_min_version, '>=')
+    - not ansible_check_mode
+
+- name: Require Home Assistant MCP discovery
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_ha_probe.rc == 0
+      - "'MCP discovery succeeded:' in hermes_agent_ha_probe.stdout"
+    fail_msg: Home Assistant MCP discovery failed under the runtime identity.
+  when:
+    - hermes_agent_ha_probe is not skipped
+    - not ansible_check_mode
+
+- name: Probe Home Assistant through the Hermes MCP client
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/systemd-run
+      - --quiet
+      - --wait
+      - --pipe
+      - --service-type=exec
+      - "--uid={{ hermes_agent_user }}"
+      - "--gid={{ hermes_agent_group }}"
+      - "--property=EnvironmentFile={{ hermes_agent_home_assistant_mcp_token_env_file }}"
+      - >-
+        --property=BindReadOnlyPaths={{ hermes_agent_managed_config_path
+        }}:{{ hermes_agent_home }}/config.yaml
+      - "--setenv=HOME={{ hermes_agent_home }}"
+      - "--setenv=HERMES_HOME={{ hermes_agent_home }}"
+      - --
+      - "{{ hermes_agent_binary_path }}"
+      - mcp
+      - get
+      - "{{ hermes_agent_home_assistant_mcp_name }}"
+      - --probe
+      - --json
+  become: true
+  register: hermes_agent_client_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+  when:
+    - hermes_agent_runtime_user_available
+    - hermes_agent_manage_home_assistant_mcp | bool
+    - hermes_agent_effective_version is version(hermes_agent_mcp_serve_min_version, '>=')
+    - not ansible_check_mode
+
+- name: Evaluate the Hermes MCP client result
+  ansible.builtin.set_fact:
+    hermes_agent_client_connected: >-
+      {{ hermes_agent_client_probe.rc == 0 and
+         (hermes_agent_client_probe.stdout | from_json).probe.ok | default(false) and
+         ((hermes_agent_client_probe.stdout | from_json).probe.tools | length > 0) }}
+  no_log: true
+  when: hermes_agent_client_probe is not skipped and not ansible_check_mode
+
+- name: Require discovery through the Hermes MCP client
+  ansible.builtin.assert:
+    that: hermes_agent_client_connected | bool
+    fail_msg: Hermes could not discover Home Assistant tools using its configured MCP client.
+  when: hermes_agent_client_probe is not skipped and not ansible_check_mode

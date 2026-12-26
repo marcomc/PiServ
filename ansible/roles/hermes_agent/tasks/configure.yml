@@ -401,7 +401,7 @@
 - name: Generate Hermes dashboard authentication material
   ansible.builtin.command:
     argv:
-      - "{{ hermes_agent_install_dir }}/venv/bin/python"
+      - "{{ hermes_agent_runtime_venv }}/bin/python"
       - -c
       - |
         import json

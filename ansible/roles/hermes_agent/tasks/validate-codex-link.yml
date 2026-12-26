@@ -119,6 +119,7 @@
       - "{{ hermes_agent_codex_link_managed_state_file }}"
       - "{{ hermes_agent_binary_path }}"
       - "{{ hermes_agent_installer_path }}"
+      - "{{ hermes_agent_installer_path }}.managed.yml"
       - "{{ hermes_agent_installer_path }}.inference-provenance.yml"
       - "{{ hermes_agent_venv_state_file }}"
       - "{{ hermes_agent_dashboard_basic_auth_state_file }}"
@@ -157,7 +158,7 @@
         }}.hermes-agent-staging.intent.yml
       - >-
         {{ hermes_agent_download_cache_dir }}/codex-{{
-        hermes_agent_codex_version }}-aarch64-linux.tar.gz
+        hermes_agent_effective_codex_version }}-aarch64-linux.tar.gz
       - "{{ hermes_agent_codex_install_dir }}/codex"
       - "{{ hermes_agent_codex_install_dir }}/.hermes-agent-managed.yml"
 

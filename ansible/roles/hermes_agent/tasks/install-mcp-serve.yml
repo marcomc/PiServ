@@ -1,0 +1,138 @@
+---
+# Resolve once, then download every file from the same immutable revision.
+- name: Resolve the latest official messaging plugin revision
+  ansible.builtin.command:
+    argv:
+      - git
+      - ls-remote
+      - https://github.com/NousResearch/hermes-official-plugins.git
+      - HEAD
+  delegate_to: localhost
+  become: false
+  register: hermes_agent_mcp_plugin_head
+  changed_when: false
+  check_mode: false
+  when: hermes_agent_mcp_plugin_revision == 'latest'
+
+- name: Select and validate the messaging plugin revision
+  ansible.builtin.set_fact:
+    hermes_agent_mcp_plugin_effective_revision: >-
+      {{ (hermes_agent_mcp_plugin_head.stdout.split()[0])
+         if hermes_agent_mcp_plugin_revision == 'latest'
+         else hermes_agent_mcp_plugin_revision }}
+
+- name: Require an immutable messaging plugin revision
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_mcp_plugin_effective_revision is match('^[a-f0-9]{40}$')
+      - >-
+        hermes_agent_mcp_plugin_files | sort ==
+        ['__init__.py', 'bridge.py', 'cli.py', 'hermes_tools.py', 'plugin.yaml'] | sort
+
+- name: Read official plugin files from the selected revision
+  ansible.builtin.uri:
+    url: >-
+      https://raw.githubusercontent.com/NousResearch/hermes-official-plugins/{{ hermes_agent_mcp_plugin_effective_revision }}/mcp-serve/{{ item }}
+    return_content: true
+  loop: "{{ hermes_agent_mcp_plugin_files }}"
+  delegate_to: localhost
+  become: false
+  register: hermes_agent_mcp_plugin_content
+  changed_when: false
+  check_mode: false
+
+- name: Require nonempty official messaging plugin files
+  ansible.builtin.assert:
+    that:
+      - item.content | length > 0
+  loop: "{{ hermes_agent_mcp_plugin_content.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Inspect bundled plugin directory
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_install_dir }}/plugins"
+    follow: false
+  register: hermes_agent_bundled_plugins
+
+- name: Require a root-owned bundled plugin directory
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_bundled_plugins.stat.isdir | default(false)
+      - not (hermes_agent_bundled_plugins.stat.islnk | default(false))
+      - hermes_agent_bundled_plugins.stat.uid == 0
+      - not (hermes_agent_bundled_plugins.stat.wgrp | default(false))
+      - not (hermes_agent_bundled_plugins.stat.woth | default(false))
+
+- name: Inspect messaging plugin destination
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_install_dir }}/plugins/mcp-serve"
+    follow: false
+  register: hermes_agent_mcp_plugin_dir
+
+- name: Reject unsafe messaging plugin destination
+  ansible.builtin.assert:
+    that:
+      - >-
+        not hermes_agent_mcp_plugin_dir.stat.exists or
+        (hermes_agent_mcp_plugin_dir.stat.isdir and
+         not hermes_agent_mcp_plugin_dir.stat.islnk and
+         hermes_agent_mcp_plugin_dir.stat.uid == 0 and
+         not (hermes_agent_mcp_plugin_dir.stat.wgrp | default(false)) and
+         not (hermes_agent_mcp_plugin_dir.stat.woth | default(false)))
+
+- name: Inspect existing messaging plugin files
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_install_dir }}/plugins/mcp-serve/{{ item }}"
+    follow: false
+  loop: "{{ hermes_agent_mcp_plugin_files }}"
+  register: hermes_agent_mcp_plugin_file_states
+
+- name: Reject unsafe messaging plugin files
+  ansible.builtin.assert:
+    that:
+      - >-
+        not item.stat.exists or
+        (item.stat.isreg and not item.stat.islnk and item.stat.uid == 0 and
+         not (item.stat.wgrp | default(false)) and not (item.stat.woth | default(false)))
+  loop: "{{ hermes_agent_mcp_plugin_file_states.results }}"
+
+- name: Save existing messaging plugin files for migration recovery
+  ansible.builtin.slurp:
+    src: "{{ hermes_agent_install_dir }}/plugins/mcp-serve/{{ item.item }}"
+  loop: "{{ hermes_agent_mcp_plugin_file_states.results }}"
+  when: item.stat.exists
+  register: hermes_agent_mcp_plugin_backups
+  no_log: true
+
+- name: Create root-owned messaging plugin directory
+  ansible.builtin.file:
+    path: "{{ hermes_agent_install_dir }}/plugins/mcp-serve"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install verified official messaging plugin files
+  block:
+    - name: Download the official messaging plugin files
+      ansible.builtin.get_url:
+        url: >-
+          https://raw.githubusercontent.com/NousResearch/hermes-official-plugins/{{ hermes_agent_mcp_plugin_effective_revision }}/mcp-serve/{{ item.item }}
+        dest: "{{ hermes_agent_install_dir }}/plugins/mcp-serve/{{ item.item }}"
+        checksum: "sha256:{{ item.content | hash('sha256') }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ hermes_agent_mcp_plugin_content.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      register: hermes_agent_mcp_plugin_download
+      when: not ansible_check_mode or hermes_agent_mcp_plugin_dir.stat.exists
+  rescue:
+    - name: Restore the previous messaging plugin
+      ansible.builtin.import_tasks: restore-mcp-plugin.yml
+
+    - name: Report the failed plugin installation
+      ansible.builtin.fail:
+        msg: Messaging plugin installation failed. Prior files were restored.

@@ -1,0 +1,187 @@
+---
+- name: Install Python virtual environment support for the MCP fixture
+  ansible.builtin.apt:
+    name: python3-venv
+    state: present
+    update_cache: true
+
+- name: Create the isolated MCP fixture environment
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -m
+      - venv
+      - /opt/hermes-mcp-fixture-venv
+  args:
+    creates: /opt/hermes-mcp-fixture-venv/bin/python
+
+- name: Install the supported MCP SDK in the fixture environment
+  ansible.builtin.pip:
+    executable: /opt/hermes-mcp-fixture-venv/bin/pip
+    name:
+      - mcp
+      - httpx2
+
+- name: Install the official plugin for the HTTP fixture
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: install-mcp-serve.yml
+
+- name: Reconcile the official plugin a second time
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: install-mcp-serve.yml
+
+- name: Require the second plugin installation to be unchanged
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_mcp_plugin_download is not changed
+
+- name: Create the legacy launcher directory in the fixture
+  ansible.builtin.file:
+    path: /usr/local/libexec/hermes-agent
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the legacy launcher fixture
+  ansible.builtin.copy:
+    content: |
+      import time
+      time.sleep(3600)
+    dest: /usr/local/libexec/hermes-agent/hermes-mcp-http-server.py
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the legacy service fixture
+  ansible.builtin.copy:
+    content: |
+      [Service]
+      User=hermes-agent
+      Group=hermes-agent
+      Environment=HOME=/var/lib/hermes-agent
+      Environment=HERMES_HOME=/var/lib/hermes-agent
+      Environment=FASTMCP_HOST=127.0.0.1
+      Environment=FASTMCP_PORT=8765
+      Environment=FASTMCP_LOG_LEVEL=WARNING
+      Environment=FASTMCP_STATELESS_HTTP=true
+      ExecStart=/usr/bin/python3 /usr/local/libexec/hermes-agent/hermes-mcp-http-server.py
+    dest: /etc/systemd/system/hermes-mcp-fixture.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Start the legacy service fixture
+  ansible.builtin.systemd:
+    name: hermes-mcp-fixture.service
+    daemon_reload: true
+    state: started
+
+- name: Migrate the fixture launcher and verify HTTP discovery
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: configure-mcp-http.yml
+  vars: &mcp_fixture_vars
+    hermes_agent_runtime_venv: /opt/hermes-mcp-fixture-venv
+    hermes_agent_mcp_http_service: hermes-mcp-fixture.service
+    hermes_agent_mcp_http_launcher: /usr/local/libexec/hermes-mcp-fixture.py
+
+- name: Reconcile the migrated fixture launcher again
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: configure-mcp-http.yml
+  vars: *mcp_fixture_vars
+
+- name: Require unchanged launcher and service override on the second run
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_mcp_launcher_render is not changed
+      - hermes_agent_mcp_override is not changed
+      - hermes_agent_mcp_service_start is not changed
+
+- name: Simulate drift in the installed plugin alone
+  ansible.builtin.lineinfile:
+    path: "{{ hermes_agent_install_dir | default('/usr/local/lib/hermes-agent') }}/plugins/mcp-serve/bridge.py"
+    line: "# MCP fixture drift"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Restore the verified plugin without changing the launcher
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: install-mcp-serve.yml
+
+- name: Reload the messaging process after a plugin-only change
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: configure-mcp-http.yml
+  vars: *mcp_fixture_vars
+
+- name: Require a restart for a plugin-only change
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_mcp_plugin_download is changed
+      - hermes_agent_mcp_launcher_render is not changed
+      - hermes_agent_mcp_override is not changed
+      - hermes_agent_mcp_service_start is changed
+
+- name: Simulate an interrupted deployment with an older process generation
+  ansible.builtin.copy:
+    content: |
+      # Managed by marcomc.hermes_agent
+      plugin=previous
+    dest: /usr/local/libexec/hermes-mcp-fixture.py.state
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Reconcile the process after the interrupted deployment
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: configure-mcp-http.yml
+  vars: *mcp_fixture_vars
+
+- name: Require restart when the recorded process generation differs
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_mcp_launcher_render is not changed
+      - hermes_agent_mcp_override is not changed
+      - hermes_agent_mcp_service_start is changed
+
+- name: Snapshot the converged plugin before exercising rollback
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: install-mcp-serve.yml
+
+- name: Exercise restoration after a failed launcher migration
+  block:
+    - name: Attempt a launcher with a missing interpreter
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: configure-mcp-http.yml
+      vars:
+        <<: *mcp_fixture_vars
+        hermes_agent_runtime_venv: /opt/hermes-mcp-missing-venv
+
+    - name: Reject an unexpectedly successful broken launcher
+      ansible.builtin.fail:
+        msg: The missing interpreter unexpectedly started.
+  rescue:
+    - name: Require failure from the migration recovery
+      ansible.builtin.assert:
+        that:
+          - ansible_failed_task.name == 'Report failed messaging migration'
+
+    - name: Verify the restored messaging endpoint
+      ansible.builtin.command:
+        argv:
+          - /opt/hermes-mcp-fixture-venv/bin/python
+          - -c
+          - "{{ lookup('ansible.builtin.file', lookup('env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/files/probe-mcp.py') }}"
+          - bridge-http
+          - http://127.0.0.1:8765/mcp
+      become_user: hermes-agent
+      changed_when: false

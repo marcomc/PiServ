@@ -1,0 +1,67 @@
+---
+- name: Validate explicitly pinned local runtime inputs
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_local_model_runtime_version is match('^b[0-9]+$')
+      - hermes_agent_local_model_runtime_archive_checksum is match('^sha256:[a-f0-9]{64}$')
+  when: hermes_agent_local_model_runtime_version != 'latest'
+
+- name: Read the published llama.cpp releases
+  ansible.builtin.uri:
+    url: https://github.com/ggml-org/llama.cpp/releases
+    return_content: true
+  delegate_to: localhost
+  become: false
+  register: hermes_agent_local_runtime_release
+  changed_when: false
+  check_mode: false
+  when: hermes_agent_local_model_runtime_version == 'latest'
+
+- name: Select the first published llama.cpp build
+  ansible.builtin.set_fact:
+    hermes_agent_local_runtime_tags: >-
+      {{ hermes_agent_local_runtime_release.content |
+         regex_findall('href="/ggml-org/llama[.]cpp/releases/tag/(b[0-9]+)"') | unique | list }}
+  when: hermes_agent_local_model_runtime_version == 'latest'
+
+- name: Require a supported llama.cpp release tag
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_local_runtime_tags | length > 0
+    fail_msg: The latest llama.cpp release does not provide a supported build tag.
+  when: hermes_agent_local_model_runtime_version == 'latest'
+
+- name: Read the llama.cpp release asset metadata
+  ansible.builtin.uri:
+    url: >-
+      https://github.com/ggml-org/llama.cpp/releases/expanded_assets/{{ hermes_agent_local_runtime_tags[0] }}
+    return_content: true
+  delegate_to: localhost
+  become: false
+  register: hermes_agent_local_runtime_assets
+  changed_when: false
+  check_mode: false
+  when: hermes_agent_local_model_runtime_version == 'latest'
+
+- name: Identify the Ubuntu ARM64 runtime digest
+  ansible.builtin.set_fact:
+    hermes_agent_local_runtime_digests: >-
+      {{ hermes_agent_local_runtime_assets.content | regex_findall(
+         'aria-label="Copy to clipboard digest for llama-' ~
+         hermes_agent_local_runtime_tags[0] ~
+         '-bin-ubuntu-arm64[.]tar[.]gz"[^>]*value="(sha256:[a-f0-9]{64})"') }}
+  when: hermes_agent_local_model_runtime_version == 'latest'
+
+- name: Require one authenticated Ubuntu ARM64 runtime digest
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_local_runtime_digests | length == 1
+    fail_msg: The latest llama.cpp release lacks a verified Ubuntu ARM64 archive.
+  when: hermes_agent_local_model_runtime_version == 'latest'
+
+- name: Freeze the resolved llama.cpp release inputs
+  ansible.builtin.set_fact:
+    hermes_agent_resolved_local_model_runtime_version: >-
+      {{ hermes_agent_local_runtime_tags[0] }}
+    hermes_agent_resolved_local_model_runtime_checksum: "{{ hermes_agent_local_runtime_digests[0] }}"
+  when: hermes_agent_local_model_runtime_version == 'latest'

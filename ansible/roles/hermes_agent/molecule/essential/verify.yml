@@ -2,6 +2,13 @@
 - name: Verify essential Hermes Agent capabilities
   hosts: all
   become: true
+  vars:
+    hermes_agent_manage_mcp_serve: false
+  pre_tasks:
+    - name: Read synthetic fixture version
+      ansible.builtin.slurp:
+        src: /usr/local/src/hermes-agent-fixture/version
+      register: hermes_agent_fixture_version
   tasks:
     - name: Read managed service states
       ansible.builtin.command:
@@ -59,7 +66,7 @@
         - /var/lib/hermes-agent/plugins/inference-provenance/__init__.py
         - /usr/local/libexec/hermes-agent-installer.inference-provenance.yml
         - /usr/local/lib/hermes-agent/.hermes-venv-managed.yml
-        - /usr/local/lib/codex/0.145.0/.hermes-agent-managed.yml
+        - /usr/local/lib/codex/{{ hermes_agent_fixture_version.content | b64decode | trim }}/.hermes-agent-managed.yml
         - /etc/systemd/system/hermes-agent-dashboard.service
         - /etc/systemd/system/hermes-agent-backup.timer
       register: hermes_agent_essential_artifacts
@@ -81,10 +88,10 @@
           - hermes_agent_essential_backup_archives.matched | int == 1
           - >-
             hermes_agent_essential_cli_versions.results[0].stdout | trim ==
-            'Hermes Agent v0.20.0'
+            ('Hermes Agent v' ~ (hermes_agent_fixture_version.content | b64decode | trim))
           - >-
             hermes_agent_essential_cli_versions.results[1].stdout | trim ==
-            'codex-cli 0.145.0'
+            ('codex-cli ' ~ (hermes_agent_fixture_version.content | b64decode | trim))
           - >-
             hermes_agent_essential_artifacts.results |
             rejectattr('stat.exists') | list | length == 0
@@ -170,3 +177,9 @@
 
     - name: Verify essential fail-before-mutation boundaries
       ansible.builtin.include_tasks: tasks/preflight-safety.yml
+
+    - name: Verify the messaging launcher migration and convergence
+      ansible.builtin.include_tasks: tasks/mcp-http.yml
+
+    - name: Verify PM runtime ownership and convergence
+      ansible.builtin.include_tasks: tasks/pm-ownership.yml

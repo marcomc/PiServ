@@ -1,0 +1,255 @@
+---
+- name: Validate loopback messaging service settings
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_mcp_http_service is match('^[A-Za-z0-9][A-Za-z0-9_.@-]*[.]service$')
+      - hermes_agent_mcp_http_port | string is match('^[0-9]+$')
+      - hermes_agent_mcp_http_port | int >= 1024
+      - hermes_agent_mcp_http_port | int <= 65535
+      - hermes_agent_mcp_http_launcher is match('^/[A-Za-z0-9_./-]+$')
+      - hermes_agent_runtime_venv is match('^/[A-Za-z0-9_./-]+$')
+
+- name: Authenticate messaging launcher parent directories
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import os, pathlib, stat, sys
+        path = pathlib.Path(sys.argv[1]).parent
+        if not path.is_absolute() or ".." in path.parts:
+            raise SystemExit("Invalid launcher parent")
+        for parent in (*reversed(path.parents), path):
+            info = parent.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 0
+                    or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
+                raise SystemExit(f"Unsafe launcher parent: {parent}")
+      - "{{ hermes_agent_mcp_http_launcher }}"
+  changed_when: false
+  check_mode: false
+
+- name: Inspect the existing messaging service
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - "{{ hermes_agent_mcp_http_service }}"
+      - --property=LoadState,User,Group,Environment,ExecStart
+  register: hermes_agent_mcp_service_state
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Determine whether the messaging service already exists
+  ansible.builtin.set_fact:
+    hermes_agent_mcp_service_exists: >-
+      {{ 'LoadState=loaded' in hermes_agent_mcp_service_state.stdout }}
+
+- name: Require a recognized messaging service before migration
+  ansible.builtin.assert:
+    that:
+      - >-
+        not hermes_agent_mcp_service_exists or
+        (('User=' ~ hermes_agent_user) in hermes_agent_mcp_service_state.stdout_lines and
+         ('Group=' ~ hermes_agent_group) in hermes_agent_mcp_service_state.stdout_lines and
+         'FASTMCP_HOST=127.0.0.1' in hermes_agent_mcp_service_state.stdout and
+         ('FASTMCP_PORT=' ~ hermes_agent_mcp_http_port | string) in hermes_agent_mcp_service_state.stdout and
+         'FASTMCP_STATELESS_HTTP=true' in hermes_agent_mcp_service_state.stdout and
+         (hermes_agent_mcp_http_launcher in hermes_agent_mcp_service_state.stdout or
+          '/usr/local/libexec/hermes-agent/hermes-mcp-http-server.py' in hermes_agent_mcp_service_state.stdout))
+    fail_msg: Existing messaging service does not match the supported launcher and loopback policy.
+  no_log: true
+
+- name: Inspect managed messaging artifacts
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - "{{ hermes_agent_mcp_http_launcher }}"
+    - "{{ hermes_agent_mcp_http_launcher }}.state"
+    - "/etc/systemd/system/{{ hermes_agent_mcp_http_service }}.d"
+    - "/etc/systemd/system/{{ hermes_agent_mcp_http_service }}.d/50-piserv-mcp.conf"
+    - "/etc/systemd/system/{{ hermes_agent_mcp_http_service }}"
+  register: hermes_agent_mcp_artifacts
+
+- name: Reject unsafe messaging artifact paths
+  ansible.builtin.assert:
+    that:
+      - >-
+        not item.stat.exists or
+        (not item.stat.islnk and item.stat.uid == 0 and
+         not (item.stat.wgrp | default(false)) and
+         not (item.stat.woth | default(false)) and
+         (item.stat.isdir if item.item.endswith('.d') else
+          (item.stat.isreg and item.stat.nlink == 1)))
+  loop: "{{ hermes_agent_mcp_artifacts.results }}"
+
+- name: Read existing managed messaging files
+  ansible.builtin.slurp:
+    src: "{{ item.item }}"
+  loop: "{{ hermes_agent_mcp_artifacts.results }}"
+  when:
+    - item.stat.exists
+    - not item.item.endswith('.d')
+    - item.item != '/etc/systemd/system/' ~ hermes_agent_mcp_http_service or not hermes_agent_mcp_service_exists
+  register: hermes_agent_mcp_backups
+  no_log: true
+
+- name: Require ownership markers before replacing messaging files
+  ansible.builtin.assert:
+    that:
+      - "'Managed by marcomc.hermes_agent' in (item.content | b64decode)"
+  loop: "{{ hermes_agent_mcp_backups.results }}"
+  when: item.content is defined
+  no_log: true
+
+- name: Determine the messaging process generation
+  ansible.builtin.set_fact:
+    hermes_agent_mcp_process_state: |
+      # Managed by marcomc.hermes_agent
+      plugin={{ hermes_agent_mcp_plugin_effective_revision }}
+      runtime={{ hermes_agent_runtime_venv }}
+      launcher={{ lookup('ansible.builtin.template', 'hermes-mcp-http.py.j2') | hash('sha256') }}
+      override={{ lookup('ansible.builtin.template', 'hermes-mcp-http-override.conf.j2') | hash('sha256') }}
+    hermes_agent_mcp_previous_state: >-
+      {{
+        (hermes_agent_mcp_backups.results |
+         selectattr('item.item', 'equalto', hermes_agent_mcp_http_launcher ~ '.state') |
+         selectattr('content', 'defined') | map(attribute='content') | first | default('') | b64decode)
+      }}
+
+- name: Publish and verify the messaging launcher
+  block:
+    - name: Render the root-owned messaging launcher
+      ansible.builtin.template:
+        src: hermes-mcp-http.py.j2
+        dest: "{{ hermes_agent_mcp_http_launcher }}"
+        owner: root
+        group: root
+        mode: "0644"
+      register: hermes_agent_mcp_launcher_render
+
+    - name: Create the messaging service override directory
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ hermes_agent_mcp_http_service }}.d"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Override the existing messaging launcher
+      ansible.builtin.template:
+        src: hermes-mcp-http-override.conf.j2
+        dest: "/etc/systemd/system/{{ hermes_agent_mcp_http_service }}.d/50-piserv-mcp.conf"
+        owner: root
+        group: root
+        mode: "0644"
+      register: hermes_agent_mcp_override
+
+    - name: Create the messaging service on a fresh host
+      ansible.builtin.template:
+        src: hermes-mcp-http.service.j2
+        dest: "/etc/systemd/system/{{ hermes_agent_mcp_http_service }}"
+        owner: root
+        group: root
+        mode: "0644"
+      register: hermes_agent_mcp_unit
+      when: not hermes_agent_mcp_service_exists
+
+    - name: Start the messaging service with the selected launcher
+      ansible.builtin.systemd:
+        name: "{{ hermes_agent_mcp_http_service }}"
+        daemon_reload: >-
+          {{ hermes_agent_mcp_override is changed or hermes_agent_mcp_unit is changed }}
+        state: >-
+          {{ 'restarted' if
+             (hermes_agent_mcp_launcher_render is changed or
+              hermes_agent_mcp_plugin_download is changed or
+              hermes_agent_mcp_previous_state != hermes_agent_mcp_process_state or
+              hermes_agent_mcp_override is changed or hermes_agent_mcp_unit is changed)
+             else 'started' }}
+      register: hermes_agent_mcp_service_start
+
+    - name: Verify the loopback messaging catalog under the runtime identity
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/systemd-run
+          - --quiet
+          - --wait
+          - --pipe
+          - "--uid={{ hermes_agent_user }}"
+          - "--gid={{ hermes_agent_group }}"
+          - --
+          - "{{ hermes_agent_runtime_venv }}/bin/python"
+          - -c
+          - "{{ lookup('ansible.builtin.file', 'probe-mcp.py') }}"
+          - bridge-http
+          - "http://127.0.0.1:{{ hermes_agent_mcp_http_port }}/mcp"
+      register: hermes_agent_mcp_http_probe
+      changed_when: false
+      retries: 5
+      delay: 2
+      until: hermes_agent_mcp_http_probe.rc == 0
+
+    - name: Enable the verified messaging service
+      ansible.builtin.systemd:
+        name: "{{ hermes_agent_mcp_http_service }}"
+        enabled: true
+
+    - name: Record the verified messaging process generation
+      ansible.builtin.copy:
+        content: "{{ hermes_agent_mcp_process_state }}"
+        dest: "{{ hermes_agent_mcp_http_launcher }}.state"
+        owner: root
+        group: root
+        mode: "0644"
+  rescue:
+    - name: Stop a newly created messaging service before removing its unit
+      ansible.builtin.systemd:
+        name: "{{ hermes_agent_mcp_http_service }}"
+        state: stopped
+        enabled: false
+      when: not hermes_agent_mcp_service_exists
+      failed_when: false
+
+    - name: Restore prior managed messaging files
+      ansible.builtin.copy:
+        content: "{{ item.content | b64decode }}"
+        dest: "{{ item.item.item }}"
+        owner: root
+        group: root
+        mode: "{{ item.item.stat.mode }}"
+      loop: "{{ hermes_agent_mcp_backups.results }}"
+      when: item.content is defined
+      no_log: true
+
+    - name: Remove newly created messaging files
+      ansible.builtin.file:
+        path: "{{ item.item }}"
+        state: absent
+      loop: "{{ hermes_agent_mcp_artifacts.results }}"
+      when:
+        - not item.stat.exists
+        - not item.item.endswith('.d')
+        - item.item != '/etc/systemd/system/' ~ hermes_agent_mcp_http_service or not hermes_agent_mcp_service_exists
+
+    - name: Restore the previous messaging plugin before restarting
+      ansible.builtin.import_tasks: restore-mcp-plugin.yml
+      when:
+        - hermes_agent_mcp_plugin_backups is defined
+        - hermes_agent_mcp_plugin_download is changed
+
+    - name: Reload systemd after restoring messaging files
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Restart the original messaging service after restoring its launcher
+      ansible.builtin.systemd:
+        name: "{{ hermes_agent_mcp_http_service }}"
+        state: restarted
+      when: hermes_agent_mcp_service_exists
+
+    - name: Report failed messaging migration
+      ansible.builtin.fail:
+        msg: Messaging migration failed. Prior managed files were restored. Review the service before retrying.

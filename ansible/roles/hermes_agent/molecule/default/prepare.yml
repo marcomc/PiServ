@@ -95,6 +95,14 @@
         group: root
         mode: "0644"
 
+    - name: Record synthetic fixture version from its source revision
+      ansible.builtin.copy:
+        content: "1.0.{{ hermes_agent_fixture_revision.stdout[0:6] | int(base=16) }}\n"
+        dest: /usr/local/src/hermes-agent-fixture/version
+        owner: root
+        group: root
+        mode: "0644"
+
     - name: Install mock Hermes installer
       ansible.builtin.copy:
         src: ../resources/hermes-agent-installer

@@ -6,6 +6,7 @@
 - [Current State](#current-state)
 - [Planned Inference Routing](#planned-inference-routing)
 - [Model Selection and Escalation](#model-selection-and-escalation)
+- [Upgrade validation and rollback](#upgrade-validation-and-rollback)
 - [Home Assistant Capability Gateway](#home-assistant-capability-gateway)
 - [Configure the Home Assistant Token](#configure-the-home-assistant-token)
 - [Local Model Benchmarks](#local-model-benchmarks)
@@ -29,10 +30,10 @@ Live state observed on 2026-07-31:
 
 | Item | State |
 | --- | --- |
-| Hermes | `0.20.0`, upstream release `v2026.8.3` commit `3c27eb6234bf91b8ceee9e9071591b31e9b148cb` |
+| Hermes target | Latest stable GitHub release, resolved on each deployment |
 | Runtime identity | `hermes-agent`, system account with no login shell |
 | Persistent data | `/var/lib/hermes-agent`, mode `0700` |
-| Codex CLI | `0.145.0`, official ARM64 archive with SHA-256 verification |
+| Codex CLI | Latest stable release, official ARM64 archive with SHA-256 verification |
 | Provider | `openai-codex`, authenticated through ChatGPT device authorization |
 | Enabled toolsets | `memory`, `skills`, `terminal` |
 | Write gates | Memory and skill writes require approval; smart-home writes follow the managed activity policy |
@@ -51,7 +52,7 @@ On 2026-07-31, Hermes returned a minimal authenticated `openai-codex` response
 in 10 seconds. The direct Codex CLI returned an equivalent read-only response
 in 22 seconds without an API key.
 
-The pinned upstream revision contains a tracked, process-specific
+The inspected upstream revision contained a tracked, process-specific
 `.lazy-refresh-incomplete` marker. The role removes it after installation so
 the unprivileged runtime does not attempt package repair on every command.
 
@@ -108,6 +109,71 @@ managed provenance plugin also appends one private JSONL audit record containing
 only timestamp, event ID, session ID, provider, model, route reason, data
 classification, platform, and outcome. It does not store prompt or response
 content.
+
+## Upgrade validation and rollback
+
+On 2026-12-26, the v1.1.1 upgrade was attempted and rolled back. The
+release resolver initially hit the unauthenticated GitHub API rate limit.
+The revised resolver uses the public release redirect and Git tag lookup.
+The subsequent installation reached v1.1.1, but the existing messaging MCP
+service could not import `mcp_serve`. The gateway also reported an incompatible
+MCP client argument. Runtime state ownership and the tool catalog required
+changes during the attempt.
+
+The rollback restored revision `222465d84709379b65173b0283a6eea87516acfa`
+and CLI version 0.20.0. The gateway, dashboard, messaging MCP and WebUI
+services were active after restoration. The private backup and failed upgrade
+artifacts are under `/root/hermes-release-upgrade-7d2SvFRw`.
+
+The read-only inspection through `admin@piserv.home.arpa` confirmed the
+restored revision and version. The active messaging service uses
+`/usr/local/libexec/hermes-agent/hermes-mcp-http-server.py`, which imports
+`mcp_serve`. Home Assistant discovery returned 21 tools.
+
+The role resolves the official messaging plugin repository HEAD on each
+deployment, or uses an explicitly configured commit. It retrieves each file
+from the selected commit and verifies its SHA-256 on the target. The plugin
+is installed in the root-owned Hermes checkout. The managed config enables it
+without the optional tools surface.
+
+The role migrates the recognized loopback HTTP launcher with a systemd
+override, preserving the existing environment and port. It verifies the
+messaging tool catalog through HTTP under the runtime identity and restores
+the prior managed files if migration fails. A fresh host receives a loopback
+service. The Home Assistant checks use the SDK and Hermes client without
+calling any tools.
+
+The default resolves the latest stable release on every deployment. Codex
+and the optional llama.cpp runtime also resolve their releases and verify
+the published archive digest. A missing compatible artifact stops the
+deployment. To pin,
+set the full `hermes_agent_repo_version` commit, `hermes_agent_version`,
+`hermes_agent_installer_url` and `hermes_agent_installer_checksum` together.
+Review the resolved release and plugin compatibility before authorizing a live
+upgrade. A second convergence must report no unexpected changes.
+
+Integrate the routing policy before deploying this upgrade. Preserve the
+GPT-6 provider order and the enabled `cronjob` toolset, and validate the
+complete catalog against that policy. The upgrade branch alone contains the
+previous model selection.
+
+After authorization and a fresh private backup of the source checkout,
+runtime environment, Hermes home, service units and overrides, apply the
+integrated playbook to the verified host.
+
+```sh
+ansible-playbook ansible/playbooks/hermes-agent.yml --limit piserv01 \
+  -e ansible_host=piserv.home.arpa
+```
+
+Run the same command a second time and inspect the change count. Verify
+gateway and dashboard health, messaging discovery, Home Assistant discovery,
+runtime ownership and the exact tool catalog. Preserve the existing WebUI URL.
+If the upgrade fails, restore the pre-upgrade runtime, home and service
+configuration from the fresh backup, reload systemd, restart the affected
+services and repeat the read-only checks. The launcher recovery restores
+its managed files; a runtime rollback also requires the matching source and
+dependency environment.
 
 ## Home Assistant Capability Gateway
 

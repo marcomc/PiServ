@@ -177,6 +177,10 @@ Planned minor release: 0.7.0 (provisional).
 
 ### Hermes Agent
 
+- Resolve the latest stable Hermes Agent release on each deployment, with
+  optional commit pinning and installer checksum verification. Update the
+  installer invocation for upstream `v1.1.1`.
+
 - Made installer, inference-plugin, and backup-storage ownership checks fail
   before package, identity, download, or service mutations, preserving foreign
   destinations instead of overwriting them.

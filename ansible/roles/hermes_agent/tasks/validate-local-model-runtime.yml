@@ -102,6 +102,7 @@
     - "{{ hermes_agent_codex_binary_path }}"
     - "{{ hermes_agent_codex_link_managed_state_file }}"
     - "{{ hermes_agent_installer_path }}"
+    - "{{ hermes_agent_installer_path }}.managed.yml"
     - "{{ hermes_agent_installer_path }}.inference-provenance.yml"
     - "{{ hermes_agent_dashboard_basic_auth_state_file }}"
     - "{{ hermes_agent_dashboard_basic_auth_bootstrap_password_file }}"
@@ -305,8 +306,8 @@
          runtime_data.managed_by == 'marcomc.hermes_agent' and
          runtime_data.schema_version == 1 and
          runtime_data.runtime_dir == hermes_agent_local_model_runtime_dir and
-         runtime_data.runtime_version == hermes_agent_local_model_runtime_version and
-         runtime_data.archive_checksum == hermes_agent_local_model_runtime_archive_checksum and
+         runtime_data.runtime_version == hermes_agent_effective_local_model_runtime_version and
+         runtime_data.archive_checksum == hermes_agent_effective_local_model_runtime_checksum and
          hermes_agent_prior_local_model_runtime_binaries.results[0].stat.isreg and
          not hermes_agent_prior_local_model_runtime_binaries.results[0].stat.islnk and
          hermes_agent_prior_local_model_runtime_binaries.results[1].stat.isreg and
