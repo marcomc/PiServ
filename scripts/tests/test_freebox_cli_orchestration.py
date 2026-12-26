@@ -65,6 +65,16 @@ class FreeboxCliOrchestrationTests(unittest.TestCase):
         self.assertIn("freebox_cli_check_bootstrap_pending", report["when"])
         self.assertIn("not freebox_cli_check_bootstrap_pending", wrapper["when"])
 
+    def test_partial_installations_are_rejected_before_check_mode_defer(self) -> None:
+        tasks = load_yaml(ROLE / "tasks" / "main.yml")
+        guard = next(
+            task for task in tasks
+            if task.get("name") == "Refuse to defer an inconsistent partial Freebox CLI installation"
+        )
+        expression = guard["ansible.builtin.assert"]["that"][0]
+        self.assertIn("not freebox_cli_artifact_stats.results[0].stat.exists", expression)
+        self.assertIn("freebox_cli_artifact_stats.results[5].stat.isreg", expression)
+
     def test_check_mode_reports_a_pending_pinned_version_transition(self) -> None:
         tasks = load_yaml(ROLE / "tasks" / "main.yml")
         report = next(

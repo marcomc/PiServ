@@ -130,6 +130,16 @@
       Refusing to adopt or remove a foreign Freebox CLI install, wrapper, or
       configuration directory.
 
+- name: Refuse to defer an inconsistent partial Freebox CLI installation
+  ansible.builtin.assert:
+    that:
+      - >-
+        not freebox_cli_artifact_stats.results[0].stat.exists or
+        freebox_cli_artifact_stats.results[5].stat.isreg | default(false)
+    fail_msg: >-
+      Refusing to defer an inconsistent partial Freebox CLI installation: an
+      existing managed install tree must contain its executable.
+
 - name: Determine whether Freebox CLI check mode has pending bootstrap
   ansible.builtin.set_fact:
     freebox_cli_check_bootstrap_pending: >-
