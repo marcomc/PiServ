@@ -151,10 +151,6 @@ argument_specs:
         type: str
         default: Codex
         description: Deployment-specific provider label appended to responses.
-      hermes_agent_inference_provenance_provider_by_model:
-        type: dict
-        default: {}
-        description: Provider names for models with an unambiguous configured route.
       hermes_agent_openai_api_key:
         type: str
         default: ""

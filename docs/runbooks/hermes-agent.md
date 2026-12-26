@@ -102,8 +102,9 @@ its behavior for the deployed Hermes release.
 The Desktop Remote URL gateway supports session model selection. A previous
 controlled gateway test switched Luna to Terra and retained the conversation.
 
-Every completed model response carries a compact provider/model note. The
-managed provenance plugin also appends one private JSONL audit record containing
+A response with a matching observed provider carries a compact provider/model
+note. The plugin skips attribution when it cannot match the final text to an
+API response. It appends a private JSONL audit record containing
 only timestamp, event ID, session ID, provider, model, route reason, data
 classification, platform, and outcome. It does not store prompt or response
 content.
