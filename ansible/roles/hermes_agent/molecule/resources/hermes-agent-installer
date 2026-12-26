@@ -74,8 +74,12 @@ case "${1:-}" in
     if [ -e /tmp/hermes-enable-unknown-toolset ]; then
       printf '%s\n' '✓ enabled  upstream_future_toolset fixture'
     fi
-    printf '%s\n' '✗ disabled  a2a fixture'
-    printf '%s\n' '✗ disabled  browser fixture'
+    if [ ! -e /tmp/hermes-fixture-hide-a2a ]; then
+      printf '%s\n' '✗ disabled  a2a fixture'
+    fi
+    if [ ! -e /tmp/hermes-fixture-hide-browser ]; then
+      printf '%s\n' '✗ disabled  browser fixture'
+    fi
     printf '%s\n' '✗ disabled  clarify fixture'
     printf '%s\n' '✗ disabled  code_execution fixture'
     printf '%s\n' '✗ disabled  computer_use fixture'

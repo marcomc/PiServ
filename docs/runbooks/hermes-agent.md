@@ -177,6 +177,14 @@ ansible-playbook ansible/playbooks/hermes-agent.yml --limit piserv01 \
 Run the same command a second time and inspect the change count. Verify
 gateway and dashboard health, messaging discovery, Home Assistant discovery,
 runtime ownership and the exact tool catalog. Preserve the existing WebUI URL.
+
+The CLI can omit the opt-in `a2a` plugin from its list. The role keeps
+`a2a` in the deny policy and accepts its absence only after the installed
+resolver confirms it is disabled, including when explicitly opted in for a
+non-persistent check. All other visible names and statuses must match exactly.
+If the resolver interface changes or the check fails, stop and inspect the
+installed version before retrying.
+
 If the upgrade fails, restore the pre-upgrade runtime, home and service
 configuration from the fresh backup, reload systemd, restart the affected
 services and repeat the read-only checks. The launcher recovery restores
