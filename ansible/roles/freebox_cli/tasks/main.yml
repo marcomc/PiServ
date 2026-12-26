@@ -134,6 +134,8 @@
   ansible.builtin.assert:
     that:
       - >-
+        not ansible_check_mode or
+        freebox_cli_state != 'present' or
         not freebox_cli_artifact_stats.results[0].stat.exists or
         freebox_cli_artifact_stats.results[5].stat.isreg | default(false)
     fail_msg: >-

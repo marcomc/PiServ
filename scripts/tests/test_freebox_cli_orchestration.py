@@ -72,6 +72,8 @@ class FreeboxCliOrchestrationTests(unittest.TestCase):
             if task.get("name") == "Refuse to defer an inconsistent partial Freebox CLI installation"
         )
         expression = guard["ansible.builtin.assert"]["that"][0]
+        self.assertIn("not ansible_check_mode", expression)
+        self.assertIn("freebox_cli_state != 'present'", expression)
         self.assertIn("not freebox_cli_artifact_stats.results[0].stat.exists", expression)
         self.assertIn("freebox_cli_artifact_stats.results[5].stat.isreg", expression)
 
