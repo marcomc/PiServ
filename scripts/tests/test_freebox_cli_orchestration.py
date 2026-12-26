@@ -76,6 +76,9 @@ class FreeboxCliOrchestrationTests(unittest.TestCase):
             if task.get("name") == "Validate installed Freebox CLI binary"
         )
         self.assertIn("ansible_check_mode", report["when"])
+        self.assertIn("freebox_cli_state == 'present'", report["when"])
+        self.assertIn("not freebox_cli_check_bootstrap_pending", report["when"])
+        self.assertIn("freebox_cli_version_probe.stdout is defined", report["when"])
         self.assertIn("freebox_cli_package_version != 'latest'", report["when"])
         self.assertIn("not ansible_check_mode", probe["failed_when"][0])
 

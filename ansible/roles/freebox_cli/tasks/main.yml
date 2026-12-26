@@ -287,6 +287,9 @@
       pip will apply this version transition during real convergence.
   when:
     - ansible_check_mode
+    - freebox_cli_state == 'present'
+    - not freebox_cli_check_bootstrap_pending
+    - freebox_cli_version_probe.stdout is defined
     - freebox_cli_package_version != 'latest'
     - freebox_cli_version_probe.stdout != 'fbx ' ~ freebox_cli_package_version
 
