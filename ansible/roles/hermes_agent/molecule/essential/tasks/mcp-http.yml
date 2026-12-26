@@ -1,4 +1,8 @@
 ---
+- name: Select the isolated messaging launcher
+  ansible.builtin.set_fact:
+    hermes_agent_mcp_http_launcher: /usr/local/libexec/hermes-mcp-fixture.py
+
 - name: Install Python virtual environment support for the MCP fixture
   ansible.builtin.apt:
     name: python3-venv
@@ -109,10 +113,30 @@
     group: root
     mode: "0644"
 
+- name: Restart the fixture with the externally modified plugin
+  ansible.builtin.systemd:
+    name: hermes-mcp-fixture.service
+    state: restarted
+
 - name: Restore the verified plugin without changing the launcher
   ansible.builtin.include_role:
     name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
     tasks_from: install-mcp-serve.yml
+
+- name: Require that the plugin repair changed the installed files
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_mcp_plugin_download is changed
+
+- name: Simulate resuming after plugin publication and before service reconciliation
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: install-mcp-serve.yml
+
+- name: Require unchanged plugin files on the resumed deployment
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_mcp_plugin_download is not changed
 
 - name: Reload the messaging process after a plugin-only change
   ansible.builtin.include_role:
@@ -123,7 +147,7 @@
 - name: Require a restart for a plugin-only change
   ansible.builtin.assert:
     that:
-      - hermes_agent_mcp_plugin_download is changed
+      - hermes_agent_mcp_plugin_download is not changed
       - hermes_agent_mcp_launcher_render is not changed
       - hermes_agent_mcp_override is not changed
       - hermes_agent_mcp_service_start is changed
@@ -185,3 +209,24 @@
           - http://127.0.0.1:8765/mcp
       become_user: hermes-agent
       changed_when: false
+
+- name: Introduce plugin drift for a plugin-only deployment
+  ansible.builtin.lineinfile:
+    path: "{{ hermes_agent_install_dir | default('/usr/local/lib/hermes-agent') }}/plugins/mcp-serve/bridge.py"
+    line: "# Plugin-only fixture drift"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Repair the plugin with HTTP management disabled
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: install-mcp-serve.yml
+  vars:
+    hermes_agent_manage_mcp_http_bridge: false
+    hermes_agent_mcp_http_launcher: /nonexistent-hermes-fixture/launcher.py
+
+- name: Require plugin-only repair without an HTTP launcher directory
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_mcp_plugin_download is changed

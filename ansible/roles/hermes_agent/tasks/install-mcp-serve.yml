@@ -85,6 +85,7 @@
   ansible.builtin.stat:
     path: "{{ hermes_agent_install_dir }}/plugins/mcp-serve/{{ item }}"
     follow: false
+    checksum_algorithm: sha256
   loop: "{{ hermes_agent_mcp_plugin_files }}"
   register: hermes_agent_mcp_plugin_file_states
 
@@ -104,6 +105,78 @@
   when: item.stat.exists
   register: hermes_agent_mcp_plugin_backups
   no_log: true
+
+- name: Initialize messaging plugin publication state
+  ansible.builtin.set_fact:
+    hermes_agent_mcp_plugin_needs_publish: false
+
+- name: Detect messaging plugin content drift
+  ansible.builtin.set_fact:
+    hermes_agent_mcp_plugin_needs_publish: >-
+      {{ hermes_agent_mcp_plugin_needs_publish | bool or
+         (item.1.stat.checksum | default('')) != (item.0.content | hash('sha256')) }}
+  loop: >-
+    {{ hermes_agent_mcp_plugin_content.results |
+       zip(hermes_agent_mcp_plugin_file_states.results) | list }}
+  loop_control:
+    label: "{{ item.0.item }}"
+
+- name: Inspect the messaging process state before changing plugin content
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_mcp_http_launcher }}.state"
+    follow: false
+  register: hermes_agent_mcp_pending_state
+  when:
+    - hermes_agent_mcp_plugin_needs_publish | bool
+    - not ansible_check_mode
+
+- name: Invalidate the verified process state before changing plugin content
+  when:
+    - hermes_agent_mcp_plugin_needs_publish | bool
+    - not ansible_check_mode
+    - >-
+      hermes_agent_manage_mcp_http_bridge | bool or
+      (hermes_agent_mcp_pending_state.stat.exists | default(false))
+  block:
+    - name: Authenticate the messaging state parent
+      ansible.builtin.import_tasks: validate-mcp-http-parent.yml
+
+    - name: Require a safe existing messaging state
+      ansible.builtin.assert:
+        that:
+          - >-
+            not hermes_agent_mcp_pending_state.stat.exists or
+            (hermes_agent_mcp_pending_state.stat.isreg and
+             not hermes_agent_mcp_pending_state.stat.islnk and
+             hermes_agent_mcp_pending_state.stat.uid == 0 and
+             hermes_agent_mcp_pending_state.stat.nlink == 1 and
+             not (hermes_agent_mcp_pending_state.stat.wgrp | default(false)) and
+             not (hermes_agent_mcp_pending_state.stat.woth | default(false)))
+
+    - name: Read the existing messaging state
+      ansible.builtin.slurp:
+        src: "{{ hermes_agent_mcp_http_launcher }}.state"
+      register: hermes_agent_mcp_pending_state_content
+      when: hermes_agent_mcp_pending_state.stat.exists
+      no_log: true
+
+    - name: Authenticate the existing messaging state
+      ansible.builtin.assert:
+        that:
+          - "'Managed by marcomc.hermes_agent' in (hermes_agent_mcp_pending_state_content.content | b64decode)"
+      when: hermes_agent_mcp_pending_state.stat.exists
+      no_log: true
+
+    - name: Mark the messaging process as pending verification
+      ansible.builtin.copy:
+        content: |
+          # Managed by marcomc.hermes_agent
+          plugin=pending
+        dest: "{{ hermes_agent_mcp_http_launcher }}.state"
+        owner: root
+        group: root
+        mode: "0644"
+      when: hermes_agent_mcp_pending_state.stat.exists
 
 - name: Create root-owned messaging plugin directory
   ansible.builtin.file:
