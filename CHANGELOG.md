@@ -4,6 +4,14 @@
 
 Planned minor release: 0.7.0 (provisional).
 
+### Freebox CLI
+
+- Added a `freebox-cli` Ansible role and full-installation entry point for
+  read-oriented Iliadbox DHCP and LAN inventory, defaulting to the latest PyPI
+  release while allowing an exact version pin.
+- Kept Iliadbox authorization operator-owned; Ansible never stores or manages
+  the API token.
+
 ### put.io CLI
 
 - Added the project-local `putio_cli` Galaxy-ready role and PiServ integration

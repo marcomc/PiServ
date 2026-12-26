@@ -2,6 +2,11 @@
 # Set this to the interface connected to the Domotica network for this host.
 piserv_mdns_interface: eth0
 
+# Freebox OS CLI release policy. Use an exact SemVer when a reproducible
+# controller-to-host installation is required; latest tracks the newest PyPI
+# release during convergence.
+piserv_freebox_cli_package_version: latest
+
 # PiServ service endpoints shared by the base and firewall playbooks.
 # Risk accepted in decision 0015: publish Glances directly only to the trusted
 # LAN and Tailnet identities allowed by ACLs while Debian security updates apply.

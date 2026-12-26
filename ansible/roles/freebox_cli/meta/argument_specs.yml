@@ -1,0 +1,51 @@
+---
+argument_specs:
+  main:
+    short_description: Install and validate the Freebox OS CLI.
+    options:
+      freebox_cli_state:
+        type: str
+        choices: [present, absent]
+        default: present
+      freebox_cli_runtime_user:
+        type: str
+        required: true
+      freebox_cli_runtime_group:
+        type: str
+        required: true
+      freebox_cli_runtime_home:
+        type: path
+        required: true
+      freebox_cli_package_name:
+        type: str
+        default: freebox-cli
+      freebox_cli_package_version:
+        type: str
+        default: latest
+      freebox_cli_install_dir:
+        type: path
+        required: true
+      freebox_cli_venv_path:
+        type: path
+        required: true
+      freebox_cli_binary_path:
+        type: path
+        required: true
+      freebox_cli_managed_state_path:
+        type: path
+        required: true
+      freebox_cli_wrapper_path:
+        type: path
+        required: true
+      freebox_cli_config_dir:
+        type: path
+        required: true
+      freebox_cli_credentials_path:
+        type: path
+        required: true
+      freebox_cli_remove_credentials:
+        type: bool
+        default: false
+      freebox_cli_apt_packages:
+        type: list
+        elements: str

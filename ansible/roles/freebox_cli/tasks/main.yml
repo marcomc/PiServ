@@ -1,0 +1,318 @@
+---
+- name: Validate Freebox CLI inputs
+  ansible.builtin.assert:
+    that:
+      - freebox_cli_state in ['present', 'absent']
+      - ansible_facts.system == 'Linux'
+      - freebox_cli_runtime_user | length > 0
+      - freebox_cli_runtime_group | length > 0
+      - freebox_cli_runtime_home is match('^/[^/]+(?:/[^/]+)*$')
+      - freebox_cli_package_name == 'freebox-cli'
+      - >-
+        freebox_cli_package_version == 'latest' or
+        freebox_cli_package_version is match('^[0-9]+\.[0-9]+\.[0-9]+$')
+      - freebox_cli_wrapper_path == '/usr/local/bin/fbx'
+      - freebox_cli_install_dir == '/usr/local/lib/freebox-cli'
+      - freebox_cli_venv_path == freebox_cli_install_dir + '/venv'
+      - freebox_cli_binary_path == freebox_cli_venv_path + '/bin/fbx'
+      - freebox_cli_managed_state_path == freebox_cli_install_dir + '/.freebox-cli-managed'
+      - freebox_cli_config_dir == freebox_cli_runtime_home + '/.config/fbx'
+      - freebox_cli_credentials_path == freebox_cli_config_dir + '/credentials.json'
+    fail_msg: >-
+      Freebox CLI requires a Linux target, a runtime identity, a SemVer package
+      pin, and dedicated runtime/configuration paths.
+
+- name: Read Freebox CLI runtime account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ freebox_cli_runtime_user }}"
+
+- name: Confirm Freebox CLI runtime account home
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.getent_passwd[freebox_cli_runtime_user][4] == freebox_cli_runtime_home
+    fail_msg: >-
+      freebox_cli_runtime_home must match the target account's passwd database
+      home directory.
+
+- name: Define the stable Freebox CLI ownership marker
+  ansible.builtin.set_fact:
+    freebox_cli_managed_state_content: |
+      schema=1
+      role=freebox_cli
+      install_dir={{ freebox_cli_install_dir }}
+
+- name: Inspect existing Freebox CLI artifacts before mutation
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+    follow: false
+  loop:
+    - name: install_tree
+      path: "{{ freebox_cli_install_dir }}"
+    - name: managed_state
+      path: "{{ freebox_cli_managed_state_path }}"
+    - name: wrapper
+      path: "{{ freebox_cli_wrapper_path }}"
+    - name: config_parent
+      path: "{{ freebox_cli_runtime_home }}/.config"
+    - name: config_dir
+      path: "{{ freebox_cli_config_dir }}"
+    - name: binary
+      path: "{{ freebox_cli_binary_path }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: freebox_cli_artifact_stats
+  check_mode: false
+
+- name: Read existing Freebox CLI ownership artifacts
+  ansible.builtin.slurp:
+    src: "{{ item.path }}"
+  loop:
+    - name: managed_state
+      path: "{{ freebox_cli_managed_state_path }}"
+    - name: wrapper
+      path: "{{ freebox_cli_wrapper_path }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when:
+    - item.name == 'managed_state' and
+      (freebox_cli_artifact_stats.results[1].stat.isreg | default(false)) or
+      item.name == 'wrapper' and
+      (freebox_cli_artifact_stats.results[2].stat.isreg | default(false))
+  register: freebox_cli_artifact_contents
+  check_mode: false
+
+- name: Refuse to adopt or remove foreign Freebox CLI artifacts
+  ansible.builtin.assert:
+    that:
+      - >-
+        not freebox_cli_artifact_stats.results[0].stat.exists or
+        (freebox_cli_artifact_stats.results[0].stat.isdir and
+        freebox_cli_artifact_stats.results[0].stat.pw_name == 'root' and
+        freebox_cli_artifact_stats.results[0].stat.gr_name == 'root' and
+        freebox_cli_artifact_stats.results[0].stat.mode == '0755' and
+        freebox_cli_artifact_stats.results[1].stat.isreg | default(false) and
+        freebox_cli_artifact_stats.results[1].stat.pw_name == 'root' and
+        freebox_cli_artifact_stats.results[1].stat.gr_name == 'root' and
+        freebox_cli_artifact_stats.results[1].stat.mode == '0600')
+      - >-
+        not freebox_cli_artifact_stats.results[1].stat.exists or
+        (freebox_cli_artifact_stats.results[1].stat.isreg and
+        freebox_cli_artifact_stats.results[1].stat.pw_name == 'root' and
+        freebox_cli_artifact_stats.results[1].stat.gr_name == 'root' and
+        freebox_cli_artifact_stats.results[1].stat.mode == '0600' and
+        (freebox_cli_artifact_contents.results |
+        selectattr('item.name', 'equalto', 'managed_state') |
+        map(attribute='content') | first | b64decode) ==
+        freebox_cli_managed_state_content)
+      - >-
+        not freebox_cli_artifact_stats.results[2].stat.exists or
+        (freebox_cli_artifact_stats.results[2].stat.isreg and
+        freebox_cli_artifact_stats.results[2].stat.pw_name == 'root' and
+        freebox_cli_artifact_stats.results[2].stat.gr_name == 'root' and
+        freebox_cli_artifact_stats.results[2].stat.mode == '0755' and
+        (freebox_cli_artifact_contents.results |
+        selectattr('item.name', 'equalto', 'wrapper') |
+        map(attribute='content') | first | b64decode) is search(
+        'Managed by freebox_cli role'))
+      - >-
+        not freebox_cli_artifact_stats.results[3].stat.exists or
+        (freebox_cli_artifact_stats.results[3].stat.isdir and
+        not freebox_cli_artifact_stats.results[3].stat.islnk)
+      - >-
+        not freebox_cli_artifact_stats.results[4].stat.exists or
+        (freebox_cli_artifact_stats.results[4].stat.isdir and
+        not freebox_cli_artifact_stats.results[4].stat.islnk and
+        freebox_cli_artifact_stats.results[4].stat.pw_name == freebox_cli_runtime_user and
+        freebox_cli_artifact_stats.results[4].stat.gr_name == freebox_cli_runtime_group and
+        freebox_cli_artifact_stats.results[4].stat.mode == '0700')
+    fail_msg: >-
+      Refusing to adopt or remove a foreign Freebox CLI install, wrapper, or
+      configuration directory.
+
+- name: Refuse to defer an inconsistent partial Freebox CLI installation
+  ansible.builtin.assert:
+    that:
+      - >-
+        not ansible_check_mode or
+        freebox_cli_state != 'present' or
+        not freebox_cli_artifact_stats.results[0].stat.exists or
+        freebox_cli_artifact_stats.results[5].stat.isreg | default(false)
+    fail_msg: >-
+      Refusing to defer an inconsistent partial Freebox CLI installation: an
+      existing managed install tree must contain its executable.
+
+- name: Determine whether Freebox CLI check mode has pending bootstrap
+  ansible.builtin.set_fact:
+    freebox_cli_check_bootstrap_pending: >-
+      {{ ansible_check_mode and
+      (not freebox_cli_artifact_stats.results[0].stat.exists or
+      not freebox_cli_artifact_stats.results[5].stat.isreg | default(false)) }}
+
+- name: Report pending Freebox CLI check-mode bootstrap
+  ansible.builtin.debug:
+    msg: >-
+      Check mode cannot verify the selected Freebox CLI release or executable
+      on this host yet; package installation, binary validation, marker
+      publication, and wrapper preview are deferred until a real convergence.
+  when: freebox_cli_check_bootstrap_pending
+
+- name: Remove Freebox CLI installation
+  when: freebox_cli_state == 'absent'
+  block:
+    - name: Remove the managed Freebox CLI wrapper
+      ansible.builtin.file:
+        path: "{{ freebox_cli_wrapper_path }}"
+        state: absent
+
+    - name: Remove the managed Freebox CLI install tree
+      ansible.builtin.file:
+        path: "{{ freebox_cli_install_dir }}"
+        state: absent
+
+    - name: Remove the operator authorization profile when explicitly requested
+      ansible.builtin.file:
+        path: "{{ freebox_cli_credentials_path }}"
+        state: absent
+      when: freebox_cli_remove_credentials | bool
+      become: true
+      become_user: "{{ freebox_cli_runtime_user }}"
+
+- name: Install Freebox CLI system prerequisites
+  when: freebox_cli_state == 'present'
+  ansible.builtin.apt:
+    name: "{{ freebox_cli_apt_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  become: true
+
+- name: Create the Freebox CLI install directory
+  when: freebox_cli_state == 'present'
+  ansible.builtin.file:
+    path: "{{ freebox_cli_install_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Record ownership of a newly created Freebox CLI install tree
+  when:
+    - freebox_cli_state == 'present'
+    - not ansible_check_mode
+    - not freebox_cli_artifact_stats.results[0].stat.exists
+  ansible.builtin.copy:
+    dest: "{{ freebox_cli_managed_state_path }}"
+    content: "{{ freebox_cli_managed_state_content }}"
+    owner: root
+    group: root
+    mode: "0600"
+  become: true
+
+- name: Create the Freebox CLI virtual environment
+  when:
+    - freebox_cli_state == 'present'
+    - not freebox_cli_check_bootstrap_pending
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -m
+      - venv
+      - "{{ freebox_cli_venv_path }}"
+  args:
+    creates: "{{ freebox_cli_venv_path }}/bin/python"
+  become: true
+  # Rationale: the package's isolated virtual environment is not managed by a
+  # native Ansible module.
+  failed_when: freebox_cli_venv_result.rc != 0
+  register: freebox_cli_venv_result
+
+- name: Create the private Freebox CLI parent configuration directory
+  when:
+    - freebox_cli_state == 'present'
+    - not freebox_cli_artifact_stats.results[3].stat.exists
+  ansible.builtin.file:
+    path: "{{ freebox_cli_runtime_home }}/.config"
+    state: directory
+    owner: "{{ freebox_cli_runtime_user }}"
+    group: "{{ freebox_cli_runtime_group }}"
+    mode: "0700"
+  become: true
+
+- name: Create the private Freebox CLI configuration directory
+  when:
+    - freebox_cli_state == 'present'
+    - not freebox_cli_artifact_stats.results[4].stat.exists
+  ansible.builtin.file:
+    path: "{{ freebox_cli_config_dir }}"
+    state: directory
+    owner: "{{ freebox_cli_runtime_user }}"
+    group: "{{ freebox_cli_runtime_group }}"
+    mode: "0700"
+  become: true
+
+- name: Select the Freebox CLI package requirement
+  when: freebox_cli_state == 'present'
+  ansible.builtin.set_fact:
+    freebox_cli_package_requirement: >-
+      {{ freebox_cli_package_name
+      if freebox_cli_package_version == 'latest'
+      else freebox_cli_package_name ~ '==' ~ freebox_cli_package_version }}
+
+- name: Install the selected Freebox CLI release
+  ansible.builtin.pip:
+    name: "{{ freebox_cli_package_requirement }}"
+    state: "{{ 'latest' if freebox_cli_package_version == 'latest' else 'present' }}"
+    virtualenv: "{{ freebox_cli_venv_path }}"
+    extra_args: --disable-pip-version-check --no-cache-dir
+  become: true
+  when:
+    - freebox_cli_state == 'present'
+    - not ansible_check_mode
+
+- name: Validate installed Freebox CLI binary
+  when:
+    - freebox_cli_state == 'present'
+    - not freebox_cli_check_bootstrap_pending
+  ansible.builtin.command:
+    argv:
+      - "{{ freebox_cli_binary_path }}"
+      - --version
+  register: freebox_cli_version_probe
+  check_mode: false
+  changed_when: false
+  failed_when:
+    - >-
+      freebox_cli_version_probe.rc != 0 or
+      (freebox_cli_package_version == 'latest' and
+      freebox_cli_version_probe.stdout is not match('^fbx [0-9]+\.[0-9]+\.[0-9]+$')) or
+      (freebox_cli_package_version != 'latest' and
+      not ansible_check_mode and
+      freebox_cli_version_probe.stdout != 'fbx ' ~ freebox_cli_package_version)
+
+- name: Report a pending Freebox CLI version transition in check mode
+  ansible.builtin.debug:
+    msg: >-
+      Check mode observed {{ freebox_cli_version_probe.stdout }} while the
+      requested Freebox CLI release is {{ freebox_cli_package_version }};
+      pip will apply this version transition during real convergence.
+  when:
+    - ansible_check_mode
+    - freebox_cli_state == 'present'
+    - not freebox_cli_check_bootstrap_pending
+    - freebox_cli_version_probe.stdout is defined
+    - freebox_cli_package_version != 'latest'
+    - freebox_cli_version_probe.stdout != 'fbx ' ~ freebox_cli_package_version
+
+- name: Install the root-controlled Freebox CLI wrapper
+  when:
+    - freebox_cli_state == 'present'
+    - not freebox_cli_check_bootstrap_pending
+  ansible.builtin.template:
+    src: fbx-wrapper.sh.j2
+    dest: "{{ freebox_cli_wrapper_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
