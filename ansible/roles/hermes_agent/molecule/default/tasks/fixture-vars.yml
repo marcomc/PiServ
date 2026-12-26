@@ -15,3 +15,8 @@
     path: /usr/local/src/hermes-agent-fixture/codex.tar.gz
     checksum_algorithm: sha256
   register: hermes_agent_fixture_codex
+
+- name: Read synthetic fixture version
+  ansible.builtin.slurp:
+    src: /usr/local/src/hermes-agent-fixture/version
+  register: hermes_agent_fixture_version

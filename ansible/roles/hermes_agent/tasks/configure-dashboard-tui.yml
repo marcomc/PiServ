@@ -268,7 +268,7 @@
         hermes_agent_dashboard_tui_runtime_source_fingerprint.rc != 0 or
         hermes_agent_dashboard_tui_source_fingerprint.stdout | trim !=
         hermes_agent_dashboard_tui_runtime_source_fingerprint.stdout | trim or
-        ('revision: ' ~ hermes_agent_repo_version) not in
+        ('revision: ' ~ hermes_agent_effective_repo_version) not in
         (hermes_agent_dashboard_tui_manifest_contents.content | b64decode) or
         ('entry_sha256: ' ~ hermes_agent_dashboard_tui_dist.stat.checksum) not in
         (hermes_agent_dashboard_tui_manifest_contents.content | b64decode) or
@@ -276,7 +276,7 @@
         (hermes_agent_dashboard_tui_source_fingerprint.stdout | trim)) not in
         (hermes_agent_dashboard_tui_manifest_contents.content | b64decode) or
         (hermes_agent_dashboard_tui_runtime_revision_contents.content | b64decode | trim) !=
-        hermes_agent_repo_version
+        hermes_agent_effective_repo_version
       }}
   when:
     - hermes_agent_manage_dashboard_chat
@@ -337,18 +337,59 @@
       not ansible_check_mode or
       hermes_agent_dashboard_tui_dependencies.stat.exists
 
-- name: Build Hermes terminal UI assets as the runtime identity
+- name: Inspect the upstream-built Hermes terminal UI
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_install_dir }}/ui-tui/dist/entry.js"
+  register: hermes_agent_upstream_tui
+  changed_when: false
+  check_mode: false
+  when:
+    - hermes_agent_manage_dashboard_chat
+    - hermes_agent_pm_source_build.stat.exists | default(false)
+
+- name: Create the managed terminal UI bundle directory
+  ansible.builtin.file:
+    path: "{{ hermes_agent_dashboard_tui_runtime_dir }}/dist"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when:
+    - hermes_agent_manage_dashboard_chat
+    - not ansible_check_mode
+    - hermes_agent_pm_source_build.stat.exists | default(false)
+
+- name: Publish the upstream-built Hermes terminal UI bundle
+  ansible.builtin.copy:
+    src: "{{ hermes_agent_install_dir }}/ui-tui/dist/entry.js"
+    dest: "{{ hermes_agent_dashboard_tui_runtime_dir }}/dist/entry.js"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - hermes_agent_manage_dashboard_chat
+    - not ansible_check_mode
+    - hermes_agent_pm_source_build.stat.exists | default(false)
+    - >-
+      hermes_agent_install is changed or
+      not hermes_agent_dashboard_tui_dist.stat.exists or
+      hermes_agent_dashboard_tui_runtime_stale
+  notify: Restart Hermes Agent dashboard
+
+- name: Build legacy Hermes terminal UI assets as the runtime identity
   ansible.builtin.include_tasks: build-dashboard-tui.yml
   when:
     - hermes_agent_manage_dashboard_chat
     - not ansible_check_mode
+    - not (hermes_agent_pm_source_build.stat.exists | default(false))
     - >-
       hermes_agent_install is changed or
       not hermes_agent_dashboard_tui_dist.stat.exists or
       hermes_agent_dashboard_tui_runtime_stale
 - name: Record Hermes dashboard terminal UI runtime revision
   ansible.builtin.copy:
-    content: "{{ hermes_agent_repo_version }}\n"
+    content: "{{ hermes_agent_effective_repo_version }}\n"
     dest: "{{ hermes_agent_dashboard_tui_runtime_revision_file }}"
     owner: root
     group: root
@@ -378,7 +419,7 @@
   ansible.builtin.copy:
     content: >-
       {{ {
-        'revision': hermes_agent_repo_version,
+        'revision': hermes_agent_effective_repo_version,
         'source_sha256': hermes_agent_dashboard_tui_source_fingerprint.stdout | trim,
         'entry_sha256': hermes_agent_dashboard_tui_dist.stat.checksum
       } | to_nice_yaml(indent=2) }}

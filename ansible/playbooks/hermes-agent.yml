@@ -139,29 +139,6 @@
           {{ piserv_hermes_agent_home_assistant_mcp_url }}
         hermes_agent_enabled_toolsets: >-
           {{ piserv_hermes_agent_enabled_toolsets }}
-        hermes_agent_disabled_toolsets:
-          - bfl
-          - browser
-          - clarify
-          - code_execution
-          - computer_use
-          - context_engine
-          - cronjob
-          - delegation
-          - file
-          - homeassistant
-          - image_gen
-          - session_search
-          - spotify
-          - stt
-          - todo
-          - tts
-          - video
-          - video_gen
-          - vision
-          - web
-          - x_search
-          - yuanbao
         hermes_agent_dashboard_bind_read_only_paths:
           - source: /etc/hermes-agent/policies/smart-home-AGENTS.md
             destination: /var/lib/hermes-agent/workspace/AGENTS.md

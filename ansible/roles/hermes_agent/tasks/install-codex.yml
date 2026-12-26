@@ -24,8 +24,8 @@
     url: "{{ hermes_agent_codex_archive_url }}"
     dest: >-
       {{ hermes_agent_download_cache_dir }}/codex-{{
-      hermes_agent_codex_version }}-aarch64-linux.tar.gz
-    checksum: "{{ hermes_agent_codex_archive_checksum }}"
+      hermes_agent_effective_codex_version }}-aarch64-linux.tar.gz
+    checksum: "{{ hermes_agent_effective_codex_checksum }}"
     owner: root
     group: root
     mode: "0644"
@@ -146,7 +146,7 @@
   ansible.builtin.unarchive:
     src: >-
       {{ hermes_agent_download_cache_dir }}/codex-{{
-      hermes_agent_codex_version }}-aarch64-linux.tar.gz
+      hermes_agent_effective_codex_version }}-aarch64-linux.tar.gz
     dest: "{{ hermes_agent_codex_staging_directory.path }}"
     remote_src: true
     owner: root
@@ -185,11 +185,11 @@
     content: >-
       {{
         {
-          'archive_sha256': hermes_agent_codex_archive_checksum |
+          'archive_sha256': hermes_agent_effective_codex_checksum |
           regex_replace('^sha256:', '') | lower,
           'binary_sha256': hermes_agent_codex_staged_binary.stat.checksum,
           'managed_by': 'marcomc.hermes_agent',
-          'version': hermes_agent_codex_version
+          'version': hermes_agent_effective_codex_version
         } | to_nice_yaml(indent=2)
       }}
     dest: >-

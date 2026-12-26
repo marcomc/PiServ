@@ -38,6 +38,9 @@
     - hermes_agent_runtime_user_available
     - hermes_agent_checkout.stat.exists
     - hermes_agent_tool_catalog_config.stat.exists
+    - >-
+      not ansible_check_mode or
+      (hermes_agent_installed_revision.stdout | default('')) == hermes_agent_effective_repo_version
 
 - name: Parse the complete Hermes CLI tool catalog
   ansible.builtin.include_tasks: validate-tool-catalog-result.yml
@@ -45,3 +48,6 @@
     - hermes_agent_runtime_user_available
     - hermes_agent_checkout.stat.exists
     - hermes_agent_tool_catalog_config.stat.exists
+    - >-
+      not ansible_check_mode or
+      (hermes_agent_installed_revision.stdout | default('')) == hermes_agent_effective_repo_version

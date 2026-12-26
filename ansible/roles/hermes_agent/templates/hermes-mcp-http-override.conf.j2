@@ -1,0 +1,5 @@
+# Managed by marcomc.hermes_agent
+[Service]
+Environment=FASTMCP_PORT={{ hermes_agent_mcp_http_port }}
+ExecStart=
+ExecStart=/usr/bin/env FASTMCP_HOST=127.0.0.1 FASTMCP_PORT={{ hermes_agent_mcp_http_port }} FASTMCP_STATELESS_HTTP=true {{ hermes_agent_runtime_venv }}/bin/python {{ hermes_agent_mcp_http_launcher }}

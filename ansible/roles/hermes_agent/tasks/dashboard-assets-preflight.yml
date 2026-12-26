@@ -20,6 +20,17 @@
     - hermes_agent_manage_dashboard
     - not ansible_check_mode
     - hermes_agent_dashboard_build_required
+    - not (hermes_agent_pm_source_build.stat.exists | default(false))
+
+- name: Require the upstream dashboard build after a Hermes upgrade
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_dashboard_dist.stat.exists
+    fail_msg: The Hermes source installer did not publish the dashboard build.
+  when:
+    - hermes_agent_manage_dashboard
+    - not ansible_check_mode
+    - hermes_agent_pm_source_build.stat.exists | default(false)
 
 - name: Refresh built Hermes dashboard state
   ansible.builtin.stat:

@@ -36,7 +36,7 @@
       - >-
         hermes_agent_builtin_tool_catalog.split('\n') |
         map('trim') | reject('equalto', '') |
-        reject('match', '^Built-in toolsets \(cli\):$') | list | length ==
+        reject('match', '^(Built-in|Plugin) toolsets \(cli\):$') | list | length ==
         hermes_agent_tool_catalog_rows | length
     fail_msg: >-
       The complete Hermes CLI catalog must exactly equal the disjoint configured

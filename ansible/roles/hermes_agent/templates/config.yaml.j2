@@ -24,6 +24,13 @@ model_aliases:
 plugins:
   enabled:
     - "{{ hermes_agent_inference_provenance_plugin_name }}"
+{% if hermes_agent_manage_mcp_serve and hermes_agent_effective_version is version(hermes_agent_mcp_serve_min_version, '>=') %}
+    - mcp-serve
+{% endif %}
+{% elif hermes_agent_manage_mcp_serve and hermes_agent_effective_version is version(hermes_agent_mcp_serve_min_version, '>=') %}
+plugins:
+  enabled:
+    - mcp-serve
 {% endif %}
 {% if hermes_agent_manage_home_assistant_mcp %}
 

@@ -177,6 +177,15 @@ Planned minor release: 0.7.0 (provisional).
 
 ### Hermes Agent
 
+- Resolve the latest stable Hermes Agent release on each deployment, with
+  optional commit pinning and installer checksum verification. Resolve Codex
+  and the optional llama.cpp runtime from their latest releases as well.
+- Manage the official messaging MCP plugin and loopback HTTP launcher,
+  including recovery after interrupted updates and verification of Home
+  Assistant discovery through the Hermes client.
+- Resolve the active Python environment from Hermes PM state, enforce runtime
+  ownership safely, and validate the complete enabled and disabled tool catalog.
+
 - Made installer, inference-plugin, and backup-storage ownership checks fail
   before package, identity, download, or service mutations, preserving foreign
   destinations instead of overwriting them.
