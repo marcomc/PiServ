@@ -1,0 +1,53 @@
+---
+- name: Verify SSH key publication with missing directories
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Require check mode for the key publication fixture
+      ansible.builtin.assert:
+        that: ansible_check_mode
+
+    - name: Create a private fixture root
+      ansible.builtin.tempfile:
+        state: directory
+      register: fixture_root
+      check_mode: false
+
+    - name: Exercise missing directory prerequisites
+      block:
+        - name: Read the current user
+          ansible.builtin.command: id -un
+          register: fixture_user
+          changed_when: false
+          check_mode: false
+
+        - name: Read the current primary group
+          ansible.builtin.command: id -gn
+          register: fixture_group
+          changed_when: false
+          check_mode: false
+
+        - name: Check missing home and missing SSH directory
+          ansible.builtin.include_tasks: hermes-mcp-ssh-key-check-mode-case.yml
+          loop:
+            - missing-home
+            - missing-ssh
+          loop_control:
+            loop_var: fixture_case
+          vars:
+            piserv_hermes_mcp_ssh_home: "{{ fixture_root.path }}/{{ fixture_case }}"
+            piserv_hermes_mcp_ssh_user: "{{ fixture_user.stdout }}"
+            piserv_hermes_mcp_ssh_group: "{{ fixture_group.stdout }}"
+            piserv_hermes_mcp_ssh_authorized_keys_path: "{{ fixture_root.path }}/{{ fixture_case }}/.ssh/authorized_keys"
+            piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode: false
+            piserv_hermes_mcp_ssh_account_passwd_record: [account]
+            piserv_hermes_mcp_ssh_account_group_record: [group]
+            piserv_hermes_mcp_ssh_forced_command_policy:
+              changed: false
+      always:
+        - name: Remove the private fixture root
+          ansible.builtin.file:
+            path: "{{ fixture_root.path }}"
+            state: absent
+          check_mode: false

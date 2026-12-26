@@ -1,0 +1,16 @@
+---
+- name: Classify SSH policy and account publication independently
+  ansible.builtin.set_fact:
+    piserv_hermes_mcp_ssh_account_is_unpublished_check_mode: >-
+      {{ ansible_check_mode and
+      (piserv_hermes_mcp_ssh_account_passwd_record | length == 0 or
+      piserv_hermes_mcp_ssh_account_group_record | length == 0) }}
+    piserv_hermes_mcp_ssh_policy_is_unpublished_check_mode: >-
+      {{ ansible_check_mode and
+      piserv_hermes_mcp_ssh_forced_command_policy.changed }}
+    piserv_hermes_mcp_ssh_home_is_unpublished_check_mode: >-
+      {{ ansible_check_mode and
+      not piserv_hermes_mcp_ssh_account_path_state.results[0].stat.exists }}
+    piserv_hermes_mcp_ssh_key_parent_is_unpublished_check_mode: >-
+      {{ ansible_check_mode and
+      not piserv_hermes_mcp_ssh_account_path_state.results[1].stat.exists }}

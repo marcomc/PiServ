@@ -10,6 +10,7 @@
   when:
     - piserv_hermes_mcp_ssh_user_owned_mutation == 'home'
     - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+    - not piserv_hermes_mcp_ssh_account_is_unpublished_check_mode
 
 - name: Remove legacy Hermes MCP SSH account skeleton files
   ansible.builtin.file:
@@ -22,6 +23,7 @@
   when:
     - piserv_hermes_mcp_ssh_user_owned_mutation == 'legacy-skeletons'
     - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+    - not piserv_hermes_mcp_ssh_account_is_unpublished_check_mode
     - item.stat.exists
 
 - name: Create private Hermes MCP SSH directory
@@ -35,6 +37,8 @@
   when:
     - piserv_hermes_mcp_ssh_user_owned_mutation == 'ssh-directory'
     - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+    - not piserv_hermes_mcp_ssh_account_is_unpublished_check_mode
+    - not piserv_hermes_mcp_ssh_home_is_unpublished_check_mode
 
 - name: Create an empty operator-managed Hermes MCP SSH authorized keys file
   ansible.builtin.copy:
@@ -49,6 +53,8 @@
     - piserv_hermes_mcp_ssh_user_owned_mutation == 'manual-key'
     - not piserv_hermes_mcp_ssh_copy_admin_authorized_keys
     - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+    - not piserv_hermes_mcp_ssh_account_is_unpublished_check_mode
+    - not piserv_hermes_mcp_ssh_key_parent_is_unpublished_check_mode
 
 - name: Publish restricted copies of administrator SSH public keys
   ansible.builtin.template:
@@ -63,3 +69,5 @@
     - piserv_hermes_mcp_ssh_user_owned_mutation == 'automatic-key'
     - piserv_hermes_mcp_ssh_copy_admin_authorized_keys
     - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+    - not piserv_hermes_mcp_ssh_account_is_unpublished_check_mode
+    - not piserv_hermes_mcp_ssh_key_parent_is_unpublished_check_mode

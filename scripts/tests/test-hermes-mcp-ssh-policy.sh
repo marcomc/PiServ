@@ -85,7 +85,7 @@ user_creation_tasks=$(sed -n \
   '/^- name: Create password-locked Hermes MCP SSH system user$/,/^- name: Set dedicated Hermes MCP SSH home permissions$/p' \
   "${task_file}")
 if ! rg --fixed-strings --quiet -- \
-  'when: not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode' \
+  'not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode' \
   <<<"${user_creation_tasks}"; then
   printf 'Fresh check-mode identity simulation must defer dependent MCP SSH user creation.\n' >&2
   exit 1
@@ -354,7 +354,7 @@ if rg --fixed-strings --quiet -- 'when: not ansible_check_mode' <<<"${ssh_admiss
   exit 1
 fi
 ssh_admission_when_count=$(rg --fixed-strings --count \
-  'when: not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode' \
+  '    - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode' \
   <<<"${ssh_admission_audit_tasks}")
 if (( ssh_admission_when_count != 1 )); then
   printf 'Hermes MCP SSH global-admission audit must skip only fresh identity simulation.\n' >&2
@@ -387,7 +387,8 @@ require_multiline_text '- name: Read the effective Hermes MCP SSH forced-command
   register: piserv_hermes_mcp_ssh_effective_policy
   changed_when: false
   check_mode: false
-  when: not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode' "${task_file}"
+  when:
+    - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode' "${task_file}"
 require_multiline_text '- name: Require the effective Hermes MCP SSH forced-command policy before publishing MCP keys
   ansible.builtin.assert:' "${task_file}"
 effective_policy_tasks=$(sed -n \
@@ -398,7 +399,7 @@ if rg --fixed-strings --quiet -- 'when: not ansible_check_mode' <<<"${effective_
   exit 1
 fi
 effective_policy_when_count=$(rg --fixed-strings --count \
-  'when: not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode' \
+  '    - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode' \
   <<<"${effective_policy_tasks}")
 if (( effective_policy_when_count != 2 )); then
   printf 'Effective Hermes MCP SSH policy read and assertion must skip only fresh identity simulation.\n' >&2
@@ -412,7 +413,7 @@ if rg --fixed-strings --quiet -- 'when: not ansible_check_mode' <<<"${sudo_polic
   exit 1
 fi
 sudo_policy_when_count=$(rg --fixed-strings --count \
-  'when: not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode' \
+  '    - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode' \
   <<<"${sudo_policy_audit_tasks}")
 if (( sudo_policy_when_count != 2 )); then
   printf 'Hermes MCP SSH sudo-policy read and assertion must skip only fresh identity simulation.\n' >&2
@@ -556,6 +557,7 @@ require_multiline_text '- name: Remove legacy Hermes MCP SSH account skeleton fi
   when:
     - piserv_hermes_mcp_ssh_user_owned_mutation == '\''legacy-skeletons'\''
     - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+    - not piserv_hermes_mcp_ssh_account_is_unpublished_check_mode
     - item.stat.exists' "${user_owned_mutation_task_file}"
 require_multiline_text '- name: Publish restricted copies of administrator SSH public keys
   ansible.builtin.template:
@@ -986,6 +988,15 @@ ansible-playbook --inventory localhost, --connection local --check \
   >/dev/null
 ansible-playbook --inventory localhost, --connection local \
   "${repository_root}/ansible/tests/test-hermes-mcp-ssh-shared-topology.yml" \
+  >/dev/null
+ansible-playbook --inventory localhost, --connection local \
+  "${repository_root}/ansible/tests/test-hermes-mcp-ssh-check-mode.yml" \
+  >/dev/null
+ansible-playbook --inventory localhost, --connection local --check \
+  "${repository_root}/ansible/tests/test-hermes-mcp-ssh-check-mode.yml" \
+  >/dev/null
+ansible-playbook --inventory localhost, --connection local --check \
+  "${repository_root}/ansible/tests/test-hermes-mcp-ssh-key-check-mode.yml" \
   >/dev/null
 ansible-playbook --inventory localhost, --connection local \
   "${repository_root}/ansible/tests/test-hermes-mcp-ssh-primary-gid-users.yml" \

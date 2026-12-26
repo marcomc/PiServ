@@ -861,6 +861,10 @@
     validate: /usr/sbin/sshd -t -f %s
   register: piserv_hermes_mcp_ssh_forced_command_policy
   notify: Reload SSH service
+
+- name: Classify unpublished SSH policy and account prerequisites
+  ansible.builtin.include_tasks: hermes-mcp-ssh-check-mode.yml
+
 - name: Validate the complete SSH daemon configuration before publishing MCP keys
   ansible.builtin.command:
     argv:
@@ -894,7 +898,10 @@
   register: piserv_hermes_mcp_ssh_effective_policy
   changed_when: false
   check_mode: false
-  when: not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+  when:
+    - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+    - not piserv_hermes_mcp_ssh_policy_is_unpublished_check_mode
+    - not piserv_hermes_mcp_ssh_account_is_unpublished_check_mode
 
 - name: Require the effective Hermes MCP SSH forced-command policy before publishing MCP keys
   ansible.builtin.assert:
@@ -919,7 +926,10 @@
       The active SSH daemon does not select the managed authorized_keys file
       and enforce the Hermes MCP forced-command policy; refusing to publish
       the dedicated account or its keys.
-  when: not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+  when:
+    - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+    - not piserv_hermes_mcp_ssh_account_is_unpublished_check_mode
+    - not piserv_hermes_mcp_ssh_policy_is_unpublished_check_mode
 
 - name: Create Hermes MCP SSH system group
   ansible.builtin.group:
@@ -939,7 +949,11 @@
     password_lock: true
     system: true
     state: present
-  when: not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+  when:
+    - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+    - >-
+      not ansible_check_mode or
+      piserv_hermes_mcp_ssh_account_group_record | length > 0
 
 - name: Set dedicated Hermes MCP SSH home permissions
   ansible.builtin.include_tasks: hermes-mcp-ssh-user-owned-mutations.yml
@@ -1042,7 +1056,10 @@
       - "{{ piserv_hermes_mcp_ssh_user }}"
   changed_when: false
   check_mode: false
-  when: not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+  when:
+    - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+    - not piserv_hermes_mcp_ssh_account_is_unpublished_check_mode
+    - not piserv_hermes_mcp_ssh_policy_is_unpublished_check_mode
 
 - name: Inspect legacy Hermes MCP SSH account skeleton files before removal
   ansible.builtin.stat:
@@ -1131,6 +1148,7 @@
     group: root
     mode: "0440"
     validate: /usr/sbin/visudo -cf %s
+  register: piserv_hermes_mcp_ssh_sudo_publication
 
 - name: Verify the dedicated Hermes MCP SSH account has only the wrapper privilege
   ansible.builtin.command:
@@ -1143,7 +1161,12 @@
   register: piserv_hermes_mcp_ssh_sudo_policy
   changed_when: false
   check_mode: false
-  when: not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+  when:
+    - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+    - not piserv_hermes_mcp_ssh_account_is_unpublished_check_mode
+    - >-
+      not ansible_check_mode or
+      not piserv_hermes_mcp_ssh_sudo_publication.changed
 
 - name: Require the exact Hermes MCP SSH sudo privilege
   ansible.builtin.assert:
@@ -1169,7 +1192,12 @@
     fail_msg: >-
       The MCP SSH account must have exactly one no-argument sudo command, no
       broad sudo privilege, and an effective !use_pty policy.
-  when: not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+  when:
+    - not piserv_hermes_mcp_ssh_runtime_identity_is_fresh_check_mode
+    - not piserv_hermes_mcp_ssh_account_is_unpublished_check_mode
+    - >-
+      not ansible_check_mode or
+      not piserv_hermes_mcp_ssh_sudo_publication.changed
 
 - name: Reinspect administrator authorized keys immediately before automatic MCP SSH publication
   ansible.builtin.stat:

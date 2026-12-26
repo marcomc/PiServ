@@ -1,0 +1,68 @@
+---
+- name: Verify SSH endpoint publication dependencies
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    piserv_hermes_mcp_ssh_account_path_state:
+      results:
+        - stat:
+            exists: true
+        - stat:
+            exists: true
+  tasks:
+    - name: Classify an existing account with pending SSH policy
+      ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-check-mode.yml
+      vars:
+        piserv_hermes_mcp_ssh_account_passwd_record: [account]
+        piserv_hermes_mcp_ssh_account_group_record: [group]
+        piserv_hermes_mcp_ssh_forced_command_policy:
+          changed: true
+
+    - name: Require only the pending policy to be deferred in check mode
+      ansible.builtin.assert:
+        that:
+          - not piserv_hermes_mcp_ssh_account_is_unpublished_check_mode
+          - piserv_hermes_mcp_ssh_policy_is_unpublished_check_mode == ansible_check_mode
+
+    - name: Classify an unpublished account with an existing SSH policy
+      ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-check-mode.yml
+      vars:
+        piserv_hermes_mcp_ssh_account_passwd_record: []
+        piserv_hermes_mcp_ssh_account_group_record: []
+        piserv_hermes_mcp_ssh_forced_command_policy:
+          changed: false
+
+    - name: Require only the missing account to be deferred in check mode
+      ansible.builtin.assert:
+        that:
+          - piserv_hermes_mcp_ssh_account_is_unpublished_check_mode == ansible_check_mode
+          - not piserv_hermes_mcp_ssh_policy_is_unpublished_check_mode
+
+    - name: Classify a partially published account
+      ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-check-mode.yml
+      vars:
+        piserv_hermes_mcp_ssh_account_passwd_record: [account]
+        piserv_hermes_mcp_ssh_account_group_record: []
+        piserv_hermes_mcp_ssh_forced_command_policy:
+          changed: true
+
+    - name: Require both pending prerequisites to be deferred in check mode
+      ansible.builtin.assert:
+        that:
+          - piserv_hermes_mcp_ssh_account_is_unpublished_check_mode == ansible_check_mode
+          - piserv_hermes_mcp_ssh_policy_is_unpublished_check_mode == ansible_check_mode
+
+    - name: Classify a converged SSH endpoint
+      ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-check-mode.yml
+      vars:
+        piserv_hermes_mcp_ssh_account_passwd_record: [account]
+        piserv_hermes_mcp_ssh_account_group_record: [group]
+        piserv_hermes_mcp_ssh_forced_command_policy:
+          changed: false
+
+    - name: Require live checks for the converged endpoint
+      ansible.builtin.assert:
+        that:
+          - not piserv_hermes_mcp_ssh_account_is_unpublished_check_mode
+          - not piserv_hermes_mcp_ssh_policy_is_unpublished_check_mode
