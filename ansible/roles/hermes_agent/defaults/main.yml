@@ -57,7 +57,6 @@ hermes_agent_packages:
   - rsync
 hermes_agent_model: gpt-5.5
 hermes_agent_provider: openai-codex
-hermes_agent_openai_api_key: ""
 hermes_agent_fallback_providers: []
 hermes_agent_reasoning_effort: medium
 hermes_agent_reasoning_overrides: {}

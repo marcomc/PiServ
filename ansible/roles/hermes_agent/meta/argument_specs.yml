@@ -151,11 +151,6 @@ argument_specs:
         type: str
         default: Codex
         description: Deployment-specific provider label appended to responses.
-      hermes_agent_openai_api_key:
-        type: str
-        default: ""
-        no_log: true
-        description: Optional operator-supplied OpenAI API key for the private Hermes environment.
       hermes_agent_inference_provenance_default_models:
         type: list
         elements: str

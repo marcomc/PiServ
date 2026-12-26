@@ -79,8 +79,9 @@ task-complexity routing, and keeps the vision toolset disabled.
 
 ## Model Selection and Escalation
 
-The default is `gpt-6-luna` through `openai-codex`. On an eligible
-provider failure Hermes tries `gpt-6.1-terra`, then `gpt-6.2-sol`.
+The default is `gpt-6-luna` through `openai-api`. On an eligible
+provider failure Hermes tries `gpt-6-luna`, `gpt-6.1-terra`, then
+`gpt-6.2-sol` through `openai-codex`.
 The chain runs automatically for failures that Hermes considers eligible.
 A shared Codex quota can affect all three models. The chain does not route
 by task complexity.
@@ -91,6 +92,7 @@ one of the interactive session commands below.
 
 ```text
 /model luna --session
+/model luna-oauth --session
 /model terra --session
 /model sol --session
 ```
