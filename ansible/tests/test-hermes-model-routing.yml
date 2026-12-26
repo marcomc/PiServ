@@ -11,18 +11,21 @@
       ansible.builtin.assert:
         that:
           - item.config.hermes_agent_model == 'gpt-6-luna'
+          - item.config.hermes_agent_provider == 'openai-api'
           - >-
             item.config.hermes_agent_fallback_providers ==
-            [{'provider': 'openai-codex', 'model': 'gpt-6.1-terra'},
+            [{'provider': 'openai-codex', 'model': 'gpt-6-luna'},
+             {'provider': 'openai-codex', 'model': 'gpt-6.1-terra'},
              {'provider': 'openai-codex', 'model': 'gpt-6.2-sol'}]
           - "item.config.hermes_agent_reasoning_overrides == {'gpt-6.1-terra': 'high', 'gpt-6.2-sol': 'xhigh'}"
           - >-
             item.config.hermes_agent_model_aliases ==
-            {'luna': {'provider': 'openai-codex', 'model': 'gpt-6-luna'},
+            {'luna': {'provider': 'openai-api', 'model': 'gpt-6-luna'},
+             'luna-oauth': {'provider': 'openai-codex', 'model': 'gpt-6-luna'},
              'terra': {'provider': 'openai-codex', 'model': 'gpt-6.1-terra'},
              'sol': {'provider': 'openai-codex', 'model': 'gpt-6.2-sol'}}
           - item.config.hermes_agent_inference_provenance_default_models == ['gpt-6-luna']
-          - item.config.hermes_agent_inference_provenance_fallback_models == ['gpt-6.1-terra', 'gpt-6.2-sol']
+          - item.config.hermes_agent_inference_provenance_fallback_models == ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol']
       loop:
         - {name: agent, config: "{{ agent_vars }}"}
       loop_control:

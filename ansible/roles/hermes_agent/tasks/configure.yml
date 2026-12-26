@@ -664,6 +664,76 @@
     - hermes_agent_runtime_user_available
     - not ansible_check_mode or hermes_agent_checkout.stat.exists
 
+- name: Install operator-supplied OpenAI API key in the private environment
+  ansible.builtin.lineinfile:
+    path: "{{ hermes_agent_home }}/.env"
+    regexp: '^OPENAI_API_KEY='
+    line: "OPENAI_API_KEY={{ hermes_agent_openai_api_key }}"
+    owner: "{{ hermes_agent_user }}"
+    group: "{{ hermes_agent_group }}"
+    mode: "0600"
+  no_log: true
+  when:
+    - hermes_agent_openai_api_key | length > 0
+    - hermes_agent_runtime_user_available
+    - not ansible_check_mode or hermes_agent_checkout.stat.exists
+  notify: Restart Hermes Agent dashboard
+
+- name: Verify the operator-provisioned OpenAI API key exists
+  ansible.builtin.command:
+    argv:
+      - "{{ hermes_agent_install_dir }}/venv/bin/python"
+      - -c
+      - >-
+        from dotenv import dotenv_values;
+        import sys;
+        sys.exit(0 if (dotenv_values(sys.argv[1]).get('OPENAI_API_KEY') or '').strip() else 1)
+      - "{{ hermes_agent_home }}/.env"
+  become: true
+  become_user: "{{ hermes_agent_user }}"
+  changed_when: false
+  check_mode: false
+  no_log: true
+  when:
+    - hermes_agent_provider == 'openai-api'
+    - hermes_agent_runtime_user_available
+    - not ansible_check_mode or hermes_agent_checkout.stat.exists
+
+- name: Install operator-supplied OpenAI API key in the private environment
+  ansible.builtin.lineinfile:
+    path: "{{ hermes_agent_home }}/.env"
+    regexp: '^OPENAI_API_KEY='
+    line: "OPENAI_API_KEY={{ hermes_agent_openai_api_key }}"
+    owner: "{{ hermes_agent_user }}"
+    group: "{{ hermes_agent_group }}"
+    mode: "0600"
+  no_log: true
+  when:
+    - hermes_agent_openai_api_key | length > 0
+    - hermes_agent_runtime_user_available
+    - not ansible_check_mode or hermes_agent_checkout.stat.exists
+  notify: Restart Hermes Agent dashboard
+
+- name: Verify the operator-provisioned OpenAI API key exists
+  ansible.builtin.command:
+    argv:
+      - "{{ hermes_agent_runtime_venv }}/bin/python"
+      - -c
+      - >-
+        from dotenv import dotenv_values;
+        import sys;
+        sys.exit(0 if (dotenv_values(sys.argv[1]).get('OPENAI_API_KEY') or '').strip() else 1)
+      - "{{ hermes_agent_home }}/.env"
+  become: true
+  become_user: "{{ hermes_agent_user }}"
+  changed_when: false
+  check_mode: false
+  no_log: true
+  when:
+    - hermes_agent_provider == 'openai-api'
+    - hermes_agent_runtime_user_available
+    - not ansible_check_mode or hermes_agent_checkout.stat.exists
+
 - name: Configure Hermes dashboard terminal UI runtime
   ansible.builtin.include_tasks: configure-dashboard-tui.yml
 

@@ -177,6 +177,9 @@ Planned minor release: 0.7.0 (provisional).
 
 ### Hermes Agent
 
+- Prefer OpenAI API credits for Hermes inference and fall back to ChatGPT OAuth
+  on eligible failures. Configure GPT-6 session aliases and provider provenance.
+
 - Resolve the latest stable Hermes Agent release on each deployment, with
   optional commit pinning and installer checksum verification. Resolve Codex
   and the optional llama.cpp runtime from their latest releases as well.

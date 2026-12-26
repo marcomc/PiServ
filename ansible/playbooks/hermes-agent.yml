@@ -8,6 +8,7 @@
       - memory
       - skills
       - terminal
+      - cronjob
   vars_files:
     -
       - ../vars/hermes-agent.yml
@@ -96,8 +97,11 @@
   roles:
     - role: hermes_agent
       vars:
+        hermes_agent_provider: openai-api
         hermes_agent_model: gpt-6-luna
         hermes_agent_fallback_providers:
+          - provider: openai-codex
+            model: gpt-6-luna
           - provider: openai-codex
             model: gpt-6.1-terra
           - provider: openai-codex
@@ -108,6 +112,9 @@
           gpt-6.2-sol: xhigh
         hermes_agent_model_aliases:
           luna:
+            provider: openai-api
+            model: gpt-6-luna
+          luna-oauth:
             provider: openai-codex
             model: gpt-6-luna
           terra:
@@ -118,10 +125,11 @@
             model: gpt-6.2-sol
         hermes_agent_manage_inference_provenance: true
         hermes_agent_inference_provenance_plugin_name: piserv-inference-provenance
-        hermes_agent_inference_provenance_label: Codex via ChatGPT Pro
+        hermes_agent_inference_provenance_label: OpenAI
         hermes_agent_inference_provenance_default_models:
           - gpt-6-luna
         hermes_agent_inference_provenance_fallback_models:
+          - gpt-6-luna
           - gpt-6.1-terra
           - gpt-6.2-sol
         hermes_agent_manage_dashboard_chat: true

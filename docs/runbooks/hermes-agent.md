@@ -34,8 +34,8 @@ Live state observed on 2026-07-31:
 | Runtime identity | `hermes-agent`, system account with no login shell |
 | Persistent data | `/var/lib/hermes-agent`, mode `0700` |
 | Codex CLI | Latest stable release, official ARM64 archive with SHA-256 verification |
-| Provider | `openai-codex`, authenticated through ChatGPT device authorization |
-| Enabled toolsets | `memory`, `skills`, `terminal` |
+| Provider | `openai-api` with `OPENAI_API_KEY`; `openai-codex` through ChatGPT device authorization |
+| Enabled toolsets | `memory`, `skills`, `terminal`, `cronjob` |
 | Write gates | Memory and skill writes require approval; smart-home writes follow the managed activity policy |
 | Disabled toolsets | File, browser, code execution, built-in Home Assistant, and all other bundled toolsets |
 | Dashboard | Authenticated on LAN and Tailnet, port `9119` |
