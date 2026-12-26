@@ -1,0 +1,13 @@
+---
+- name: Reconcile PM ownership without following runtime-controlled links
+  ansible.builtin.script:
+    cmd: >-
+      configure-pm-ownership.py
+      {{ hermes_agent_home | quote }}
+      {{ hermes_agent_install_dir | quote }}
+      {{ hermes_agent_runtime_venv | quote }}
+      {{ hermes_agent_user | quote }}
+      {{ hermes_agent_group | quote }}
+    executable: /usr/bin/python3
+  register: hermes_agent_pm_ownership
+  changed_when: hermes_agent_pm_ownership.stdout | trim == 'changed'

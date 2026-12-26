@@ -3,7 +3,7 @@ argument_specs:
   main:
     short_description: Install and configure a locked-down Nous Hermes Agent.
     description:
-      - Installs a checksum-pinned Hermes Agent revision under a root-owned path.
+      - Resolves the latest stable Hermes Agent release or installs an explicit pin.
       - Installs a checksum-pinned ARM64 Codex CLI release.
       - Runs Hermes under a dedicated unprivileged system identity.
       - Manages a private or authenticated network dashboard and optional state backups.
@@ -41,22 +41,43 @@ argument_specs:
         description: Fixed Hermes CLI path created by the upstream installer.
       hermes_agent_repo_version:
         type: str
-        default: 3c27eb6234bf91b8ceee9e9071591b31e9b148cb
-        description: Full upstream Hermes Git commit to install.
+        default: latest
+        description: Latest stable release or an explicit full upstream Git commit.
       hermes_agent_version:
         type: str
-        default: "0.20.0"
-        description: Expected Hermes version reported by the CLI.
+        default: latest
+        description: Expected CLI version for an explicitly pinned commit.
+      hermes_agent_manage_mcp_serve:
+        type: bool
+        default: true
+        description: Install the official messaging MCP plugin on supported releases.
+      hermes_agent_mcp_serve_min_version:
+        type: str
+        default: "0.22.0"
+        description: First Hermes version using the official messaging plugin.
+      hermes_agent_mcp_plugin_revision:
+        type: str
+        default: latest
+        description: Resolve the official plugin repository HEAD or use a full commit.
+      hermes_agent_manage_mcp_http_bridge:
+        type: bool
+        default: true
+        description: Manage the loopback messaging HTTP launcher.
+      hermes_agent_mcp_http_port:
+        type: int
+        default: 8765
+        description: Existing loopback messaging port.
       hermes_agent_installer_url:
         type: str
-        description: Checksum-pinned upstream Hermes installer URL.
+        description: Upstream installer URL for an explicit pin.
       hermes_agent_installer_path:
         type: path
         default: /usr/local/libexec/hermes-agent-installer
         description: Root-owned local Hermes installer path.
       hermes_agent_installer_checksum:
         type: str
-        description: SHA-256 checksum for the Hermes installer.
+        default: ""
+        description: Required SHA-256 checksum when pinning a commit.
       hermes_agent_uv_python_install_dir:
         type: path
         default: /usr/local/share/uv/python
@@ -85,6 +106,7 @@ argument_specs:
         default: openai-codex
         choices:
           - openai-codex
+          - openai-api
         description: Hermes provider configured by this locked-down role.
       hermes_agent_fallback_providers:
         type: list
@@ -245,7 +267,7 @@ argument_specs:
         description: Generate a replacement dashboard password and session secret once.
       hermes_agent_codex_version:
         type: str
-        default: "0.145.0"
+        default: latest
         description: Codex CLI release version.
       hermes_agent_download_cache_dir:
         type: path
@@ -293,7 +315,7 @@ argument_specs:
         description: Debian packages required by the local-model benchmark helper.
       hermes_agent_local_model_runtime_version:
         type: str
-        default: b9637
+        default: latest
         description: llama.cpp release identifier.
       hermes_agent_local_model_runtime_archive_url:
         type: str

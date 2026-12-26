@@ -1,0 +1,134 @@
+---
+- name: Define the isolated PM ownership fixture
+  ansible.builtin.set_fact:
+    hermes_pm_fixture_home: /var/tmp/hermes-pm-fixture
+    hermes_pm_fixture_checkout: /usr/local/lib/hermes-agent
+    hermes_pm_fixture_key: "{{ ('/usr/local/lib/hermes-agent' | hash('sha256'))[:16] }}"
+    hermes_pm_fixture_generation: "0123456789abcdef0123456789abcdef"
+
+- name: Define the fixture generation path
+  ansible.builtin.set_fact:
+    hermes_pm_fixture_state: "{{ hermes_pm_fixture_home }}/installs/{{ hermes_pm_fixture_key }}"
+    hermes_pm_fixture_venv: >-
+      {{ hermes_pm_fixture_home }}/installs/{{ hermes_pm_fixture_key }}/environments/{{
+      hermes_pm_fixture_generation }}/venv
+
+- name: Create isolated PM ownership fixtures
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ hermes_pm_fixture_home }}"
+    - "{{ hermes_pm_fixture_home }}/installs"
+    - "{{ hermes_pm_fixture_state }}"
+    - "{{ hermes_pm_fixture_state }}/environments"
+    - "{{ hermes_pm_fixture_venv | dirname }}"
+    - "{{ hermes_pm_fixture_venv }}"
+
+- name: Create a private PM dependency fixture
+  ansible.builtin.copy:
+    content: fixture
+    dest: "{{ hermes_pm_fixture_venv }}/package"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Create an external sentinel for link protection
+  ansible.builtin.copy:
+    content: sentinel
+    dest: /var/tmp/hermes-pm-sentinel
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Add a symbolic link to the external sentinel
+  ansible.builtin.file:
+    src: /var/tmp/hermes-pm-sentinel
+    dest: "{{ hermes_pm_fixture_venv }}/external-link"
+    state: link
+
+- name: Assign the fixture home to the runtime identity
+  ansible.builtin.file:
+    path: "{{ hermes_pm_fixture_home }}"
+    owner: hermes-agent
+    group: hermes-agent
+    mode: "0700"
+
+- name: Apply PM ownership to the fixture
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: configure-pm-ownership.yml
+  vars: &pm_fixture_vars
+    hermes_agent_home: "{{ hermes_pm_fixture_home }}"
+    hermes_agent_install_dir: "{{ hermes_pm_fixture_checkout }}"
+    hermes_agent_runtime_venv: "{{ hermes_pm_fixture_venv }}"
+
+- name: Reconcile PM ownership a second time
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: configure-pm-ownership.yml
+  vars: *pm_fixture_vars
+
+- name: Inspect the selected PM dependency
+  ansible.builtin.stat:
+    path: "{{ hermes_pm_fixture_venv }}/package"
+  register: hermes_agent_pm_fixture_package
+
+- name: Require stable runtime access to the selected generation
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_pm_ownership is not changed
+      - hermes_agent_pm_fixture_package.stat.pw_name == 'root'
+      - hermes_agent_pm_fixture_package.stat.gr_name == 'hermes-agent'
+      - hermes_agent_pm_fixture_package.stat.mode == '0640'
+
+- name: Verify the runtime identity can read the dependency
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/test
+      - -r
+      - "{{ hermes_pm_fixture_venv }}/package"
+  become_user: hermes-agent
+  changed_when: false
+
+- name: Inspect the external sentinel after reconciliation
+  ansible.builtin.stat:
+    path: /var/tmp/hermes-pm-sentinel
+  register: hermes_pm_sentinel
+
+- name: Require that the external sentinel remains private
+  ansible.builtin.assert:
+    that:
+      - hermes_pm_sentinel.stat.pw_name == 'root'
+      - hermes_pm_sentinel.stat.mode == '0600'
+
+- name: Exercise rejection of a hard-linked external file
+  block:
+    - name: Link the private sentinel into the generation
+      ansible.builtin.file:
+        src: /var/tmp/hermes-pm-sentinel
+        dest: "{{ hermes_pm_fixture_venv }}/hard-link"
+        state: hard
+
+    - name: Reject the unsafe generation before changing ownership
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: configure-pm-ownership.yml
+      vars: *pm_fixture_vars
+
+    - name: Reject an unexpectedly successful ownership change
+      ansible.builtin.fail:
+        msg: The hard-linked file was unexpectedly accepted.
+  rescue:
+    - name: Require the hard-link validation failure
+      ansible.builtin.assert:
+        that:
+          - "'Refusing to change a hard-linked PM file' in ansible_failed_result.stderr"
+  always:
+    - name: Remove the hard-link fixture
+      ansible.builtin.file:
+        path: "{{ hermes_pm_fixture_venv }}/hard-link"
+        state: absent
