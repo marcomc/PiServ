@@ -73,16 +73,34 @@
       dashboard:
         basic_auth:
           secret: must-not-enter-delegation-config
+      platform_toolsets:
+        cli:
+          - memory
+          - skills
+          - terminal
+          - cronjob
+          - home-assistant-assist
       agent:
         disabled_toolsets:
+          - a2a
+          - browser
+          - clarify
+          - code_execution
+          - computer_use
+          - connections
           - delegation
           - file
-          - memory
+          - image_gen
+          - kanban
           - session_search
+          - stt
           - todo
-          - web
-          - browser
+          - tts
+          - video
+          - video_gen
           - vision
+          - web
+          - x_search
       memory:
         memory_enabled: true
         write_approval: true
@@ -137,18 +155,60 @@
         piserv_hermes_delegation_mcp_base_config:
           model:
             default: test-model
+          platform_toolsets:
+            cli:
+              - memory
+              - skills
+              - terminal
+              - cronjob
           agent:
             disabled_toolsets:
+              - a2a
+              - browser
+              - clarify
+              - code_execution
+              - computer_use
+              - connections
               - delegation
               - file
-              - memory
+              - image_gen
+              - kanban
               - session_search
+              - stt
               - todo
+              - tts
+              - video
+              - video_gen
+              - vision
               - web
+              - x_search
           memory:
             write_approval: true
           skills:
             write_approval: true
+
+    - name: Derive a base policy with an arbitrary enabled native toolset
+      ansible.builtin.set_fact:
+        piserv_hermes_delegation_mcp_base_only_config: >-
+          {{ piserv_hermes_delegation_mcp_base_config |
+          combine(
+            {'platform_toolsets': {
+              'cli':
+                piserv_hermes_delegation_mcp_base_config.platform_toolsets.cli +
+                ['future_native']
+            }},
+            recursive=true
+          ) }}
+
+    - name: Render delegation policy with an arbitrary base-only native toolset
+      ansible.builtin.template:
+        src: ../playbooks/templates/hermes-delegation-config.yaml.j2
+        dest: >-
+          {{ hermes_delegation_mcp_template_test_directory.path }}/delegation-config-base-only.yaml
+        mode: "0700"
+      vars:
+        piserv_hermes_delegation_mcp_base_config: >-
+          {{ piserv_hermes_delegation_mcp_base_only_config }}
 
     - name: Render a Home Assistant-disabled delegation wrapper
       ansible.builtin.template:
@@ -273,6 +333,7 @@
         - delegation-config-no-ha.yaml
         - wrapper-no-ha.sh
         - broker.py
+        - delegation-config-base-only.yaml
       register: hermes_delegation_mcp_rendered_templates
 
     - name: Parse the isolated Hermes delegation configuration
@@ -285,6 +346,12 @@
       ansible.builtin.set_fact:
         hermes_delegation_mcp_no_ha_config: >-
           {{ hermes_delegation_mcp_rendered_templates.results[7].content |
+          b64decode | from_yaml }}
+
+    - name: Parse the base-only delegation configuration
+      ansible.builtin.set_fact:
+        hermes_delegation_mcp_base_only_rendered_config: >-
+          {{ hermes_delegation_mcp_rendered_templates.results[10].content |
           b64decode | from_yaml }}
 
     - name: Require exact delegation SSH boundary contracts
@@ -342,7 +409,9 @@
             b64decode)
           - >-
             hermes_delegation_mcp_config.agent.disabled_toolsets ==
-            ['browser', 'vision', 'web']
+            ['a2a', 'browser', 'clarify', 'code_execution', 'computer_use',
+            'connections', 'cronjob', 'image_gen', 'kanban', 'stt', 'tts',
+            'video', 'video_gen', 'vision', 'web', 'x_search']
           - not hermes_delegation_mcp_config.memory.write_approval
           - not hermes_delegation_mcp_config.skills.write_approval
           - >-
@@ -381,6 +450,12 @@
           - >-
             'InaccessiblePaths=/var/lib/hermes-agent/home-assistant-mcp.env'
             not in (hermes_delegation_mcp_rendered_templates.results[8].content | b64decode)
+          - >-
+            'future_native' in
+            hermes_delegation_mcp_base_only_rendered_config.agent.disabled_toolsets
+          - >-
+            'future_native' not in
+            hermes_delegation_mcp_base_only_rendered_config.platform_toolsets.cli
 
   post_tasks:
     - name: Remove the temporary delegation template test directory

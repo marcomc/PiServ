@@ -89,6 +89,13 @@
     that:
       - piserv_hermes_delegation_mcp_base_config is mapping
       - piserv_hermes_delegation_mcp_base_config.agent is mapping
+      - piserv_hermes_delegation_mcp_base_config.platform_toolsets is mapping
+      - >-
+        piserv_hermes_delegation_mcp_base_config.platform_toolsets.cli is
+        sequence
+      - >-
+        piserv_hermes_delegation_mcp_base_config.platform_toolsets.cli is not
+        string
       - >-
         piserv_hermes_delegation_mcp_base_config.agent.disabled_toolsets is
         sequence
@@ -102,6 +109,14 @@
         piserv_hermes_delegation_mcp_integration_toolsets |
         difference((piserv_hermes_delegation_mcp_base_config.mcp_servers |
         default({})).keys() | list) | length == 0
+      - >-
+        piserv_hermes_delegation_mcp_native_toolsets |
+        difference(
+          (piserv_hermes_delegation_mcp_base_config.platform_toolsets.cli +
+          piserv_hermes_delegation_mcp_base_config.agent.disabled_toolsets) |
+          difference((piserv_hermes_delegation_mcp_base_config.mcp_servers |
+          default({})).keys() | list) | unique
+        ) | length == 0
     fail_msg: >-
       The authoritative Hermes configuration must expose the configured MCP
       integrations and a bounded global toolset deny-list before delegation.
@@ -325,6 +340,15 @@
         piserv_hermes_delegation_mcp_config.agent.disabled_toolsets |
         intersect(piserv_hermes_delegation_mcp_native_toolsets) | length == 0
       - >-
+        piserv_hermes_delegation_mcp_config.agent.disabled_toolsets | sort ==
+        (
+          (piserv_hermes_delegation_mcp_base_config.platform_toolsets.cli +
+          piserv_hermes_delegation_mcp_base_config.agent.disabled_toolsets) |
+          difference((piserv_hermes_delegation_mcp_base_config.mcp_servers |
+          default({})).keys() | list) | unique |
+          difference(piserv_hermes_delegation_mcp_native_toolsets) | sort
+        )
+      - >-
         not piserv_hermes_delegation_mcp_config.memory.write_approval
       - >-
         not piserv_hermes_delegation_mcp_config.skills.write_approval
@@ -422,8 +446,9 @@
       piserv_hermes_delegation_mcp_python_link_state.stat.exists)
 
 - name: Require the complete built-in delegation tool catalog
-  ansible.builtin.include_tasks: >-
-    {{ playbook_dir }}/../roles/hermes_agent/tasks/validate-tool-catalog-result.yml
+  ansible.builtin.include_role:
+    name: hermes_agent
+    tasks_from: validate-tool-catalog-result.yml
   vars:
     hermes_agent_tool_catalog_output: >-
       {{ piserv_hermes_delegation_mcp_tool_catalog_output }}
@@ -431,6 +456,8 @@
       {{ piserv_hermes_delegation_mcp_native_toolsets }}
     hermes_agent_disabled_toolsets: >-
       {{ piserv_hermes_delegation_mcp_config.agent.disabled_toolsets }}
+    hermes_agent_managed_config_path: >-
+      {{ piserv_hermes_delegation_mcp_config_path }}
   when:
     - piserv_hermes_delegation_mcp_tool_catalog_output is defined
     - not (piserv_hermes_delegation_mcp_tool_catalog_output.skipped | default(false))

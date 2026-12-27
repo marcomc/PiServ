@@ -963,6 +963,15 @@ require_text "['env', 'headers', 'url']" "${delegation_config_template}"
 require_text "['dashboard', 'mcp_servers']" "${delegation_config_template}"
 require_text "difference(piserv_hermes_delegation_mcp_native_toolsets) | sort" \
   "${delegation_config_template}"
+require_text 'available_native_toolsets' "${delegation_config_template}"
+require_text 'piserv_hermes_delegation_mcp_base_config.platform_toolsets.cli +' \
+  "${delegation_config_template}"
+require_text 'difference(delegation_mcp_servers.keys() | list)' \
+  "${delegation_config_template}"
+if rg --fixed-strings --quiet -- 'cronjob' "${delegation_config_template}"; then
+  printf 'Delegation native catalog derivation must not special-case cronjob.\n' >&2
+  exit 1
+fi
 require_text "'platform_toolsets'" "${delegation_config_template}"
 require_text 'forward_frame' "${delegation_broker_template}"
 require_text 'MAX_FRAME_BYTES' "${delegation_broker_template}"
@@ -980,6 +989,12 @@ if rg --fixed-strings --quiet -- 'piserv_hermes_delegation_mcp_python_path' \
   exit 1
 fi
 require_text 'become_user: "{{ hermes_agent_user }}"' \
+  "${delegation_adapter_task_file}"
+require_text 'ansible.builtin.include_role:' "${delegation_adapter_task_file}"
+require_text 'tasks_from: validate-tool-catalog-result.yml' \
+  "${delegation_adapter_task_file}"
+require_multiline_text 'hermes_agent_managed_config_path: >-
+      {{ piserv_hermes_delegation_mcp_config_path }}' \
   "${delegation_adapter_task_file}"
 require_multiline_text 'argv:
       - /usr/bin/python3
@@ -1019,6 +1034,11 @@ ansible-playbook --inventory localhost, --connection local \
   >/dev/null
 ansible-playbook --inventory localhost, --connection local \
   "${repository_root}/ansible/tests/test-hermes-delegation-mcp-catalog.yml" \
+  >/dev/null
+ansible-playbook --inventory localhost, --connection local \
+  "${repository_root}/ansible/tests/test-hermes-tool-catalog.yml" >/dev/null
+python3 -m unittest \
+  "${repository_root}/ansible/roles/hermes_agent/tests/test_hidden_toolset.py" \
   >/dev/null
 ansible-playbook --inventory localhost, --connection local --check \
   "${repository_root}/ansible/tests/test-hermes-delegation-mcp-fresh-check-mode.yml" \
