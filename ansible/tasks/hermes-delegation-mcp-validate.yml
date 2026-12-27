@@ -9,6 +9,10 @@
         piserv_hermes_delegation_mcp_python_path ==
         hermes_agent_runtime_venv ~ '/bin/python'
       - >-
+        not piserv_hermes_agent_manage_home_assistant_mcp or
+        hermes_agent_home_assistant_mcp_token_env_file ==
+        hermes_agent_home ~ '/home-assistant-mcp.env'
+      - >-
         piserv_hermes_delegation_mcp_config_path is match(
         '^/usr/local/lib/hermes-agent/\.hermes-delegation-config\.yaml$')
       - >-

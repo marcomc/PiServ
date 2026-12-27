@@ -11,8 +11,10 @@ import select
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import ClassVar
@@ -72,6 +74,118 @@ class BrokerTests(unittest.TestCase):
         cls.server.shutdown()
         cls.server.server_close()
         cls.thread.join(timeout=5)
+
+    @contextmanager
+    def token_fixture(self, contents: bytes):
+        """Provide a private token path owned by the current test identity."""
+        with tempfile.TemporaryDirectory() as directory:
+            directory = os.path.realpath(directory)
+            os.chmod(directory, 0o700)
+            token_path = Path(directory) / "home-assistant-mcp.env"
+            token_path.write_bytes(contents)
+            token_path.chmod(0o400)
+            with patch.dict(
+                os.environ, {"CREDENTIALS_DIRECTORY": directory}, clear=False
+            ):
+                yield token_path
+
+    def test_reads_fixed_private_token_file_as_bounded_data(self) -> None:
+        with self.token_fixture(b"HASS_MCP_TOKEN=fixture-bearer-token\n"):
+            self.assertEqual(self.broker._read_token_file(), "fixture-bearer-token")
+
+    def test_socket_mode_ignores_token_environment(self) -> None:
+        socket_path = "/run/hermes-delegation-mcp.12345678/broker.sock"
+        with (
+            self.token_fixture(b"HASS_MCP_TOKEN=fixed-file-token\n"),
+            patch.dict(
+                os.environ,
+                {
+                    self.broker.SOCKET_ENV_VAR: socket_path,
+                    self.broker.TOKEN_ENV_VAR: "untrusted-environment-token",
+                },
+                clear=False,
+            ),
+            patch.object(self.broker, "_serve_socket", return_value=0) as serve_socket,
+        ):
+            self.assertEqual(self.broker.main(), 0)
+        serve_socket.assert_called_once_with(socket_path, "fixed-file-token")
+
+    def test_rejects_replaceable_or_malformed_token_sources(self) -> None:
+        cases = [
+            (b"HASS_MCP_TOKEN=fixture\nEXTRA=value\n", None),
+            (b"HASS_MCP_TOKEN=" + b"x" * self.broker.MAX_TOKEN_FILE_BYTES, None),
+            (b"HASS_MCP_TOKEN=fixture\n", 0o440),
+        ]
+        for contents, mode in cases:
+            with (
+                self.subTest(mode=mode, size=len(contents)),
+                self.token_fixture(contents) as token_path,
+            ):
+                if mode is not None:
+                    token_path.chmod(mode)
+                with self.assertRaisesRegex(
+                    self.broker.BrokerError, "token (file|path) is invalid"
+                ):
+                    self.broker._read_token_file()
+
+    def test_rejects_a_symlink_token_source(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            directory = os.path.realpath(directory)
+            os.chmod(directory, 0o700)
+            target = Path(directory) / "target"
+            target.write_text("HASS_MCP_TOKEN=fixture\n", encoding="ascii")
+            target.chmod(0o400)
+            token_path = Path(directory) / "home-assistant-mcp.env"
+            token_path.symlink_to(target)
+            with (
+                patch.dict(
+                    os.environ, {"CREDENTIALS_DIRECTORY": directory}, clear=False
+                ),
+                self.assertRaises(OSError),
+            ):
+                self.broker._read_token_file()
+
+    @unittest.skipUnless(
+        sys.platform == "linux" and os.geteuid() == 0,
+        "root Linux capability fixture required",
+    )
+    def test_root_reads_loaded_credential_with_empty_effective_capabilities(
+        self,
+    ) -> None:
+        runner = """
+import ctypes
+import importlib.util
+import sys
+
+class Header(ctypes.Structure):
+    _fields_ = [("version", ctypes.c_uint32), ("pid", ctypes.c_int)]
+
+class Data(ctypes.Structure):
+    _fields_ = [
+        ("effective", ctypes.c_uint32),
+        ("permitted", ctypes.c_uint32),
+        ("inheritable", ctypes.c_uint32),
+    ]
+
+spec = importlib.util.spec_from_file_location("broker", sys.argv[1])
+broker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(broker)
+header = Header(0x20080522, 0)
+data = (Data * 2)()
+if ctypes.CDLL(None, use_errno=True).capset(ctypes.byref(header), data) != 0:
+    raise SystemExit(2)
+if broker._read_token_file() != "fixture-bearer-token":
+    raise SystemExit(3)
+"""
+        with self.token_fixture(b"HASS_MCP_TOKEN=fixture-bearer-token\n"):
+            result = subprocess.run(
+                [sys.executable, "-c", runner, str(Path(sys.argv[1]))],
+                capture_output=True,
+                check=False,
+                env=os.environ.copy(),
+                timeout=5,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8"))
 
     def test_forwards_only_to_fixed_target_with_broker_owned_token(self) -> None:
         messages, session_id = self.broker.forward_frame(

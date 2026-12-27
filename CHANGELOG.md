@@ -90,6 +90,10 @@ Planned minor release: 0.7.0 (provisional).
 - Isolated the Home Assistant token in a root-supervised, fixed-target broker
   for each delegation turn. Cancellation waits for broker cleanup, and the
   sandbox retains `NoNewPrivileges`, `MemoryMax`, and `LimitAS`.
+- Kept root-side broker, supervisor, and syntax validation on the trusted
+  system Python. The role-selected Hermes PM environment now runs only after
+  transition to `hermes-agent`, with its MCPServer capability validated before
+  publication.
 - Added authenticated teardown for the dedicated endpoint while preserving
   the conversations bridge and its SSH policy.
 

@@ -20,7 +20,7 @@ exec /usr/bin/systemd-run --quiet --wait --pipe --collect --service-type=exec \
   --property=RuntimeMaxSec={{ piserv_hermes_delegation_mcp_timeout_seconds }}s \
   --property=TimeoutStopSec={{ piserv_hermes_delegation_mcp_terminate_grace_seconds }}s \
   --property=KillMode=control-group \
-  --property=EnvironmentFile={{ hermes_agent_home_assistant_mcp_token_env_file | quote }} \
+  --property={{ ('LoadCredential=home-assistant-mcp.env:' ~ hermes_agent_home_assistant_mcp_token_env_file) | quote }} \
   --setenv=HERMES_DELEGATION_BROKER_SOCKET="${HERMES_DELEGATION_BROKER_SOCKET}" \
   --setenv=HERMES_DELEGATION_BROKER_SOCKET_GROUP="${HERMES_DELEGATION_BROKER_SOCKET_GROUP}" \
   --property=NoNewPrivileges=true \
@@ -39,5 +39,5 @@ exec /usr/bin/systemd-run --quiet --wait --pipe --collect --service-type=exec \
   --property='RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' \
   --property=UMask=0077 \
   --setenv=PYTHONDONTWRITEBYTECODE=1 \
-  {{ piserv_hermes_delegation_mcp_python_path | quote }} \
+  /usr/bin/python3 -I -B \
   {{ piserv_hermes_delegation_mcp_broker_path | quote }}

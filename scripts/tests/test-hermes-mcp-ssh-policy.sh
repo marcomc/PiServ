@@ -11,6 +11,8 @@ sudoers_template="${repository_root}/ansible/playbooks/templates/hermes-mcp-ssh-
 keys_template="${repository_root}/ansible/playbooks/templates/hermes-mcp-ssh-authorized_keys.j2"
 state_template="${repository_root}/ansible/playbooks/templates/hermes-mcp-ssh-state.json.j2"
 delegation_adapter_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-mcp.py.j2"
+delegation_adapter_task_file="${repository_root}/ansible/tasks/hermes-delegation-mcp-adapter.yml"
+delegation_adapter_validate_file="${repository_root}/ansible/tasks/hermes-delegation-mcp-validate.yml"
 delegation_config_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-config.yaml.j2"
 delegation_wrapper_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-mcp-ssh-wrapper.sh.j2"
 delegation_broker_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-home-assistant-mcp-broker.py.j2"
@@ -919,6 +921,13 @@ require_text 'piserv_hermes_delegation_mcp_native_toolsets' \
   "${delegation_adapter_template}"
 require_text 'piserv_hermes_delegation_mcp_integration_toolsets' \
   "${delegation_adapter_template}"
+require_text 'from mcp.server.mcpserver import MCPServer' \
+  "${delegation_adapter_template}"
+require_text 'await mcp.run_stdio_async()' "${delegation_adapter_template}"
+if rg --fixed-strings --quiet -- 'FastMCP' "${delegation_adapter_template}"; then
+  printf 'Delegation must use the supported native MCPServer API.\n' >&2
+  exit 1
+fi
 require_text '"--toolsets"' "${delegation_adapter_template}"
 require_text '"--yolo"' "${delegation_adapter_template}"
 require_text 'subprocess.Popen(' "${delegation_adapter_template}"
@@ -959,8 +968,36 @@ require_text 'forward_frame' "${delegation_broker_template}"
 require_text 'MAX_FRAME_BYTES' "${delegation_broker_template}"
 require_text '_bounded_frames' "${delegation_broker_template}"
 require_text 'RuntimeMaxSec=' "${delegation_broker_wrapper_template}"
-require_text 'EnvironmentFile={{ hermes_agent_home_assistant_mcp_token_env_file | quote }}' \
+require_text '/usr/bin/python3 -I -B' "${delegation_wrapper_template}"
+require_text '/usr/bin/python3 -I -B' "${delegation_broker_wrapper_template}"
+require_text 'LoadCredential=home-assistant-mcp.env:' \
   "${delegation_broker_wrapper_template}"
+require_text '--property=CapabilityBoundingSet=' \
+  "${delegation_broker_wrapper_template}"
+if rg --fixed-strings --quiet -- 'piserv_hermes_delegation_mcp_python_path' \
+  "${delegation_broker_wrapper_template}"; then
+  printf 'The privileged broker must not execute the service-managed runtime.\n' >&2
+  exit 1
+fi
+require_text 'become_user: "{{ hermes_agent_user }}"' \
+  "${delegation_adapter_task_file}"
+require_multiline_text 'argv:
+      - /usr/bin/python3
+      - -I
+      - -B' "${delegation_adapter_task_file}"
+require_text "'command': '/usr/bin/python3'" "${delegation_config_template}"
+if rg --fixed-strings --quiet -- 'EnvironmentFile=' \
+  "${delegation_broker_wrapper_template}"; then
+  printf 'The root broker must read its fixed token as data, not process configuration.\n' >&2
+  exit 1
+fi
+require_text 'TOKEN_CREDENTIAL_NAME = "home-assistant-mcp.env"' \
+  "${delegation_broker_template}"
+require_text 'def _read_token_file()' "${delegation_broker_template}"
+require_text 'CREDENTIALS_DIRECTORY' "${delegation_broker_template}"
+require_text 'os.O_NOFOLLOW' "${delegation_broker_template}"
+require_text "hermes_agent_home ~ '/home-assistant-mcp.env'" \
+  "${delegation_adapter_validate_file}"
 require_text 'SO_PEERCRED' "${delegation_supervisor_template}"
 require_text 'stop_broker' "${delegation_supervisor_template}"
 require_text '## Operator Acceptance Matrix' "${delegation_runbook}"

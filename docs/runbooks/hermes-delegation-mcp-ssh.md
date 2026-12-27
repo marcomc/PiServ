@@ -48,22 +48,35 @@ The wrapper binds a delegation-only config over Hermes's runtime `config.yaml`.
 Ansible derives it from the authenticated managed config, preserves provider,
 state, and non-credential MCP settings, removes the seven required native
 toolsets from the global deny-list, disables memory and skill write staging,
-and omits dashboard credentials. It replaces the configured Home Assistant MCP server with an unprivileged
-socket client. The root SSH wrapper starts an endpoint-local supervisor. The
+and omits dashboard credentials. It replaces the configured Home Assistant MCP
+server with an unprivileged socket client. The broker client, privileged
+supervisor, privileged broker, and root-side syntax checks use
+`/usr/bin/python3 -I -B`. The adapter uses the role-selected Hermes dependency
+environment only inside the transient service after systemd applies the
+`hermes-agent` identity. This supports Hermes PM environments and the legacy
+role-selected environment without allowing root to execute through a
+service-replaceable runtime path.
+
+The root SSH wrapper starts an endpoint-local supervisor. The
 adapter requests a fresh broker for each turn through a peer-authenticated
 control socket. The broker validates the socket directory and forwards
-bounded JSON-RPC frames only to the configured target. Its systemd unit has a
-runtime limit and control-group cleanup. The supervisor confirms the broker
-has stopped before acknowledging turn cleanup. The wrapper stops the adapter
-and supervisor on exit. The broker exits when its client disconnects, including
-during a blocked upstream request. A subsequent turn receives a new broker.
+bounded JSON-RPC frames only to the configured target. It opens the canonical
+systemd credential without following links, validates its owner and mode, and
+parses one bounded assignment as data. `LoadCredential` copies the fixed
+service-owned source into the transient unit's private read-only credential
+directory instead of interpreting it as a root `EnvironmentFile`.
+Its systemd unit has a runtime limit and control-group cleanup. The supervisor
+confirms the broker has stopped before acknowledging turn cleanup. The wrapper
+stops the adapter and supervisor on exit. The broker exits when its client
+disconnects, including during a blocked upstream request. A subsequent turn
+receives a new broker.
 Each turn also runs under a Linux subreaper that stops and reaps descendants
 that create new sessions. If cleanup cannot be confirmed, the adapter exits
 and systemd stops its control group.
 The stdio transport answers the unsupported `server/discover` probe with
 JSON-RPC `-32601`, allowing current Codex clients to fall back to
-`initialize`. The MCP v1 default can otherwise reject this probe as invalid
-parameters and leave the tool unavailable.
+`initialize`. The supported Hermes runtime's native `MCPServer` transport
+provides this response and is validated before adapter publication.
 Hermes runs with `--yolo` because this
 non-interactive endpoint has no approval callback. This policy exists only
 inside the transient delegation service; the dashboard and conversations MCP

@@ -4,14 +4,18 @@
   connection: local
   gather_facts: false
   vars:
+    hermes_agent_home: /var/lib/hermes-agent
+    hermes_agent_home_assistant_mcp_token_env_file: >-
+      /var/lib/hermes-agent/home-assistant-mcp.env
     hermes_agent_binary_path: /usr/local/bin/hermes
     piserv_hermes_delegation_mcp_adapter_path: >-
       /usr/local/libexec/hermes-agent/hermes-delegation-mcp.py
     piserv_hermes_delegation_mcp_config_path: >-
       /usr/local/lib/hermes-agent/.hermes-delegation-config.yaml
-    hermes_agent_runtime_venv: /usr/local/lib/hermes-agent/venv
+    hermes_agent_runtime_venv: >-
+      /var/lib/hermes-agent/installs/0123456789abcdef/environments/0123456789abcdef0123456789abcdef/venv
     piserv_hermes_delegation_mcp_python_path: >-
-      /usr/local/lib/hermes-agent/venv/bin/python
+      /var/lib/hermes-agent/installs/0123456789abcdef/environments/0123456789abcdef0123456789abcdef/venv/bin/python
     piserv_hermes_delegation_mcp_broker_path: >-
       /usr/local/libexec/hermes-agent/hermes-home-assistant-mcp-broker.py
     piserv_hermes_delegation_mcp_broker_client_path: >-
@@ -68,6 +72,42 @@
       vars:
         piserv_hermes_agent_manage_home_assistant_mcp: false
         piserv_hermes_delegation_mcp_integration_toolsets: []
+
+    - name: Reject a delegation runtime outside the role-selected environment
+      block:
+        - name: Validate an independently configured delegation runtime
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
+          vars:
+            piserv_hermes_delegation_mcp_python_path: /usr/bin/python3
+
+        - name: Fail if the independent delegation runtime was accepted
+          ansible.builtin.fail:
+            msg: Delegation must consume the canonical role runtime fact.
+      rescue:
+        - name: Assert runtime mismatch failed in the intended validation task
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require bounded Hermes delegation MCP adapter settings'
+
+    - name: Reject a broker credential outside the canonical agent home
+      block:
+        - name: Validate an independently configured broker credential
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
+          vars:
+            hermes_agent_home_assistant_mcp_token_env_file: /tmp/home-assistant-mcp.env
+
+        - name: Fail if the independent broker credential was accepted
+          ansible.builtin.fail:
+            msg: The broker credential must remain at its canonical managed path.
+      rescue:
+        - name: Assert token path failed in the intended validation task
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require bounded Hermes delegation MCP adapter settings'
 
     - name: Reject a string delegation timeout before integer conversion
       block:

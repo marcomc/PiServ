@@ -10,8 +10,12 @@
 {% set sanitized_integration = integration | dict2items |
   rejectattr('key', 'in', ['env', 'headers', 'url']) | items2dict |
   combine({
-    'command': piserv_hermes_delegation_mcp_broker_client_path,
-    'args': []
+    'command': '/usr/bin/python3',
+    'args': [
+      '-I',
+      '-B',
+      piserv_hermes_delegation_mcp_broker_client_path
+    ]
   }, recursive=true) %}
 {% set ignored = delegation_brokered_mcp_servers.update({
   integration_name: sanitized_integration

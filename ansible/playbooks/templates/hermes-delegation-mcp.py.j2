@@ -13,8 +13,8 @@ import tempfile
 import threading
 import time
 
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 HERMES_BINARY = {{ hermes_agent_binary_path | to_json }}
 MAX_TURNS = {{ piserv_hermes_delegation_mcp_max_turns | int }}
@@ -235,7 +235,7 @@ def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
         _delegation_lock.release()
 
 
-mcp = FastMCP(
+mcp = MCPServer(
     "hermes-delegation",
     instructions=(
         "Delegate a task to the persistent Hermes Agent identity on PiServ. "
@@ -252,8 +252,8 @@ async def delegate_task(prompt: str) -> str:
     Args:
         prompt: Complete task and context for the Hermes agent.
     """
-    # FastMCP cancels the async handler on a request cancellation. Keep the
-    # worker alive until its descendants and broker have both been stopped.
+    # The MCP server cancels the async handler on request cancellation. Keep
+    # the worker alive until its descendants and broker have both been stopped.
     import anyio
 
     cancelled = threading.Event()
@@ -285,51 +285,8 @@ async def delegate_task(prompt: str) -> str:
 
 
 async def run_stdio() -> None:
-    """Serve MCP stdio with a standards-compliant reply to unsupported discovery."""
-    import io
-    import sys
-
-    import anyio
-    from mcp import types
-    from mcp.shared.message import SessionMessage
-
-    # MCP v1 validates unknown requests against its client request union and
-    # replies Invalid params. Codex probes server/discover before initialize.
-    # Return Method not found so it can fall back to the supported handshake.
-    stdin = anyio.wrap_file(io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace"))
-    stdout = anyio.wrap_file(io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8"))
-    incoming, reader = anyio.create_memory_object_stream(0)
-    writer, outgoing = anyio.create_memory_object_stream(0)
-
-    async def read_requests() -> None:
-        async with incoming:
-            async for line in stdin:
-                try:
-                    message = types.JSONRPCMessage.model_validate_json(line)
-                except Exception as error:
-                    await incoming.send(error)
-                    continue
-                request = message.root
-                if isinstance(request, types.JSONRPCRequest) and request.method == "server/discover":
-                    reply = types.JSONRPCMessage(root=types.JSONRPCError(
-                        jsonrpc="2.0", id=request.id,
-                        error=types.ErrorData(code=-32601, message="Method not found"),
-                    ))
-                    await writer.send(SessionMessage(reply))
-                else:
-                    await incoming.send(SessionMessage(message))
-
-    async def write_responses() -> None:
-        async with outgoing:
-            async for message in outgoing:
-                await stdout.write(message.message.model_dump_json(by_alias=True, exclude_none=True) + "\n")
-                await stdout.flush()
-
-    async with anyio.create_task_group() as tasks:
-        tasks.start_soon(read_requests)
-        tasks.start_soon(write_responses)
-        await mcp._mcp_server.run(reader, writer, mcp._mcp_server.create_initialization_options())
-        tasks.cancel_scope.cancel()
+    """Serve the supported MCP SDK's native stdio transport."""
+    await mcp.run_stdio_async()
 
 
 if __name__ == "__main__":

@@ -28,7 +28,7 @@ trap 'exit 143' HUP INT TERM
 /usr/bin/chgrp {{ hermes_agent_group | quote }} "${broker_directory}"
 /usr/bin/chmod 2710 "${broker_directory}"
 HERMES_DELEGATION_CONTROL_SOCKET="${control_socket}" \
-  {{ piserv_hermes_delegation_mcp_python_path | quote }} \
+  /usr/bin/python3 -I -B \
   {{ (piserv_hermes_delegation_mcp_broker_path | regex_replace('\\.py$', '-supervisor.py')) | quote }} &
 supervisor_pid=$!
 start_attempt=0

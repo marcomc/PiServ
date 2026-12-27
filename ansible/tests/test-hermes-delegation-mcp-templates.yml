@@ -26,9 +26,10 @@
       - >-
         ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA1
         test@example.invalid
-    hermes_agent_runtime_venv: /usr/local/lib/hermes-agent/venv
+    hermes_agent_runtime_venv: >-
+      /var/lib/hermes-agent/installs/0123456789abcdef/environments/0123456789abcdef0123456789abcdef/venv
     piserv_hermes_delegation_mcp_python_path: >-
-      /usr/local/lib/hermes-agent/venv/bin/python
+      /var/lib/hermes-agent/installs/0123456789abcdef/environments/0123456789abcdef0123456789abcdef/venv/bin/python
     piserv_hermes_delegation_mcp_adapter_path: >-
       /usr/local/libexec/hermes-agent/hermes-delegation-mcp.py
     piserv_hermes_delegation_mcp_config_path: >-
@@ -271,6 +272,7 @@
         - broker-sudoers
         - delegation-config-no-ha.yaml
         - wrapper-no-ha.sh
+        - broker.py
       register: hermes_delegation_mcp_rendered_templates
 
     - name: Parse the isolated Hermes delegation configuration
@@ -289,8 +291,17 @@
       ansible.builtin.assert:
         that:
           - >-
-            '/usr/local/lib/hermes-agent/venv/bin/python'
+            piserv_hermes_delegation_mcp_python_path
             in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
+          - >-
+            '/usr/bin/python3 -I -B'
+            in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
+          - >-
+            '/usr/bin/python3 -I -B'
+            in (hermes_delegation_mcp_rendered_templates.results[5].content | b64decode)
+          - >-
+            (hermes_delegation_mcp_rendered_templates.results[0].content |
+            b64decode).count(piserv_hermes_delegation_mcp_python_path) == 1
           - >-
             '/usr/local/libexec/hermes-agent/hermes-delegation-mcp.py'
             in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
@@ -340,15 +351,28 @@
             'terminal', 'todo', 'home-assistant-assist']
           - >-
             hermes_delegation_mcp_config.mcp_servers['home-assistant-assist'].command ==
-            piserv_hermes_delegation_mcp_broker_client_path
+            '/usr/bin/python3'
           - >-
-            hermes_delegation_mcp_config.mcp_servers['home-assistant-assist'].args == []
+            hermes_delegation_mcp_config.mcp_servers['home-assistant-assist'].args ==
+            ['-I', '-B', piserv_hermes_delegation_mcp_broker_client_path]
           - >-
             hermes_delegation_mcp_config.mcp_servers['home-assistant-assist'].headers is not defined
           - >-
             hermes_delegation_mcp_config.mcp_servers['home-assistant-assist'].env is not defined
           - >-
             'RuntimeMaxSec=' in (hermes_delegation_mcp_rendered_templates.results[5].content | b64decode)
+          - >-
+            'EnvironmentFile=' not in
+            (hermes_delegation_mcp_rendered_templates.results[5].content | b64decode)
+          - >-
+            'LoadCredential=home-assistant-mcp.env:/var/lib/hermes-agent/home-assistant-mcp.env'
+            in (hermes_delegation_mcp_rendered_templates.results[5].content | b64decode)
+          - >-
+            '--property=CapabilityBoundingSet='
+            in (hermes_delegation_mcp_rendered_templates.results[5].content | b64decode)
+          - >-
+            'def _read_token_file()'
+            in (hermes_delegation_mcp_rendered_templates.results[9].content | b64decode)
           - >-
             '/usr/bin/systemctl stop' in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - >-

@@ -48,7 +48,14 @@ It replaces the Home Assistant MCP configuration with a fixed socket
 stdio client. The delegation service receives no Home Assistant token
 environment and an `InaccessiblePaths` bind hides the private token file. The
 broker runs in a separate root-supervised transient service, reads the token
-there, and forwards bounded JSON-RPC only to the configured `/api/mcp` target.
+from a private systemd credential copied from the fixed source, and forwards
+bounded JSON-RPC only to the configured `/api/mcp` target. The service-owned
+source is handled as opaque data and is never loaded as root process
+configuration.
+Root-side broker, supervisor, and source-validation commands use the trusted
+system Python. The role-selected Hermes environment is invoked only by a
+transient service after it assumes the `hermes-agent` identity. The adapter
+uses the native `MCPServer` stdio API exposed by the supported Hermes runtime.
 The endpoint-local supervisor starts a broker per turn and confirms its stop
 before the adapter returns. The sandbox retains `NoNewPrivileges`.
 The wrapper binds this artifact over `config.yaml` only inside the transient

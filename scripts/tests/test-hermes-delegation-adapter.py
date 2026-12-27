@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import importlib.util
 import json
@@ -22,34 +23,39 @@ class ToolError(Exception):
     """Test replacement for the MCP SDK ToolError."""
 
 
-class FastMCP:
-    """Minimal decorator-compatible FastMCP replacement."""
+class MCPServer:
+    """Minimal decorator-compatible MCPServer replacement."""
 
     def __init__(self, *args, **kwargs) -> None:
         self.args = args
         self.kwargs = kwargs
+        self.stdio_runs = 0
 
     def tool(self):
         return lambda function: function
 
-    def run(self, **kwargs) -> None:
-        raise AssertionError(f"unexpected server run: {kwargs}")
+    async def run_stdio_async(self) -> None:
+        self.stdio_runs += 1
 
 
 def load_adapter(adapter_path: Path):
     """Import a rendered adapter with only its MCP imports stubbed."""
+    for module_name in tuple(sys.modules):
+        if module_name == "mcp" or module_name.startswith("mcp."):
+            del sys.modules[module_name]
     mcp_module = types.ModuleType("mcp")
     server_module = types.ModuleType("mcp.server")
-    fastmcp_module = types.ModuleType("mcp.server.fastmcp")
-    exceptions_module = types.ModuleType("mcp.server.fastmcp.exceptions")
-    fastmcp_module.FastMCP = FastMCP
+    server_module.__path__ = []
+    api_module = types.ModuleType("mcp.server.mcpserver")
+    exceptions_module = types.ModuleType("mcp.server.mcpserver.exceptions")
+    api_module.MCPServer = MCPServer
     exceptions_module.ToolError = ToolError
     sys.modules.update(
         {
             "mcp": mcp_module,
             "mcp.server": server_module,
-            "mcp.server.fastmcp": fastmcp_module,
-            "mcp.server.fastmcp.exceptions": exceptions_module,
+            "mcp.server.mcpserver": api_module,
+            "mcp.server.mcpserver.exceptions": exceptions_module,
         }
     )
     spec = importlib.util.spec_from_file_location(
@@ -266,6 +272,10 @@ class AdapterTests(unittest.TestCase):
                 self.adapter._run_hermes("busy")
         finally:
             self.adapter._delegation_lock.release()
+
+    def test_stdio_uses_the_supported_native_mcp_transport(self) -> None:
+        asyncio.run(self.adapter.run_stdio())
+        self.assertEqual(self.adapter.mcp.stdio_runs, 1)
 
 
 if __name__ == "__main__":

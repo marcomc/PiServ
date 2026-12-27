@@ -133,17 +133,6 @@
       authenticated root-controlled regular file.
   when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
 
-- name: Install the isolated Hermes delegation configuration
-  ansible.builtin.template:
-    src: "{{ playbook_dir }}/templates/hermes-delegation-config.yaml.j2"
-    dest: "{{ piserv_hermes_delegation_mcp_config_path }}"
-    owner: root
-    group: "{{ hermes_agent_group }}"
-    mode: "0640"
-  no_log: true
-  register: piserv_hermes_delegation_mcp_config_publication
-  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
-
 - name: Inspect the Hermes delegation MCP Python runtime
   ansible.builtin.stat:
     path: "{{ piserv_hermes_delegation_mcp_python_path }}"
@@ -167,21 +156,50 @@
     that:
       - piserv_hermes_delegation_mcp_python_link_state.stat.exists
       - piserv_hermes_delegation_mcp_python_link_state.stat.islnk
-      - piserv_hermes_delegation_mcp_python_link_state.stat.pw_name == 'root'
-      - piserv_hermes_delegation_mcp_python_link_state.stat.gr_name == 'root'
-      - >-
-        piserv_hermes_delegation_mcp_python_link_state.stat.lnk_source is
-        match('^/usr/local/share/uv/python/[a-z0-9._-]+/bin/python[0-9.]+$')
       - piserv_hermes_delegation_mcp_python_state.stat.exists
       - piserv_hermes_delegation_mcp_python_state.stat.isreg
-      - piserv_hermes_delegation_mcp_python_state.stat.pw_name == 'root'
-      - piserv_hermes_delegation_mcp_python_state.stat.gr_name == 'root'
-      - >-
-        piserv_hermes_delegation_mcp_python_state.stat.mode in
-        ['0755', '0775']
     fail_msg: >-
-      Deploy the root-owned Hermes virtual environment before publishing the
-      delegation MCP adapter.
+      The role-selected Hermes virtual environment must expose a Python
+      interpreter before publishing the delegation MCP adapter.
+  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+
+- name: Validate the role-selected Hermes runtime as the service identity
+  ansible.builtin.command:
+    argv:
+      - "{{ piserv_hermes_delegation_mcp_python_path }}"
+      - -I
+      - -B
+      - -c
+      - |
+        import os
+        import sys
+        from mcp.server.mcpserver import MCPServer
+        assert callable(getattr(MCPServer, "run_stdio_async", None))
+        assert os.geteuid() == int(sys.argv[1])
+      - "{{ ansible_facts.getent_passwd[hermes_agent_user][1] }}"
+  environment:
+    HOME: "{{ hermes_agent_home }}"
+    HERMES_HOME: "{{ hermes_agent_home }}"
+    CODEX_HOME: "{{ hermes_agent_codex_home }}"
+    PYTHONDONTWRITEBYTECODE: "1"
+  become: true
+  become_user: "{{ hermes_agent_user }}"
+  register: piserv_hermes_delegation_mcp_runtime_import_probe
+  changed_when: false
+  check_mode: false
+  when:
+    - not piserv_hermes_delegation_mcp_is_fresh_check_mode
+    - hermes_agent_runtime_user_available | default(false)
+
+- name: Install the isolated Hermes delegation configuration
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/templates/hermes-delegation-config.yaml.j2"
+    dest: "{{ piserv_hermes_delegation_mcp_config_path }}"
+    owner: root
+    group: "{{ hermes_agent_group }}"
+    mode: "0640"
+  no_log: true
+  register: piserv_hermes_delegation_mcp_config_publication
   when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
 
 - name: Inspect the Hermes delegation MCP publication parent
@@ -236,7 +254,9 @@
 - name: Validate the installed Hermes delegation MCP adapter syntax
   ansible.builtin.command:
     argv:
-      - "{{ piserv_hermes_delegation_mcp_python_path }}"
+      - /usr/bin/python3
+      - -I
+      - -B
       - -c
       - >-
         import pathlib,sys;
@@ -247,6 +267,34 @@
   check_mode: false
   when:
     - not piserv_hermes_delegation_mcp_is_fresh_check_mode
+    - not ansible_check_mode
+
+- name: Validate delegation adapter imports as the Hermes service identity
+  ansible.builtin.command:
+    argv:
+      - "{{ piserv_hermes_delegation_mcp_python_path }}"
+      - -I
+      - -B
+      - -c
+      - >-
+        import os,runpy,sys;
+        assert os.geteuid() == int(sys.argv[1]);
+        runpy.run_path(sys.argv[2], run_name='__delegation_validation__')
+      - "{{ ansible_facts.getent_passwd[hermes_agent_user][1] }}"
+      - "{{ piserv_hermes_delegation_mcp_adapter_path }}"
+  environment:
+    HOME: "{{ hermes_agent_home }}"
+    HERMES_HOME: "{{ hermes_agent_home }}"
+    CODEX_HOME: "{{ hermes_agent_codex_home }}"
+    PYTHONDONTWRITEBYTECODE: "1"
+  become: true
+  become_user: "{{ hermes_agent_user }}"
+  register: piserv_hermes_delegation_mcp_runtime_probe
+  changed_when: false
+  check_mode: false
+  when:
+    - not piserv_hermes_delegation_mcp_is_fresh_check_mode
+    - hermes_agent_runtime_user_available | default(false)
     - not ansible_check_mode
 
 - name: Read the published delegation configuration when available
@@ -291,10 +339,10 @@
         not (piserv_hermes_agent_manage_home_assistant_mcp | bool) or
         (piserv_hermes_delegation_mcp_config.mcp_servers[
         piserv_hermes_agent_home_assistant_mcp_name].command ==
-        piserv_hermes_delegation_mcp_broker_client_path and
+        '/usr/bin/python3' and
         piserv_hermes_delegation_mcp_config.mcp_servers[
         piserv_hermes_agent_home_assistant_mcp_name].args ==
-        [] and
+        ['-I', '-B', piserv_hermes_delegation_mcp_broker_client_path] and
         piserv_hermes_delegation_mcp_config.mcp_servers[
         piserv_hermes_agent_home_assistant_mcp_name].headers is not defined and
         piserv_hermes_delegation_mcp_config.mcp_servers[
