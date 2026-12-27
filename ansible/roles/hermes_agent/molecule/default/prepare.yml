@@ -8,6 +8,7 @@
       ansible.builtin.apt:
         name:
           - git
+          - python3-yaml
           - shellcheck
           - tar
         state: present

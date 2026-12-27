@@ -214,6 +214,23 @@ Planned minor release: 0.7.0 (provisional).
 
 ### Hermes Agent
 
+- Preserve the Hermes runtime home for the messaging MCP discovery subprocess.
+
+- Trust the configured root-owned Hermes checkout only for the runtime version
+  probe, without changing global Git configuration.
+
+- Align terminal UI fingerprints with rsync exclusions at every depth and
+  record the verified post-sync runtime digest.
+
+- Validate hidden `a2a` against the effective Hermes resolver while keeping
+  the deny policy and exact comparison of visible CLI toolsets.
+
+- Isolate selected PM dependency files from authenticated uv cache hard links
+  before changing ownership, preserving the cache and other generations.
+
+- Prefer OpenAI API credits for Hermes inference and fall back to ChatGPT OAuth
+  on eligible failures. Configure GPT-6 session aliases and provider provenance.
+
 - Resolve the latest stable Hermes Agent release on each deployment, with
   optional commit pinning and installer checksum verification. Resolve Codex
   and the optional llama.cpp runtime from their latest releases as well.
@@ -222,6 +239,8 @@ Planned minor release: 0.7.0 (provisional).
   Assistant discovery through the Hermes client.
 - Resolve the active Python environment from Hermes PM state, enforce runtime
   ownership safely, and validate the complete enabled and disabled tool catalog.
+- Use GPT-6 Luna as the default Hermes model, followed by GPT-6.1 Terra and
+  GPT-6.2 Sol on eligible failures. Configure session aliases and provenance.
 
 - Made installer, inference-plugin, and backup-storage ownership checks fail
   before package, identity, download, or service mutations, preserving foreign

@@ -20,6 +20,7 @@ class ProvenanceTests(unittest.TestCase):
             hermes_agent_inference_provenance_default_models=['gpt-6-luna'],
             hermes_agent_inference_provenance_fallback_models=['gpt-6-luna', 'gpt-6.1-terra'],
             hermes_agent_inference_provenance_label='OpenAI',
+            hermes_agent_provider='openai-api',
         )
         self.plugin = {}
         exec(compile(source, str(template), 'exec'), self.plugin)
@@ -32,6 +33,7 @@ class ProvenanceTests(unittest.TestCase):
                 self.assertIn(provider, result)
             records = [json.loads(line) for line in (Path(home) / 'audit/inference.jsonl').read_text().splitlines()]
             self.assertEqual([r['provider'] for r in records], ['openai-api', 'openai-codex'])
+            self.assertEqual([r['route_reason'] for r in records], ['configured_default', 'fallback_or_operator_selection'])
             self.assertNotIn('OK', str(records))
 
     def test_unobserved_or_changed_response_is_not_audited(self):

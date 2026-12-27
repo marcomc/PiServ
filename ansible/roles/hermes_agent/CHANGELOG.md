@@ -8,6 +8,20 @@ All notable changes to this role are documented here.
   `web/node_modules/.tmp` cache, to the runtime identity for the build and
   restore root ownership afterward; cover the writable-cache path in Molecule.
 
+- Pass the runtime home variables to the messaging MCP discovery subprocess.
+
+- Scope Git safe-directory trust to the runtime version probe for the
+  configured Hermes checkout.
+
+- Exclude nested dependencies and build output from terminal UI fingerprints,
+  and verify the synchronized runtime before recording its digest.
+
+- Accept an unlisted `a2a` only when the installed resolver proves the
+  explicit deny rule overrides an opt-in.
+
+- Detach selected PM files linked to the root-controlled uv wheel cache before
+  reconciling ownership. Reject unrecognized shared files.
+
 - GitHub CI for this role is intentionally disabled in this repository while
   Hermes Agent remains integrated inside PiServ. Local validation remains via
   the project playbooks; full role-level Molecule + lint CI is deferred to the

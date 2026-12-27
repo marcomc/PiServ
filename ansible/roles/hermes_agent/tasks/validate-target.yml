@@ -1,4 +1,10 @@
 ---
+- name: Validate the optional private OpenAI API key format
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_openai_api_key == '' or hermes_agent_openai_api_key is match('^[A-Za-z0-9_-]+$')
+  no_log: true
+
 - name: Assert supported Hermes Agent target platform
   ansible.builtin.assert:
     that:
@@ -90,6 +96,9 @@
         match('^[A-Za-z0-9][A-Za-z0-9._-]*$')
       - hermes_agent_codex_archive_binary_name != 'codex'
       - hermes_agent_provider in ["openai-codex", "openai-api"]
+      - >-
+        hermes_agent_fallback_providers | map(attribute='provider') |
+        difference(['openai-codex', 'openai-api']) | length == 0
       - >-
         hermes_agent_enabled_toolsets | difference(["memory", "skills", "terminal", "cronjob"]) | length == 0
       - >-

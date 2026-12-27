@@ -183,3 +183,12 @@
 
     - name: Verify PM runtime ownership and convergence
       ansible.builtin.include_tasks: tasks/pm-ownership.yml
+
+    - name: Verify visible and hidden tool catalog policy
+      ansible.builtin.include_tasks: tasks/tool-catalog.yml
+
+    - name: Verify terminal UI fingerprint recovery and convergence
+      ansible.builtin.include_tasks: tasks/tui-fingerprint.yml
+
+    - name: Verify scoped Git trust for the runtime version probe
+      ansible.builtin.include_tasks: tasks/version-git-trust.yml
