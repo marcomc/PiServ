@@ -1,0 +1,27 @@
+---
+- name: Extract the optional delegation MCP server section
+  ansible.builtin.set_fact:
+    piserv_hermes_delegation_mcp_mcp_catalog: >-
+      {{ (piserv_hermes_delegation_mcp_tool_catalog_output.stdout |
+      regex_findall('(?ms)^[ \t]*MCP servers:[ \t]*\r?\n(.*)\Z') |
+      first) | default('') }}
+
+- name: Parse the delegation MCP server rows
+  ansible.builtin.set_fact:
+    piserv_hermes_delegation_mcp_mcp_catalog_rows: >-
+      {{ piserv_hermes_delegation_mcp_mcp_catalog |
+      regex_findall('(?m)^[ \t]*([a-z][a-z0-9_-]*)[ \t]{2,}.*$') }}
+
+- name: Require the effective delegation MCP server catalog
+  ansible.builtin.assert:
+    that:
+      - >-
+        piserv_hermes_delegation_mcp_mcp_catalog_rows | sort ==
+        piserv_hermes_delegation_mcp_integration_toolsets | sort
+      - >-
+        piserv_hermes_delegation_mcp_mcp_catalog.split('\n') |
+        map('trim') | reject('equalto', '') | list | length ==
+        piserv_hermes_delegation_mcp_mcp_catalog_rows | length
+    fail_msg: >-
+      The effective delegation MCP catalog must contain exactly the approved
+      integration rows after the derived policy is applied.

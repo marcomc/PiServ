@@ -1,0 +1,76 @@
+---
+- name: Verify delegation MCP catalog parsing
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    native_catalog: |
+      Built-in toolsets (cli):
+        yes enabled  memory  Memory
+        no disabled  browser  Browser
+    integration_catalog: |
+      MCP servers:
+        home-assistant-assist  all tools enabled
+  tasks:
+    - name: Accept a native-only catalog without an MCP section
+      ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-catalog.yml
+      vars:
+        piserv_hermes_delegation_mcp_tool_catalog_output:
+          stdout: "{{ native_catalog }}"
+        piserv_hermes_delegation_mcp_integration_toolsets: []
+
+    - name: Require an empty parsed catalog for native-only output
+      ansible.builtin.assert:
+        that:
+          - piserv_hermes_delegation_mcp_mcp_catalog == ''
+          - piserv_hermes_delegation_mcp_mcp_catalog_rows | length == 0
+
+    - name: Accept the configured MCP server
+      ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-catalog.yml
+      vars:
+        piserv_hermes_delegation_mcp_tool_catalog_output:
+          stdout: "{{ native_catalog ~ integration_catalog }}"
+        piserv_hermes_delegation_mcp_integration_toolsets:
+          - home-assistant-assist
+
+    - name: Reject a missing required MCP section
+      block:
+        - name: Validate a missing required integration
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-catalog.yml
+          vars:
+            piserv_hermes_delegation_mcp_tool_catalog_output:
+              stdout: "{{ native_catalog }}"
+            piserv_hermes_delegation_mcp_integration_toolsets:
+              - home-assistant-assist
+
+        - name: Fail if the missing integration was accepted
+          ansible.builtin.fail:
+            msg: The configured MCP server must be present.
+      rescue:
+        - name: Require failure in the catalog assertion
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require the effective delegation MCP server catalog'
+
+    - name: Reject an unexpected or malformed MCP row
+      block:
+        - name: Validate malformed MCP catalog output
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-catalog.yml
+          vars:
+            piserv_hermes_delegation_mcp_tool_catalog_output:
+              stdout: "{{ native_catalog ~ integration_catalog ~ '  malformed\n' }}"
+            piserv_hermes_delegation_mcp_integration_toolsets:
+              - home-assistant-assist
+
+        - name: Fail if the malformed row was accepted
+          ansible.builtin.fail:
+            msg: Every nonempty MCP row must be recognized.
+      rescue:
+        - name: Require malformed output to fail in the catalog assertion
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require the effective delegation MCP server catalog'

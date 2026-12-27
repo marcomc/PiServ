@@ -387,32 +387,8 @@
     - piserv_hermes_delegation_mcp_tool_catalog_output is defined
     - not (piserv_hermes_delegation_mcp_tool_catalog_output.skipped | default(false))
 
-- name: Parse the delegation MCP server catalog
-  ansible.builtin.set_fact:
-    piserv_hermes_delegation_mcp_mcp_catalog: >-
-      {{ piserv_hermes_delegation_mcp_tool_catalog_output.stdout |
-      regex_replace('(?ms)^.*?^\s*MCP servers:\s*$', '') }}
-    piserv_hermes_delegation_mcp_mcp_catalog_rows: >-
-      {{ piserv_hermes_delegation_mcp_tool_catalog_output.stdout |
-      regex_replace('(?ms)^.*?^\s*MCP servers:\s*$', '') |
-      regex_findall('(?m)^\s*([a-z][a-z0-9_-]*)\s{2,}.*$') }}
-  when:
-    - piserv_hermes_delegation_mcp_tool_catalog_output is defined
-    - not (piserv_hermes_delegation_mcp_tool_catalog_output.skipped | default(false))
-
-- name: Require the effective delegation MCP server catalog
-  ansible.builtin.assert:
-    that:
-      - >-
-        piserv_hermes_delegation_mcp_mcp_catalog_rows | sort ==
-        piserv_hermes_delegation_mcp_integration_toolsets | sort
-      - >-
-        piserv_hermes_delegation_mcp_mcp_catalog.split('\n') |
-        map('trim') | reject('equalto', '') | list | length ==
-        piserv_hermes_delegation_mcp_mcp_catalog_rows | length
-    fail_msg: >-
-      The effective delegation MCP catalog must contain exactly the approved
-      integration rows after the derived policy is applied.
+- name: Validate the effective delegation MCP server catalog
+  ansible.builtin.include_tasks: hermes-delegation-mcp-catalog.yml
   when:
     - piserv_hermes_delegation_mcp_tool_catalog_output is defined
     - not (piserv_hermes_delegation_mcp_tool_catalog_output.skipped | default(false))

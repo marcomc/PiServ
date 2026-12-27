@@ -980,6 +980,9 @@ ansible-playbook --inventory localhost, --connection local \
 ansible-playbook --inventory localhost, --connection local \
   "${repository_root}/ansible/tests/test-hermes-delegation-mcp-validation.yml" \
   >/dev/null
+ansible-playbook --inventory localhost, --connection local \
+  "${repository_root}/ansible/tests/test-hermes-delegation-mcp-catalog.yml" \
+  >/dev/null
 ansible-playbook --inventory localhost, --connection local --check \
   "${repository_root}/ansible/tests/test-hermes-delegation-mcp-fresh-check-mode.yml" \
   >/dev/null
