@@ -16,6 +16,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import ClassVar
+from unittest.mock import patch
 
 
 def load_broker(broker_path: Path):
@@ -81,7 +82,7 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(session_id, "fixture-session")
         self.assertEqual(
             messages,
-            ['{"jsonrpc": "2.0", "id": 7, "result": {"ok": true}}'],
+            ['{"jsonrpc":"2.0","id":7,"result":{"ok":true}}'],
         )
         self.assertEqual(
             HomeAssistantFixture.received_headers["Authorization"],
@@ -91,6 +92,28 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(
             json.loads(HomeAssistantFixture.received_body)["method"], "tools/list"
         )
+
+    def test_pretty_json_and_multiline_sse_emit_single_line_frames(self) -> None:
+        message = {"jsonrpc": "2.0", "id": 7, "result": {"text": "first\nsecond"}}
+        pretty = json.dumps(message, indent=2)
+        event = "\n".join("data: " + line for line in pretty.splitlines())
+        cases = [
+            (pretty.encode(), "application/json; charset=utf-8"),
+            (("event: message\n" + event + "\n\n" + event + "\n\n").encode(),
+             "text/event-stream; charset=utf-8"),
+        ]
+        for body, content_type in cases:
+            with self.subTest(content_type=content_type):
+                messages = self.broker._response_messages(body, content_type)
+                expected_count = 2 if content_type.startswith("text/event-stream") else 1
+                self.assertEqual(len(messages), expected_count)
+                source = io.BytesIO(b'{"jsonrpc":"2.0","id":7,"method":"tools/list"}\n')
+                output = io.StringIO()
+                with patch.object(self.broker, "forward_frame", return_value=(messages, None)):
+                    self.broker._serve(source, output, "fixture-bearer-token")
+                frames = output.getvalue().splitlines()
+                self.assertEqual(len(frames), expected_count)
+                self.assertEqual([json.loads(frame) for frame in frames], [message] * expected_count)
 
     def test_rejects_an_oversized_frame_before_upstream_connection(self) -> None:
         with self.assertRaisesRegex(self.broker.BrokerError, "frame exceeded"):

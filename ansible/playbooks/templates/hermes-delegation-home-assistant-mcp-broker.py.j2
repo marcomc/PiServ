@@ -62,8 +62,7 @@ def _response_messages(body: bytes, content_type: str) -> list[str]:
         return []
     text = body.decode("utf-8", errors="strict")
     if content_type.split(";", 1)[0].strip().lower() != "text/event-stream":
-        json.loads(text)
-        return [text]
+        return [json.dumps(json.loads(text), separators=(",", ":"))]
 
     messages: list[str] = []
     event_data: list[str] = []
@@ -71,15 +70,13 @@ def _response_messages(body: bytes, content_type: str) -> list[str]:
         if not line:
             if event_data:
                 message = "\n".join(event_data)
-                json.loads(message)
-                messages.append(message)
+                messages.append(json.dumps(json.loads(message), separators=(",", ":")))
                 event_data = []
         elif line.startswith("data:"):
             event_data.append(line[5:].lstrip())
     if event_data:
         message = "\n".join(event_data)
-        json.loads(message)
-        messages.append(message)
+        messages.append(json.dumps(json.loads(message), separators=(",", ":")))
     return messages
 
 
