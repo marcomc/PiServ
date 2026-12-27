@@ -20,6 +20,25 @@
       /usr/local/libexec/hermes-agent/hermes-home-assistant-mcp-broker
     piserv_hermes_delegation_mcp_broker_sudoers_path: >-
       /etc/sudoers.d/hermes-home-assistant-mcp-broker
+    piserv_hermes_mcp_ssh_authorized_keys_path: >-
+      /var/lib/codex-hermes-mcp/.ssh/authorized_keys
+    piserv_hermes_mcp_ssh_wrapper_path: >-
+      /usr/local/libexec/hermes-agent/codex-mcp-ssh
+    piserv_hermes_mcp_ssh_sudoers_path: /etc/sudoers.d/codex-hermes-mcp
+    piserv_hermes_mcp_ssh_sshd_config_path: >-
+      /etc/ssh/sshd_config.d/60-codex-hermes-mcp.conf
+    piserv_hermes_mcp_ssh_state_path: >-
+      /usr/local/libexec/hermes-agent/.codex-hermes-mcp-state.json
+    piserv_hermes_delegation_mcp_ssh_authorized_keys_path: >-
+      /var/lib/codex-hermes-delegate/.ssh/authorized_keys
+    piserv_hermes_delegation_mcp_ssh_wrapper_path: >-
+      /usr/local/libexec/hermes-agent/codex-delegation-mcp-ssh
+    piserv_hermes_delegation_mcp_ssh_sudoers_path: >-
+      /etc/sudoers.d/codex-hermes-delegate
+    piserv_hermes_delegation_mcp_ssh_sshd_config_path: >-
+      /etc/ssh/sshd_config.d/61-codex-hermes-delegate.conf
+    piserv_hermes_delegation_mcp_ssh_state_path: >-
+      /usr/local/libexec/hermes-agent/.codex-hermes-delegation-mcp-state.json
     piserv_hermes_agent_manage_home_assistant_mcp: true
     piserv_hermes_agent_home_assistant_mcp_name: home-assistant-assist
     piserv_hermes_delegation_mcp_timeout_seconds: 300
@@ -156,6 +175,65 @@
             msg: The broker supervisor and client must be distinct.
       rescue:
         - name: Assert overlapping paths failed in the intended validation task
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require bounded Hermes delegation MCP adapter settings'
+
+    - name: Reject a broker wrapper overlapping the messaging SSH endpoint
+      block:
+        - name: Validate broker publication over the messaging wrapper
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
+          vars:
+            piserv_hermes_delegation_mcp_broker_wrapper_path: >-
+              {{ piserv_hermes_mcp_ssh_wrapper_path }}
+
+        - name: Fail if the messaging wrapper collision was accepted
+          ansible.builtin.fail:
+            msg: The broker must not overwrite the messaging SSH wrapper.
+      rescue:
+        - name: Assert messaging wrapper collision failed in validation
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require bounded Hermes delegation MCP adapter settings'
+
+    - name: Reject a broker wrapper overlapping the delegation SSH endpoint when disabled
+      block:
+        - name: Validate broker removal over the delegation wrapper
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
+          vars:
+            piserv_hermes_agent_manage_home_assistant_mcp: false
+            piserv_hermes_delegation_mcp_integration_toolsets: []
+            piserv_hermes_delegation_mcp_broker_wrapper_path: >-
+              {{ piserv_hermes_delegation_mcp_ssh_wrapper_path }}
+
+        - name: Fail if the delegation wrapper collision was accepted
+          ansible.builtin.fail:
+            msg: Broker cleanup must not remove the delegation SSH wrapper.
+      rescue:
+        - name: Assert delegation wrapper collision failed in validation
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require bounded Hermes delegation MCP adapter settings'
+
+    - name: Reject a broker sudo policy overlapping an SSH endpoint policy
+      block:
+        - name: Validate overlapping broker and SSH sudo policies
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
+          vars:
+            piserv_hermes_delegation_mcp_broker_sudoers_path: >-
+              {{ piserv_hermes_mcp_ssh_sudoers_path }}
+
+        - name: Fail if the sudo policy collision was accepted
+          ansible.builtin.fail:
+            msg: Broker cleanup must not remove the messaging SSH sudo policy.
+      rescue:
+        - name: Assert sudo policy collision failed in validation
           ansible.builtin.assert:
             that:
               - >-

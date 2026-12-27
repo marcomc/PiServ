@@ -159,6 +159,10 @@
         # Re-enable only after a guarded 64K proof on hardware with more RAM.
         hermes_agent_manage_local_models: false
   post_tasks:
+    - name: Validate delegation destinations before configuring either SSH endpoint
+      ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
+      when: piserv_hermes_delegation_mcp_ssh_manage | bool
+
     - name: Reset predicted predecessor policies for this host
       ansible.builtin.set_fact:
         piserv_hermes_mcp_ssh_predicted_preceding_config_paths: []

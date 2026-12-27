@@ -22,6 +22,25 @@
       /usr/local/libexec/hermes-agent/hermes-home-assistant-mcp-broker
     piserv_hermes_delegation_mcp_broker_sudoers_path: >-
       /etc/sudoers.d/hermes-home-assistant-mcp-broker
+    piserv_hermes_mcp_ssh_authorized_keys_path: >-
+      /var/lib/codex-hermes-mcp/.ssh/authorized_keys
+    piserv_hermes_mcp_ssh_wrapper_path: >-
+      /usr/local/libexec/hermes-agent/codex-mcp-ssh
+    piserv_hermes_mcp_ssh_sudoers_path: /etc/sudoers.d/codex-hermes-mcp
+    piserv_hermes_mcp_ssh_sshd_config_path: >-
+      /etc/ssh/sshd_config.d/60-codex-hermes-mcp.conf
+    piserv_hermes_mcp_ssh_state_path: >-
+      /usr/local/libexec/hermes-agent/.codex-hermes-mcp-state.json
+    piserv_hermes_delegation_mcp_ssh_authorized_keys_path: >-
+      /var/lib/codex-hermes-delegate/.ssh/authorized_keys
+    piserv_hermes_delegation_mcp_ssh_wrapper_path: >-
+      /usr/local/libexec/hermes-agent/codex-delegation-mcp-ssh
+    piserv_hermes_delegation_mcp_ssh_sudoers_path: >-
+      /etc/sudoers.d/codex-hermes-delegate
+    piserv_hermes_delegation_mcp_ssh_sshd_config_path: >-
+      /etc/ssh/sshd_config.d/61-codex-hermes-delegate.conf
+    piserv_hermes_delegation_mcp_ssh_state_path: >-
+      /usr/local/libexec/hermes-agent/.codex-hermes-delegation-mcp-state.json
     piserv_hermes_delegation_mcp_timeout_seconds: 300
     piserv_hermes_delegation_mcp_terminate_grace_seconds: 5
     piserv_hermes_delegation_mcp_max_prompt_bytes: 32768
