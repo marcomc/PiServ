@@ -15,6 +15,7 @@ import unittest
 ADAPTER = pathlib.Path(sys.argv.pop(1)).resolve()
 
 
+@unittest.skipUnless(sys.platform == "linux", "turn containment requires Linux subreapers")
 class ProtocolTests(unittest.TestCase):
     def test_cancel_then_reuse(self):
         with tempfile.TemporaryDirectory() as temporary:

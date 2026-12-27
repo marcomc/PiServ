@@ -7,8 +7,8 @@ import json
 import os
 import socket
 import stat
-import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -27,35 +27,89 @@ POLL_SECONDS = 0.1
 
 _delegation_lock = threading.Lock()
 
+# A separate Linux subreaper owns each turn. Descendants that create a new
+# session are adopted here when their parents exit, including double forks.
+TURN_WORKER = r"""
+import ctypes
+import os
+import signal
+import subprocess
+import sys
+import time
 
-def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
-    """Stop a Hermes turn and every child it started."""
+stopping = False
+
+def request_stop(*_):
+    global stopping
+    stopping = True
+
+def main():
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+        return 125
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, request_stop)
+    completion_fd = int(sys.argv[1])
+    grace = float(sys.argv[2])
+    # Verify the required proc interface before starting the turn.
+    children_path = f"/proc/self/task/{os.getpid()}/children"
+    with open(children_path) as children:
+        children.read()
     try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    except PermissionError:
-        # On macOS a just-exited child can make the process-group operation
-        # fail even though the parent still owns the child handle.
+        leader = subprocess.Popen(sys.argv[3:], start_new_session=True)
+    except OSError:
+        os.write(completion_fd, bytes([125]))
+        return 0
+    result = None
+    deadline = None
+    while True:
         try:
-            process.terminate()
-        except ProcessLookupError:
-            pass
+            while True:
+                pid, status = os.waitpid(-1, os.WNOHANG)
+                if pid == 0:
+                    break
+                if pid == leader.pid:
+                    result = os.waitstatus_to_exitcode(status)
+                    leader.returncode = result
+        except ChildProcessError:
+            code = result if result is not None and 0 <= result <= 125 else 125
+            os.write(completion_fd, bytes([code]))
+            return 0
+        if stopping or result is not None:
+            if deadline is None:
+                deadline = time.monotonic() + grace
+            sig = signal.SIGKILL if time.monotonic() >= deadline else signal.SIGTERM
+            # Only unreaped direct children are signalled. Their descendants
+            # become direct children as each parent exits.
+            with open(children_path) as child_list:
+                children = child_list.read().split()
+            for child in children:
+                try:
+                    os.kill(int(child), sig)
+                except ProcessLookupError:
+                    pass
+        time.sleep(0.02)
+
+sys.exit(main())
+"""
+
+
+def _finish_turn_worker(process: subprocess.Popen[bytes], completion) -> None:
+    """Wait for the turn subreaper to confirm that all descendants exited."""
+    if process.poll() is None:
+        process.terminate()
     try:
-        process.wait(timeout=TERMINATE_GRACE_SECONDS)
+        process.wait(timeout=TERMINATE_GRACE_SECONDS + 10)
     except subprocess.TimeoutExpired:
-        pass
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except (PermissionError, ProcessLookupError):
-        try:
-            process.kill()
-        except ProcessLookupError:
-            pass
-    try:
-        process.wait(timeout=TERMINATE_GRACE_SECONDS)
-    except subprocess.TimeoutExpired as error:
-        raise RuntimeError("Hermes delegation process did not terminate") from error
+        # Ending the adapter service makes systemd stop its entire cgroup.
+        # Do not return a tool result while a turn is still running.
+        os._exit(1)
+    completion.seek(0)
+    status = completion.read(1)
+    if process.returncode != 0 or len(status) != 1:
+        # The worker failed before confirming that its children stopped.
+        os._exit(1)
+    process.returncode = status[0]
 
 
 def _read_bounded(file_object, limit: int) -> bytes:
@@ -104,7 +158,7 @@ def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
         raise ToolError("Hermes delegation is already processing another task")
 
     try:
-        with _broker_turn() as broker_socket, tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+        with _broker_turn() as broker_socket, tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file, tempfile.TemporaryFile() as completion:
             if cancelled is not None and cancelled.is_set():
                 raise ToolError("Hermes delegation cancelled")
             child_env = os.environ.copy()
@@ -113,6 +167,11 @@ def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
                 child_env["HERMES_DELEGATION_BROKER_SOCKET"] = broker_socket
             process = subprocess.Popen(
                 [
+                    sys.executable,
+                    "-c",
+                    TURN_WORKER,
+                    str(completion.fileno()),
+                    str(TERMINATE_GRACE_SECONDS),
                     HERMES_BINARY,
                     "chat",
                     "--query",
@@ -131,6 +190,7 @@ def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
                 stderr=stderr_file,
                 start_new_session=True,
                 close_fds=True,
+                pass_fds=(completion.fileno(),),
                 env=child_env,
             )
             deadline = time.monotonic() + TIMEOUT_SECONDS
@@ -153,7 +213,7 @@ def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
                     time.sleep(POLL_SECONDS)
             finally:
                 # The leader may exit before a background descendant.
-                _terminate_process_group(process)
+                _finish_turn_worker(process, completion)
 
             stdout = _read_bounded(stdout_file, MAX_OUTPUT_BYTES)
             stderr = _read_bounded(stderr_file, MAX_OUTPUT_BYTES)
@@ -193,7 +253,7 @@ async def delegate_task(prompt: str) -> str:
         prompt: Complete task and context for the Hermes agent.
     """
     # FastMCP cancels the async handler on a request cancellation. Keep the
-    # worker alive until its process group and broker have both been stopped.
+    # worker alive until its descendants and broker have both been stopped.
     import anyio
 
     cancelled = threading.Event()

@@ -62,6 +62,9 @@ def load_adapter(adapter_path: Path):
     return module
 
 
+@unittest.skipUnless(
+    sys.platform == "linux", "turn containment requires Linux subreapers"
+)
 class AdapterTests(unittest.TestCase):
     """Verify invocation safety and every bounded failure mode."""
 
@@ -85,7 +88,7 @@ class AdapterTests(unittest.TestCase):
                 if prompt == "fail":
                     print("credential=must-not-be-returned", file=sys.stderr)
                     raise SystemExit(7)
-                if prompt == "sleep-with-child":
+                if prompt in {"sleep-with-child", "sleep-with-detached"}:
                     marker = pathlib.Path(sys.argv[0]).with_name(
                         "timed-out-child-marker"
                     )
@@ -100,17 +103,19 @@ class AdapterTests(unittest.TestCase):
                                 "pathlib.Path(sys.argv[1]).touch()"
                             ),
                             str(marker),
-                        ]
+                        ],
+                        start_new_session=prompt == "sleep-with-detached",
                     )
                     time.sleep(5)
-                if prompt == "success-with-child":
+                if prompt in {"success-with-child", "success-with-detached"}:
                     marker = pathlib.Path(sys.argv[0]).with_name("successful-child-marker")
                     subprocess.Popen(
                         [sys.executable, "-c", (
                             "import pathlib, signal, sys, time; "
                             "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
                             "time.sleep(1); pathlib.Path(sys.argv[1]).touch()"
-                        ), str(marker)]
+                        ), str(marker)],
+                        start_new_session=prompt == "success-with-detached",
                     )
                     time.sleep(0.1)
                 if prompt == "flood":
@@ -210,7 +215,9 @@ class AdapterTests(unittest.TestCase):
                 self.adapter._run_hermes("sleep-with-child", cancelled)
             self.assertTrue(cleaned.is_set())
             time.sleep(1.1)
-            self.assertFalse(self.fake_hermes.with_name("timed-out-child-marker").exists())
+            self.assertFalse(
+                self.fake_hermes.with_name("timed-out-child-marker").exists()
+            )
         finally:
             timer.cancel()
             self.adapter._broker_turn = lambda: contextlib.nullcontext(None)
@@ -224,6 +231,33 @@ class AdapterTests(unittest.TestCase):
         self.adapter._run_hermes("success-with-child")
         time.sleep(1.1)
         self.assertFalse(marker.exists())
+
+    def test_detached_descendants_stop_on_success_timeout_and_cancellation(
+        self,
+    ) -> None:
+        marker = self.fake_hermes.with_name("successful-child-marker")
+        self.adapter._run_hermes("success-with-detached")
+        time.sleep(1.1)
+        self.assertFalse(marker.exists())
+        original_timeout = self.adapter.TIMEOUT_SECONDS
+        self.adapter.TIMEOUT_SECONDS = 0.2
+        try:
+            with self.assertRaisesRegex(ToolError, "second limit"):
+                self.adapter._run_hermes("sleep-with-detached")
+            cancelled = threading.Event()
+            timer = threading.Timer(0.1, cancelled.set)
+            timer.start()
+            try:
+                with self.assertRaisesRegex(ToolError, "cancelled"):
+                    self.adapter._run_hermes("sleep-with-detached", cancelled)
+            finally:
+                timer.cancel()
+            time.sleep(1.1)
+            self.assertFalse(
+                self.fake_hermes.with_name("timed-out-child-marker").exists()
+            )
+        finally:
+            self.adapter.TIMEOUT_SECONDS = original_timeout
 
     def test_concurrent_turn_is_rejected(self) -> None:
         self.adapter._delegation_lock.acquire()

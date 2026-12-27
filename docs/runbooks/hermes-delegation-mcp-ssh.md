@@ -57,6 +57,9 @@ runtime limit and control-group cleanup. The supervisor confirms the broker
 has stopped before acknowledging turn cleanup. The wrapper stops the adapter
 and supervisor on exit. The broker exits when its client disconnects, including
 during a blocked upstream request. A subsequent turn receives a new broker.
+Each turn also runs under a Linux subreaper that stops and reaps descendants
+that create new sessions. If cleanup cannot be confirmed, the adapter exits
+and systemd stops its control group.
 The stdio transport answers the unsupported `server/discover` probe with
 JSON-RPC `-32601`, allowing current Codex clients to fall back to
 `initialize`. The MCP v1 default can otherwise reject this probe as invalid

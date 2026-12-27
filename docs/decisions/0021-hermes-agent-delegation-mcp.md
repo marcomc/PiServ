@@ -79,8 +79,9 @@ arbitrary remote commands, general sudo, or a network listener.
 
 The adapter accepts a non-empty UTF-8 prompt up to 32 KiB, permits one active
 turn, limits Hermes to 50 tool turns and 300 seconds, bounds stdout and stderr
-to 1 MiB each, and sends both SIGTERM and SIGKILL to the process group on
-timeout or overflow, including when the leader exits first. Prompt text is one
+to 1 MiB each. A Linux subreaper owns each turn and stops adopted descendants,
+including processes that create a new session. It confirms that no children
+remain before the adapter returns. Prompt text is one
 subprocess argv value and never enters a shell. Child stderr is not returned,
 preventing accidental credential disclosure; failures become MCP tool errors
 with only bounded status information.
