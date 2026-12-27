@@ -4,10 +4,6 @@ All notable changes to this role are documented here.
 
 ## [Unreleased]
 
-- Hand both Hermes dashboard build workspaces, including TypeScript's
-  `web/node_modules/.tmp` cache, to the runtime identity for the build and
-  restore root ownership afterward; cover the writable-cache path in Molecule.
-
 - Pass the runtime home variables to the messaging MCP discovery subprocess.
 
 - Scope Git safe-directory trust to the runtime version probe for the
