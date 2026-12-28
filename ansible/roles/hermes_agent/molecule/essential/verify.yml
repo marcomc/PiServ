@@ -4,6 +4,7 @@
   become: true
   vars:
     hermes_agent_manage_mcp_serve: false
+    hermes_agent_resolved_version: "{{ hermes_agent_fixture_version.content | b64decode | trim }}"
   pre_tasks:
     - name: Read synthetic fixture version
       ansible.builtin.slurp:

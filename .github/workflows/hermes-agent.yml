@@ -1,24 +1,26 @@
 ---
-# NOTE: The local role CI is intentionally disabled while Hermes Agent remains a
-# PiServ-local role. Test execution has been intentionally deferred to the
-# dedicated standalone role repository, which will host the full CI matrix.
-#
-# Re-enable this workflow once the role is published and maintained separately.
-name: Hermes Agent Role (disabled)
+name: Hermes Agent Role
 
 "on":
+  pull_request:
+  push:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   lint-and-test:
-    if: false
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: ansible/roles/hermes_agent
     steps:
       - name: Check out source
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -34,5 +36,8 @@ jobs:
       - name: Lint role
         run: ansible-lint .
 
-      - name: Run Molecule
+      - name: Run unit tests
+        run: sudo env PYTHONDONTWRITEBYTECODE=1 "$(command -v python)" -m unittest discover -s tests -p 'test_*.py'
+
+      - name: Run essential Molecule scenario
         run: molecule test -s essential

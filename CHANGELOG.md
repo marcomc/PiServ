@@ -4,6 +4,12 @@
 
 Planned minor release: 0.7.0 (provisional).
 
+### Hermes Agent role CI
+
+- Run role lint, Python unit tests, and the fixture-based essential Molecule
+  scenario on pull requests and pushes; provide the fixture version to backup
+  preflight checks so they reach their intended assertions.
+
 ### Hermes local-provider proof
 
 - Continue cleanup after service-stop or override-teardown failures, report
