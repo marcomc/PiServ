@@ -595,6 +595,22 @@
         group: "{{ hermes_agent_group }}"
         mode: "0700"
 
+    - name: Install Hermes Agent backup helper
+      ansible.builtin.copy:
+        src: backup-state.py
+        dest: "{{ hermes_agent_install_dir }}/.hermes-agent-backup.py"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Install isolated Hermes Agent backup staging service
+      ansible.builtin.template:
+        src: hermes-agent-backup-stage.service.j2
+        dest: "/etc/systemd/system/{{ hermes_agent_backup_stage_service_name }}"
+        owner: root
+        group: root
+        mode: "0644"
+
     - name: Install Hermes Agent backup service
       ansible.builtin.template:
         src: hermes-agent-backup.service.j2
@@ -666,6 +682,7 @@
     path: "/etc/systemd/system/{{ item }}"
   loop:
     - "{{ hermes_agent_backup_service_name }}"
+    - "{{ hermes_agent_backup_stage_service_name }}"
     - "{{ hermes_agent_backup_timer_name }}"
   register: hermes_agent_backup_units
   changed_when: false
@@ -690,6 +707,7 @@
     state: absent
   loop:
     - "{{ hermes_agent_backup_service_name }}"
+    - "{{ hermes_agent_backup_stage_service_name }}"
     - "{{ hermes_agent_backup_timer_name }}"
   when: not hermes_agent_manage_backup
   notify: Reload systemd daemon

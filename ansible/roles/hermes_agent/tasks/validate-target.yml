@@ -120,6 +120,14 @@
       - hermes_agent_dashboard_service_name != hermes_agent_backup_service_name
       - hermes_agent_dashboard_service_name != hermes_agent_backup_timer_name
       - hermes_agent_backup_service_name != hermes_agent_backup_timer_name
+      - hermes_agent_backup_stage_service_name is match('^[A-Za-z0-9][A-Za-z0-9_.@-]*\\.service$')
+      - hermes_agent_backup_stage_service_name != hermes_agent_backup_service_name
+      - hermes_agent_backup_stage_service_name != hermes_agent_dashboard_service_name
+      - >-
+        hermes_agent_backup_stage_service_name not in
+        (hermes_agent_local_models |
+        map(attribute='id') |
+        map('regex_replace', '^(.*)$', 'hermes-local-model-\\1.service') | list)
       - >-
         hermes_agent_dashboard_service_managed_state_file !=
         hermes_agent_backup_service_managed_state_file
@@ -272,6 +280,7 @@
         hermes_agent_dashboard_service_managed_state_file not in [
           '/etc/systemd/system/' ~ hermes_agent_dashboard_service_name,
           '/etc/systemd/system/' ~ hermes_agent_backup_service_name,
+          '/etc/systemd/system/' ~ hermes_agent_backup_stage_service_name,
           '/etc/systemd/system/' ~ hermes_agent_backup_timer_name
         ]
       - hermes_agent_dashboard_service_state_paths.results[0].stdout ==
@@ -332,6 +341,7 @@
         hermes_agent_backup_service_managed_state_file not in [
           '/etc/systemd/system/' ~ hermes_agent_dashboard_service_name,
           '/etc/systemd/system/' ~ hermes_agent_backup_service_name,
+          '/etc/systemd/system/' ~ hermes_agent_backup_stage_service_name,
           '/etc/systemd/system/' ~ hermes_agent_backup_timer_name
         ]
       - hermes_agent_backup_service_state_paths.results[0].stdout ==
@@ -392,6 +402,7 @@
         hermes_agent_backup_timer_managed_state_file not in [
           '/etc/systemd/system/' ~ hermes_agent_dashboard_service_name,
           '/etc/systemd/system/' ~ hermes_agent_backup_service_name,
+          '/etc/systemd/system/' ~ hermes_agent_backup_stage_service_name,
           '/etc/systemd/system/' ~ hermes_agent_backup_timer_name
         ]
       - hermes_agent_backup_timer_state_paths.results[0].stdout ==
@@ -419,6 +430,29 @@
     fail_msg: >-
       Hermes Agent backup timer managed state must use a canonical private
       target with a safe parent and must not alias the timer systemd unit.
+
+- name: Inspect Hermes backup staging unit inode
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/{{ hermes_agent_backup_stage_service_name }}"
+    follow: false
+  register: hermes_agent_backup_stage_unit_state
+  changed_when: false
+  check_mode: false
+
+- name: Reject managed-state aliases with the backup staging unit
+  ansible.builtin.assert:
+    that:
+      - >-
+        not item.stat.exists or not hermes_agent_backup_stage_unit_state.stat.exists or
+        item.stat.dev != hermes_agent_backup_stage_unit_state.stat.dev or
+        item.stat.inode != hermes_agent_backup_stage_unit_state.stat.inode
+    fail_msg: Managed-state files must not alias the backup staging unit inode.
+  loop:
+    - "{{ hermes_agent_dashboard_service_state_targets.results[0] }}"
+    - "{{ hermes_agent_backup_service_state_targets.results[0] }}"
+    - "{{ hermes_agent_backup_timer_state_targets.results[0] }}"
+  loop_control:
+    label: "{{ item.item }}"
 
 - name: Reject managed systemd unit marker inode aliases
   ansible.builtin.assert:

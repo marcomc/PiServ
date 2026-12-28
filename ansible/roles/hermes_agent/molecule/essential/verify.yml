@@ -32,13 +32,11 @@
         url: http://127.0.0.1:9119/
         status_code: 200
 
-    - name: Run scheduled backup service
-      ansible.builtin.command:
-        argv:
-          - systemctl
-          - start
-          - hermes-agent-backup.service
-      changed_when: true
+    - name: Verify scheduled backup and isolated restore
+      ansible.builtin.include_tasks: tasks/backup-restore.yml
+
+    - name: Verify backup staging preflight and non-default installation
+      ansible.builtin.include_tasks: tasks/backup-stage-preflight.yml
 
     - name: Find Hermes Agent backup archive
       ansible.builtin.find:

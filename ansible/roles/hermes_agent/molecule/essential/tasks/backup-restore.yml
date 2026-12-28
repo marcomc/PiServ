@@ -1,0 +1,212 @@
+---
+- name: Exercise private backup records and isolated restore
+  block:
+    - name: Create private record fixture directories
+      ansible.builtin.file:
+        path: "/var/lib/hermes-agent/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - plugins
+        - logs/update_receipts
+        - plugin-data/hermes-mobile-push
+        - profiles/backup-fixture/plugins
+        - profiles/backup-fixture/logs/update_receipts
+
+    - name: Create root-owned installer record fixtures
+      ansible.builtin.copy:
+        content: "private backup fixture\n"
+        dest: "/var/lib/hermes-agent/{{ item }}"
+        owner: root
+        group: root
+        mode: "0600"
+      loop:
+        - spawn-ledger.json.corrupt
+        - plugins/.install-metadata.json
+        - logs/update_receipts/latest.json
+        - plugin-data/hermes-mobile-push/preview_key
+        - plugin-data/hermes-mobile-push/preview_key.lock
+        - profiles/backup-fixture/plugins/.install-metadata.json
+        - profiles/backup-fixture/logs/update_receipts/latest.json
+
+    - name: Prove the runtime identity cannot read the source record
+      become: true
+      become_user: hermes-agent
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/test
+          - -r
+          - /var/lib/hermes-agent/spawn-ledger.json.corrupt
+      register: hermes_agent_backup_unreadable
+      changed_when: false
+      failed_when: hermes_agent_backup_unreadable.rc != 1
+
+    - name: Create a dormant WAL database fixture
+      become: true
+      become_user: hermes-agent
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -I
+          - -c
+          - >-
+            import sqlite3;
+            db = sqlite3.connect('/var/lib/hermes-agent/backup-fixture.db');
+            db.execute('PRAGMA journal_mode=WAL');
+            db.execute('CREATE TABLE fixture (value TEXT)');
+            db.execute("INSERT INTO fixture VALUES ('dormant')");
+            db.commit();
+            db.close()
+      changed_when: true
+
+    - name: Run the scheduled backup with private records
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - start
+          - hermes-agent-backup.service
+      changed_when: true
+
+    - name: Inspect archive writer identity and capabilities
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - hermes-agent-backup.service
+          - --property=User
+          - --property=CapabilityBoundingSet
+      register: hermes_agent_backup_identity
+      changed_when: false
+
+    - name: Require an unprivileged archive writer
+      ansible.builtin.assert:
+        that:
+          - "'User=hermes-agent' in hermes_agent_backup_identity.stdout_lines"
+          - "'CapabilityBoundingSet=' in hermes_agent_backup_identity.stdout_lines"
+
+    - name: Locate the newly published backup
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -I
+          - -c
+          - >-
+            from pathlib import Path;
+            print(max(Path('/var/backups/hermes-agent').glob('hermes-backup-*T*Z.zip')))
+      register: hermes_agent_backup_fixture_archive
+      changed_when: false
+
+    - name: Create an isolated restore directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: hermes-restore-
+      register: hermes_agent_backup_fixture_restore
+
+    - name: Restore the archive into the isolated directory
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -I
+          - /usr/local/lib/hermes-agent/.hermes-agent-backup.py
+          - restore
+          - "{{ hermes_agent_backup_fixture_archive.stdout }}"
+          - "{{ hermes_agent_backup_fixture_restore.path }}"
+      changed_when: true
+
+    - name: Compare original and restored private metadata
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /var/lib/hermes-agent/spawn-ledger.json.corrupt
+        - "{{ hermes_agent_backup_fixture_restore.path }}/spawn-ledger.json.corrupt"
+        - /var/lib/hermes-agent/plugins/.install-metadata.json
+        - "{{ hermes_agent_backup_fixture_restore.path }}/plugins/.install-metadata.json"
+        - /var/lib/hermes-agent/logs/update_receipts/latest.json
+        - "{{ hermes_agent_backup_fixture_restore.path }}/logs/update_receipts/latest.json"
+        - /var/lib/hermes-agent/plugin-data/hermes-mobile-push/preview_key
+        - "{{ hermes_agent_backup_fixture_restore.path }}/plugin-data/hermes-mobile-push/preview_key"
+        - /var/lib/hermes-agent/profiles/backup-fixture/plugins/.install-metadata.json
+        - "{{ hermes_agent_backup_fixture_restore.path }}/profiles/backup-fixture/plugins/.install-metadata.json"
+        - /var/lib/hermes-agent/profiles/backup-fixture/logs/update_receipts/latest.json
+        - "{{ hermes_agent_backup_fixture_restore.path }}/profiles/backup-fixture/logs/update_receipts/latest.json"
+      register: hermes_agent_backup_fixture_stats
+
+    - name: Require identical contents and ownership for each restored record
+      ansible.builtin.assert:
+        that:
+          - item.0.stat.exists
+          - item.1.stat.exists
+          - item.0.stat.checksum == item.1.stat.checksum
+          - item.0.stat.uid == item.1.stat.uid
+          - item.0.stat.gid == item.1.stat.gid
+          - item.0.stat.mode == item.1.stat.mode
+      loop: "{{ hermes_agent_backup_fixture_stats.results | batch(2) | list }}"
+
+    - name: Record published archives before the failure test
+      ansible.builtin.find:
+        paths: /var/backups/hermes-agent
+        patterns: hermes-backup-*.zip
+        file_type: file
+      register: hermes_agent_backup_before_failure
+
+    - name: Create an unexpected unreadable source
+      ansible.builtin.copy:
+        content: "unreadable fixture\n"
+        dest: /var/lib/hermes-agent/unexpected-private-fixture
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Attempt backup with an unapproved private file
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - start
+          - hermes-agent-backup.service
+      register: hermes_agent_backup_failure
+      changed_when: true
+      failed_when: false
+
+    - name: Inspect archives after the failed backup
+      ansible.builtin.find:
+        paths: /var/backups/hermes-agent
+        patterns: hermes-backup-*.zip
+        file_type: file
+      register: hermes_agent_backup_after_failure
+
+    - name: Require failure without publication or retention
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_backup_failure.rc != 0
+          - >-
+            hermes_agent_backup_before_failure.files | map(attribute='path') | sort ==
+            hermes_agent_backup_after_failure.files | map(attribute='path') | sort
+
+  always:
+    - name: Remove isolated restore directory
+      ansible.builtin.file:
+        path: "{{ hermes_agent_backup_fixture_restore.path }}"
+        state: absent
+      when: hermes_agent_backup_fixture_restore.path is defined
+
+    - name: Remove private record fixtures
+      ansible.builtin.file:
+        path: "/var/lib/hermes-agent/{{ item }}"
+        state: absent
+      loop:
+        - spawn-ledger.json.corrupt
+        - plugins/.install-metadata.json
+        - logs/update_receipts/latest.json
+        - plugin-data/hermes-mobile-push/preview_key
+        - plugin-data/hermes-mobile-push/preview_key.lock
+        - profiles/backup-fixture
+        - unexpected-private-fixture
+        - backup-fixture.db
+
+    - name: Clear the expected failed backup unit state
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - reset-failed
+          - hermes-agent-backup.service
+      changed_when: false

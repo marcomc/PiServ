@@ -1,0 +1,31 @@
+# Managed by marcomc.hermes_agent
+[Unit]
+Description=Stage private Hermes Agent installer records for backup
+RequiresMountsFor={{ hermes_agent_home }}
+StopWhenUnneeded=true
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+User=root
+Group={{ hermes_agent_group }}
+RuntimeDirectory=hermes-backup-private-{{ (hermes_agent_home | hash('sha256'))[:16] }}
+RuntimeDirectoryMode=0750
+ExecStart=/usr/bin/python3 -I {{ hermes_agent_install_dir }}/.hermes-agent-backup.py stage {{ hermes_agent_home }} /run/hermes-backup-private-{{ (hermes_agent_home | hash('sha256'))[:16] }}
+TemporaryFileSystem=/:ro
+BindReadOnlyPaths=/usr /lib -/lib64 {{ hermes_agent_home }} {{ hermes_agent_install_dir }}/.hermes-agent-backup.py
+BindPaths=/run/hermes-backup-private-{{ (hermes_agent_home | hash('sha256'))[:16] }}
+ReadWritePaths=/run/hermes-backup-private-{{ (hermes_agent_home | hash('sha256'))[:16] }}
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateNetwork=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX
+UMask=0027

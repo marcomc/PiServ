@@ -711,11 +711,60 @@ ssh "admin@${PISERV_IP:-PiServ.local}" '
 ```
 
 Archives include credentials and therefore remain owned by `hermes-agent` in a
-`0700` directory. The timer retains 30 days.
+`0700` directory, with files set to `0600`. The timer retains managed archives
+for 30 days. Existing upstream-format archives are left untouched.
+
+The archive writer runs without capabilities as the Hermes identity. A separate
+systemd oneshot stages only root-owned installer records at the home and profile
+roots, including the corrupt spawn ledger, plugin installation metadata, JSON
+update receipts and the mobile-push preview key and lock. Its filesystem
+namespace exposes the Hermes home read-only,
+the system runtime and a private runtime directory. The directory is removed
+when the backup no longer needs it. Source permissions and private keys remain
+unchanged. Unexpected unreadable files fail the backup.
+
+The writer verifies every payload against its SHA-256 inventory before atomic
+publication. Failed runs remove their partial archive and leave prior archives
+and retention untouched. SQLite databases are copied through the online backup
+API and checked for integrity. Regenerable runtime trees, caches, database
+sidecars and Unix sockets are excluded.
+
+Use the role's restore helper for new archives. It restores recorded ownership,
+permissions, timestamps and symlinks into an existing empty private directory.
+Keep that directory inside a root-only parent during verification. For example,
+on PiServ with a selected archive path in `archive`:
+
+```sh
+parent=$(sudo mktemp -d /run/hermes-restore-XXXXXX)
+sudo install -d -m 0700 "$parent/home"
+sudo chmod =700 "$parent/home"
+sudo /usr/bin/python3 -I /usr/local/lib/hermes-agent/.hermes-agent-backup.py \
+  restore "$archive" "$parent/home"
+sudo stat -c '%n %a %u:%g' "$parent/home/spawn-ledger.json.corrupt"
+sudo rm -r -- "$parent"
+```
+
+Inspect `journalctl -u hermes-agent-backup.service` and the staging unit
+when a run fails. Check the service result and a restored record's content and
+metadata before treating a new archive as usable. Legacy ZIP files retain
+their original upstream restore procedure.
 
 Test restore only into a separate temporary Hermes home until the persistence
 gate is complete. Never overwrite the live home without a fresh backup and an
 explicit maintenance window.
+
+### PiServ validation on 2026-12-28
+
+`sudo systemctl start hermes-agent-backup.service` completed with status 0 as
+`hermes-agent` with an empty capability bounding set. The new archive
+`hermes-backup-20261228T192352350447Z.zip` contained 2,920 entries. An isolated
+restore verified the content, ownership and permissions of all 27 private
+records, the configuration and three SSH private keys. SQLite integrity checks
+passed. The 33 existing archives were preserved.
+
+The timer remained enabled and active, and the staging directory was removed
+after the run. The next check is the scheduled service result and archive
+validation after the next timer activation.
 
 ## Recovery
 

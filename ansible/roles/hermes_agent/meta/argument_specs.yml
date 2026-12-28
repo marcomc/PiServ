@@ -425,6 +425,9 @@ argument_specs:
         type: path
         default: /etc/systemd/system/.hermes-agent-backup-timer-managed.yml
         description: Root-only provenance record for the managed backup timer.
+      hermes_agent_backup_stage_service_name:
+        type: str
+        description: Home-derived name of the private-record staging unit.
       hermes_agent_backup_retention_days:
         type: int
         default: 30

@@ -147,6 +147,8 @@ hermes_agent_manage_backup: false
 hermes_agent_backup_group: ""
 hermes_agent_backup_dir: /var/backups/hermes-agent
 hermes_agent_backup_service_name: hermes-agent-backup.service
+hermes_agent_backup_stage_service_name: >-
+  hermes-agent-backup-stage-{{ (hermes_agent_home | hash('sha256'))[:16] }}.service
 hermes_agent_backup_service_managed_state_file: >-
   /etc/systemd/system/.hermes-agent-backup-service-managed.yml
 hermes_agent_backup_timer_name: hermes-agent-backup.timer

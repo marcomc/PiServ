@@ -6,6 +6,7 @@
   loop:
     - "{{ hermes_agent_dashboard_service_name }}"
     - "{{ hermes_agent_backup_service_name }}"
+    - "{{ hermes_agent_backup_stage_service_name }}"
     - "{{ hermes_agent_backup_timer_name }}"
   register: hermes_agent_systemd_unit_targets
   changed_when: false

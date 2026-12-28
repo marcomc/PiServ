@@ -2,16 +2,6 @@
 
 ## Current
 
-- [x] **Integrate Hermes WebUI and Gateway**
-  - Native services use the installed Agent environment and shared history.
-    The [runbook](docs/runbooks/hermes-webui.md) covers private access,
-    password recovery, scheduler checks and isolated regression tests.
-- [ ] **Restore complete scheduled Hermes backups after package installation**
-  - The scheduled backup kept an incomplete archive. The runtime account
-    could not read private installer records and mobile plugin state. Confirm
-    with `journalctl -u hermes-agent-backup.service` and compare the backup
-    inventory under the service identity. Preserve private key ownership.
-    Verify a complete archive and an isolated restore before closing this item.
 - [ ] **Prepare the standalone Hermes WebUI role for Galaxy publication**
   - Extract the reusable role and add standalone CI for the supported Debian
     releases before publishing. Keep host policy and Serve in this repository.
