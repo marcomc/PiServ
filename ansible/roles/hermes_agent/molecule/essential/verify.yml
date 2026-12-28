@@ -35,6 +35,9 @@
     - name: Verify scheduled backup and isolated restore
       ansible.builtin.include_tasks: tasks/backup-restore.yml
 
+    - name: Verify backup staging preflight and non-default installation
+      ansible.builtin.include_tasks: tasks/backup-stage-preflight.yml
+
     - name: Find Hermes Agent backup archive
       ansible.builtin.find:
         paths: /var/backups/hermes-agent

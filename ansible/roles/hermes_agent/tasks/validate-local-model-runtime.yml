@@ -114,7 +114,9 @@
     - "{{ hermes_agent_local_models_managed_state_file }}"
     - "/etc/systemd/system/{{ hermes_agent_dashboard_service_name }}"
     - "/etc/systemd/system/{{ hermes_agent_backup_service_name }}"
+    - "/etc/systemd/system/{{ hermes_agent_backup_stage_service_name }}"
     - "/etc/systemd/system/{{ hermes_agent_backup_timer_name }}"
+    - "{{ hermes_agent_install_dir }}/.hermes-agent-backup.py"
     - "{{ hermes_agent_download_cache_dir }}/.hermes-agent-managed.yml"
   register: hermes_agent_local_model_other_identities
   changed_when: false

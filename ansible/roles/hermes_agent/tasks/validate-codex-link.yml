@@ -131,6 +131,7 @@
       - "{{ hermes_agent_dashboard_service_managed_state_file }}"
       - "{{ hermes_agent_backup_service_managed_state_file }}"
       - "{{ hermes_agent_backup_timer_managed_state_file }}"
+      - "{{ hermes_agent_install_dir }}/.hermes-agent-backup.py"
       - "{{ hermes_agent_local_model_benchmark_helper_path }}"
       - "{{ hermes_agent_local_models_managed_state_file }}"
       - "{{ hermes_agent_local_model_llama_cli_path }}"
@@ -148,6 +149,7 @@
         hermes_agent_inference_provenance_plugin_name }}/__init__.py
       - "/etc/systemd/system/{{ hermes_agent_dashboard_service_name }}"
       - "/etc/systemd/system/{{ hermes_agent_backup_service_name }}"
+      - "/etc/systemd/system/{{ hermes_agent_backup_stage_service_name }}"
       - "/etc/systemd/system/{{ hermes_agent_backup_timer_name }}"
       - "{{ hermes_agent_download_cache_dir }}/.hermes-agent-managed.yml"
       - >-

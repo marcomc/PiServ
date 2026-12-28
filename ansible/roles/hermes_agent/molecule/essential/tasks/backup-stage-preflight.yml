@@ -1,0 +1,153 @@
+---
+- name: Verify backup staging paths and managed-state isolation
+  block:
+    - name: Reject a managed marker at the staging unit path
+      block:
+        - name: Validate staging unit path collision
+          ansible.builtin.include_role:
+            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+            tasks_from: validate-target.yml
+          vars:
+            hermes_agent_supported_architectures:
+              - "{{ ansible_facts['architecture'] }}"
+            hermes_agent_backup_service_managed_state_file: >-
+              /etc/systemd/system/{{ hermes_agent_backup_stage_service_name }}
+
+        - name: Fail if staging unit path collision was accepted
+          ansible.builtin.fail:
+            msg: The staging unit must remain distinct from managed markers.
+      rescue:
+        - name: Require rejection by backup service path validation
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require safe Hermes Agent backup service managed-state paths'
+
+    - name: Create a private staging unit alias fixture
+      ansible.builtin.copy:
+        content: "private alias fixture\n"
+        dest: /etc/systemd/system/hermes-backup-alias-fixture.service
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Hard-link the staging unit alias fixture
+      ansible.builtin.file:
+        src: /etc/systemd/system/hermes-backup-alias-fixture.service
+        path: /etc/systemd/system/.hermes-backup-alias-fixture.yml
+        state: hard
+        mode: "0600"
+
+    - name: Reject a managed marker hard-linked to the staging unit
+      block:
+        - name: Validate staging unit inode collision
+          ansible.builtin.include_role:
+            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+            tasks_from: validate-target.yml
+          vars:
+            hermes_agent_supported_architectures:
+              - "{{ ansible_facts['architecture'] }}"
+            hermes_agent_backup_stage_service_name: hermes-backup-alias-fixture.service
+            hermes_agent_backup_service_managed_state_file: >-
+              /etc/systemd/system/.hermes-backup-alias-fixture.yml
+
+        - name: Fail if staging unit inode collision was accepted
+          ansible.builtin.fail:
+            msg: The staging unit must not share an inode with a managed marker.
+      rescue:
+        - name: Require rejection by staging inode validation
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Reject managed-state aliases with the backup staging unit'
+
+    - name: Create non-default staging fixture directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /opt/hermes-backup-stage-fixture
+        - /var/lib/hermes-backup-stage-fixture
+
+    - name: Install the helper outside the default installation root
+      ansible.builtin.copy:
+        src: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/files/backup-state.py"
+        dest: /opt/hermes-backup-stage-fixture/.hermes-agent-backup.py
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Create a root-only staging fixture record
+      ansible.builtin.copy:
+        content: "private staging fixture\n"
+        dest: /var/lib/hermes-backup-stage-fixture/spawn-ledger.json.corrupt
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Render the staging unit with a non-default installation root
+      ansible.builtin.template:
+        src: >-
+          {{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/templates/hermes-agent-backup-stage.service.j2
+        dest: /etc/systemd/system/hermes-backup-stage-fixture.service
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        hermes_agent_group: hermes-agent
+        hermes_agent_install_dir: /opt/hermes-backup-stage-fixture
+        hermes_agent_home: /var/lib/hermes-backup-stage-fixture
+
+    - name: Install an unprivileged consumer for the staged record
+      ansible.builtin.copy:
+        content: |
+          [Unit]
+          Requires=hermes-backup-stage-fixture.service
+          After=hermes-backup-stage-fixture.service
+          [Service]
+          Type=oneshot
+          User=hermes-agent
+          Group=hermes-agent
+          ExecStart=/usr/bin/test -r /run/hermes-backup-private-{{ ('/var/lib/hermes-backup-stage-fixture' | hash('sha256'))[:16] }}/spawn-ledger.json.corrupt
+        dest: /etc/systemd/system/hermes-backup-consumer-fixture.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Run the staging consumer in the systemd namespace
+      ansible.builtin.systemd_service:
+        name: hermes-backup-consumer-fixture.service
+        daemon_reload: true
+        state: started
+
+  always:
+    - name: Stop temporary staging services
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - stop
+          - hermes-backup-consumer-fixture.service
+          - hermes-backup-stage-fixture.service
+      changed_when: false
+      failed_when: false
+
+    - name: Remove backup staging fixtures
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/hermes-backup-consumer-fixture.service
+        - /etc/systemd/system/hermes-backup-stage-fixture.service
+        - /etc/systemd/system/.hermes-backup-alias-fixture.yml
+        - /etc/systemd/system/hermes-backup-alias-fixture.service
+        - /opt/hermes-backup-stage-fixture
+        - /var/lib/hermes-backup-stage-fixture
+
+    - name: Reload systemd after removing staging fixtures
+      ansible.builtin.systemd_service:
+        daemon_reload: true
