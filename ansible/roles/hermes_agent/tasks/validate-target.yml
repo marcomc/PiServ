@@ -120,6 +120,14 @@
       - hermes_agent_dashboard_service_name != hermes_agent_backup_service_name
       - hermes_agent_dashboard_service_name != hermes_agent_backup_timer_name
       - hermes_agent_backup_service_name != hermes_agent_backup_timer_name
+      - hermes_agent_backup_stage_service_name is match('^[A-Za-z0-9][A-Za-z0-9_.@-]*\\.service$')
+      - hermes_agent_backup_stage_service_name != hermes_agent_backup_service_name
+      - hermes_agent_backup_stage_service_name != hermes_agent_dashboard_service_name
+      - >-
+        hermes_agent_backup_stage_service_name not in
+        (hermes_agent_local_models |
+        map(attribute='id') |
+        map('regex_replace', '^(.*)$', 'hermes-local-model-\\1.service') | list)
       - >-
         hermes_agent_dashboard_service_managed_state_file !=
         hermes_agent_backup_service_managed_state_file

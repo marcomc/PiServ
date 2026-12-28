@@ -175,6 +175,7 @@ Until then, include the local role by its role directory name:
 | `hermes_agent_backup_group` | empty | Existing group permitted to access the backup path. |
 | `hermes_agent_backup_dir` | `/var/backups/hermes-agent` | Backup archive directory. |
 | `hermes_agent_backup_service_name` | `hermes-agent-backup.service` | Role-marked backup systemd service target. |
+| `hermes_agent_backup_stage_service_name` | Home-derived name | Sandboxed private-record staging unit. |
 | `hermes_agent_backup_service_managed_state_file` | systemd unit directory marker | Root-only name and checksum record used to retire a renamed backup service safely. |
 | `hermes_agent_backup_timer_name` | `hermes-agent-backup.timer` | Role-marked backup systemd timer target. |
 | `hermes_agent_backup_timer_managed_state_file` | systemd unit directory marker | Root-only name and checksum record used to retire a renamed backup timer safely. |

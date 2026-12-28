@@ -4,6 +4,15 @@
 
 Planned minor release: 0.7.0 (provisional).
 
+### Hermes scheduled backups
+
+- Stage only private installer records in a sandboxed oneshot and archive them
+  under the runtime identity without changing source ownership or keys.
+- Verify archive payloads and SQLite snapshots before publication, retain
+  previous archives on failure, and support isolated metadata-preserving restore.
+- Validate the repair on PiServ with 27 private records, including mobile keys,
+  and preserve all existing archives during the isolated restore test.
+
 ### Hermes UniFi Network
 
 - Add a Network MCP installation role and Hermes stdio integration.
@@ -61,6 +70,8 @@ Planned minor release: 0.7.0 (provisional).
 
 - Serve password-protected Hermex access through Tailscale Serve and share
   the existing Agent profile and Desktop conversation history.
+- Document private access, password recovery, scheduler checks and isolated
+  regression tests in the [WebUI runbook](docs/runbooks/hermes-webui.md).
 - Keep the saved password across deployments and rotate it only on request.
   Check the running service, authenticated sessions and private HTTPS route.
 - Run scheduled jobs in the Agent Gateway with the installed Hermes Python

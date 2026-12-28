@@ -4,6 +4,10 @@ All notable changes to this role are documented here.
 
 ## [Unreleased]
 
+- Stage private installer records in a sandboxed oneshot for unprivileged,
+  verified backups. Preserve source metadata and retain prior archives on failure.
+- Add isolated restore and SQLite snapshot validation for scheduled archives.
+
 - Authenticate checkout metadata before invoking Git. Verify the origin,
   index and tracked content through the same read-only check for the Agent,
   Gateway and dependent services.
