@@ -1,2 +1,15 @@
 ---
-collections: []
+# Official releases, pinned by commit for reproducible fixture dependencies.
+collections:
+  # ansible.posix 2.2.2
+  - name: https://github.com/ansible-collections/ansible.posix.git
+    type: git
+    version: e98d9a0756458be1ac710988498000973889075c
+  # community.library_inventory_filtering_v1 1.1.5
+  - name: https://github.com/ansible-collections/community.library_inventory_filtering.git
+    type: git
+    version: 5f70dd8678885157cb186e8b64382a30cab3e12f
+  # community.docker 5.4.2
+  - name: https://github.com/ansible-collections/community.docker.git
+    type: git
+    version: ade613b433b4511d918141ad926b88b5c623a207

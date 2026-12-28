@@ -56,9 +56,8 @@
 - [ ] Validate the managed shutdown email notification path and confirm that a planned
   `sudo systemctl reboot` sends a message with the command, requesting user,
   and UTC request time before the network is stopped.
-- [ ] Reinstate Hermes Agent role CI in the dedicated standalone role repository,
-  and keep the role local workflow intentionally disabled in PiServ until that
-  repository owns the long-term CI matrix.
+- [ ] Reinstate the full Hermes Agent role CI matrix in the dedicated standalone
+  role repository before publication.
 - [ ] Add a CI target that executes the dedicated `wifi_watchdog` test harness
   (`ansible/roles/wifi_watchdog/tests/test-watchdog.sh`) so it is enforced during
   merges and does not regress in isolation.
