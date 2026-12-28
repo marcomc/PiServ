@@ -1,0 +1,274 @@
+---
+- name: Exercise dashboard rotation against isolated files
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_become: false
+    hermes_agent_runtime_user_available: true
+    hermes_agent_dashboard_manage_basic_auth: true
+    hermes_agent_manage_dashboard: true
+    hermes_agent_dashboard_basic_auth_username: fixture-admin
+    hermes_agent_dashboard_basic_auth_session_ttl_seconds: 1234
+    hermes_agent_user: root
+    hermes_agent_group: root
+    hermes_agent_install_dir: "{{ fixture_dir.path }}/install"
+    hermes_agent_runtime_venv: "{{ fixture_dir.path }}/venv"
+    hermes_agent_home: "{{ fixture_dir.path }}/home"
+    hermes_agent_managed_config_path: "{{ fixture_dir.path }}/install/config.yaml"
+    hermes_agent_dashboard_basic_auth_state_file: "{{ fixture_dir.path }}/auth.yml"
+    hermes_agent_dashboard_basic_auth_bootstrap_password_file: "{{ fixture_dir.path }}/password"
+    hermes_agent_dashboard_rotation_journal: "{{ fixture_dir.path }}/auth.yml.rotation.yml"
+    hermes_agent_dashboard_rotation_paths:
+      - "{{ hermes_agent_dashboard_basic_auth_state_file }}"
+      - "{{ hermes_agent_dashboard_basic_auth_bootstrap_password_file }}"
+      - "{{ hermes_agent_dashboard_basic_auth_bootstrap_password_file }}.managed.yml"
+      - "{{ hermes_agent_managed_config_path }}"
+  tasks:
+    - name: Create a private fixture root
+      ansible.builtin.tempfile:
+        state: directory
+        path: /root
+        prefix: hermes-rotation-test-
+      register: fixture_dir
+
+    - name: Exercise credential lifecycle
+      block:
+        - name: Create fixture directories
+          ansible.builtin.file:
+            path: "{{ fixture_dir.path }}/{{ item }}"
+            state: directory
+            mode: "0700"
+          loop:
+            - install/plugins/dashboard_auth
+            - venv/bin
+            - home
+
+        - name: Provide the fixture Python executable
+          ansible.builtin.file:
+            src: /usr/bin/python3
+            dest: "{{ fixture_dir.path }}/venv/bin/python"
+            state: link
+
+        - name: Provide a fixture password hasher
+          ansible.builtin.copy:
+            dest: "{{ fixture_dir.path }}/install/plugins/dashboard_auth/basic.py"
+            mode: "0600"
+            content: |
+              import hashlib
+              def hash_password(password):
+                  return hashlib.sha256(password.encode()).hexdigest()
+
+        - name: Reject an empty rotation password
+          block:
+            - name: Validate empty input
+              ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/validate-dashboard-rotation-request.yml
+              vars:
+                hermes_agent_dashboard_rotate_basic_auth: true
+                hermes_agent_dashboard_requested_password: ""
+
+            - name: Fail on unexpected acceptance
+              ansible.builtin.fail:
+                msg: Empty input was accepted.
+          rescue:
+            - name: Verify the intended validation rejected empty input
+              ansible.builtin.assert:
+                that: ansible_failed_task.name == 'Require an explicit dashboard rotation request'
+
+        - name: Reject multiline rotation passwords
+          block:
+            - name: Validate multiline input
+              ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/validate-dashboard-rotation-request.yml
+              vars:
+                hermes_agent_dashboard_rotate_basic_auth: true
+                hermes_agent_dashboard_requested_password: "first\nsecond"
+
+            - name: Fail on unexpected acceptance
+              ansible.builtin.fail:
+                msg: Multiline input was accepted.
+          rescue:
+            - name: Verify the intended validation rejected multiline input
+              ansible.builtin.assert:
+                that: ansible_failed_task.name == 'Require an explicit dashboard rotation request'
+
+        - name: Initialize credentials through the normal role lifecycle
+          ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/dashboard-auth.yml
+          vars:
+            hermes_agent_dashboard_rotate_basic_auth: false
+
+        - name: Store the existing policy with a nondefault session lifetime
+          ansible.builtin.copy:
+            dest: "{{ hermes_agent_managed_config_path }}"
+            mode: "0640"
+            content: >-
+              {{ {'dashboard': {'basic_auth': hermes_agent_dashboard_basic_auth | combine({'custom': 'keep'}),
+                                'port': 12345},
+                  'other': {'enabled': true}} | to_nice_yaml }}
+          no_log: true
+
+        - name: Read the original policy and credentials
+          ansible.builtin.slurp:
+            src: "{{ item }}"
+          loop: "{{ hermes_agent_dashboard_rotation_paths }}"
+          register: original
+          no_log: true
+
+        - name: Initialize the runtime policy mount point
+          ansible.builtin.copy:
+            dest: "{{ hermes_agent_home }}/config.yaml"
+            content: "{{ original.results[3].content | b64decode }}"
+            mode: "0600"
+          no_log: true
+
+        - name: Set the original service policy
+          ansible.builtin.set_fact:
+            hermes_agent_service_policy: "{{ original.results[3] }}"
+          no_log: true
+
+        - name: Save the original generation
+          ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/save-dashboard-rotation.yml
+
+        - name: Rotate with a supplied password
+          ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/dashboard-auth.yml
+          vars:
+            hermes_agent_dashboard_rotate_basic_auth: true
+            hermes_agent_dashboard_requested_password: fixture-new-password
+            hermes_agent_dashboard_record_rotation_proposal: true
+
+        - name: Publish the new policy using the shared rotation tasks
+          ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/publish-dashboard-rotation.yml
+
+        - name: Read the rotated files
+          ansible.builtin.slurp:
+            src: "{{ item }}"
+          loop: "{{ hermes_agent_dashboard_rotation_paths + [hermes_agent_home ~ '/config.yaml'] }}"
+          register: rotated
+          no_log: true
+
+        - name: Verify password, policy preservation and publication
+          vars:
+            policy: "{{ rotated.results[3].content | b64decode | from_yaml }}"
+            old_policy: "{{ original.results[3].content | b64decode | from_yaml }}"
+          ansible.builtin.assert:
+            that:
+              - rotated.results[1].content | b64decode == 'fixture-new-password'
+              - rotated.results[0].content != original.results[0].content
+              - rotated.results[3].content == rotated.results[4].content
+              - policy.dashboard.basic_auth.session_ttl_seconds == 1234
+              - policy.dashboard.basic_auth.custom == 'keep'
+              - policy.dashboard.basic_auth.password_hash == ('fixture-new-password' | hash('sha256'))
+              - policy.dashboard.port == old_policy.dashboard.port
+              - policy.other == old_policy.other
+              - policy.dashboard.basic_auth.password_hash != old_policy.dashboard.basic_auth.password_hash
+          no_log: true
+
+        - name: Apply the publication notifications
+          ansible.builtin.meta: flush_handlers
+
+        - name: Verify both service notifications were delivered
+          ansible.builtin.assert:
+            that:
+              - fixture_dashboard_restarted | default(false)
+              - fixture_gateway_reloaded | default(false)
+
+        - name: Read and validate the saved generation
+          ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/read-dashboard-rotation-journal.yml
+
+        - name: Reject an intervening policy deployment
+          block:
+            - name: Change an unrelated policy setting
+              ansible.builtin.copy:
+                dest: "{{ hermes_agent_managed_config_path }}"
+                content: "{{ (rotated.results[3].content | b64decode | from_yaml) | combine({'other': {'enabled': false}}) | to_nice_yaml }}"
+                mode: "0640"
+              no_log: true
+
+            - name: Validate recovery after a later deployment
+              ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/validate-dashboard-rotation-recovery.yml
+
+            - name: Fail if intervening changes were accepted
+              ansible.builtin.fail:
+                msg: Recovery accepted an unrelated policy change.
+          rescue:
+            - name: Require the recovery guard to reject the change
+              ansible.builtin.assert:
+                that: ansible_failed_task.name == 'Reject changes outside the saved or proposed generation'
+
+        - name: Restore the rotated fixture policy
+          ansible.builtin.copy:
+            dest: "{{ hermes_agent_managed_config_path }}"
+            content: "{{ rotated.results[3].content | b64decode }}"
+            mode: "0640"
+          no_log: true
+
+        - name: Simulate a failure during runtime publication
+          block:
+            - name: Leave the previous runtime configuration mounted
+              ansible.builtin.copy:
+                dest: "{{ hermes_agent_home }}/config.yaml"
+                content: "{{ original.results[3].content | b64decode }}"
+                mode: "0600"
+              no_log: true
+
+            - name: Inject a publication failure
+              ansible.builtin.fail:
+                msg: Simulated publication failure.
+          rescue:
+            - name: Verify the injected failure
+              ansible.builtin.assert:
+                that: ansible_failed_task.name == 'Inject a publication failure'
+
+            - name: Validate the interrupted generation before restoring
+              ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/validate-dashboard-rotation-recovery.yml
+
+            - name: Restore the saved files using the production recovery tasks
+              ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/restore-dashboard-rotation-files.yml
+
+        - name: Read restored files
+          ansible.builtin.slurp:
+            src: "{{ item }}"
+          loop: "{{ hermes_agent_dashboard_rotation_paths + [hermes_agent_home ~ '/config.yaml'] }}"
+          register: restored
+          no_log: true
+
+        - name: Verify the complete previous generation was restored
+          ansible.builtin.assert:
+            that:
+              - restored.results | map(attribute='content') | list ==
+                (original.results | map(attribute='content') | list) + [original.results[3].content]
+          no_log: true
+
+        - name: Remove the recovered fixture journal
+          ansible.builtin.file:
+            path: "{{ hermes_agent_dashboard_rotation_journal }}"
+            state: absent
+          no_log: true
+
+        - name: Converge normal authentication without rotation
+          ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/dashboard-auth.yml
+          vars:
+            hermes_agent_dashboard_rotate_basic_auth: false
+
+        - name: Read the converged authentication state
+          ansible.builtin.slurp:
+            src: "{{ hermes_agent_dashboard_basic_auth_state_file }}"
+          register: converged
+          no_log: true
+
+        - name: Verify normal convergence preserves credentials
+          ansible.builtin.assert:
+            that: converged.content == original.results[0].content
+          no_log: true
+      always:
+        - name: Remove isolated fixture files
+          ansible.builtin.file:
+            path: "{{ fixture_dir.path }}"
+            state: absent
+  handlers:
+    - name: Restart Hermes Agent dashboard
+      ansible.builtin.set_fact:
+        fixture_dashboard_restarted: true
+
+    - name: Reload active Gateway after Agent configuration changes
+      ansible.builtin.set_fact:
+        fixture_gateway_reloaded: true

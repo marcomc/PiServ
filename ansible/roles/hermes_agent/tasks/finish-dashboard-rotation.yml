@@ -1,0 +1,12 @@
+---
+- name: Reconcile and verify the running dashboard
+  ansible.builtin.include_tasks: reconcile-service-policy.yml
+  vars:
+    hermes_agent_policy_unit: "{{ hermes_agent_dashboard_service_name }}"
+    hermes_agent_policy_handler: Restart Hermes Agent dashboard
+
+- name: Remove the verified rotation journal
+  ansible.builtin.file:
+    path: "{{ hermes_agent_dashboard_rotation_journal }}"
+    state: absent
+  no_log: true

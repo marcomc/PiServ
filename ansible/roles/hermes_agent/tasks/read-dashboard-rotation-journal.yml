@@ -1,0 +1,42 @@
+---
+- name: Inspect the rotation journal
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_dashboard_rotation_journal }}"
+    follow: false
+    get_checksum: false
+  register: hermes_agent_dashboard_rotation_journal_stat
+  changed_when: false
+  no_log: true
+
+- name: Require a private regular rotation journal
+  ansible.builtin.assert:
+    that:
+      - >-
+        not hermes_agent_dashboard_rotation_journal_stat.stat.exists or
+        (hermes_agent_dashboard_rotation_journal_stat.stat.isreg and
+         not hermes_agent_dashboard_rotation_journal_stat.stat.islnk and
+         hermes_agent_dashboard_rotation_journal_stat.stat.nlink == 1 and
+         hermes_agent_dashboard_rotation_journal_stat.stat.uid == 0 and
+         hermes_agent_dashboard_rotation_journal_stat.stat.gid == 0 and
+         hermes_agent_dashboard_rotation_journal_stat.stat.mode == '0600')
+  no_log: true
+
+- name: Read an interrupted rotation journal
+  ansible.builtin.slurp:
+    src: "{{ hermes_agent_dashboard_rotation_journal }}"
+  register: hermes_agent_dashboard_restore_journal
+  when: hermes_agent_dashboard_rotation_journal_stat.stat.exists
+  no_log: true
+
+- name: Validate the interrupted rotation journal
+  ansible.builtin.assert:
+    that:
+      - (hermes_agent_dashboard_restore_journal.content | b64decode | from_json).version == 1
+      - >-
+        (hermes_agent_dashboard_restore_journal.content | b64decode | from_json).paths ==
+        hermes_agent_dashboard_rotation_paths
+      - >-
+        (hermes_agent_dashboard_restore_journal.content | b64decode | from_json).contents
+        | length == 4
+  when: hermes_agent_dashboard_rotation_journal_stat.stat.exists
+  no_log: true

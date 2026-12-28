@@ -1,0 +1,74 @@
+---
+- name: Inspect all rotation recovery destinations
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    get_checksum: false
+  loop: "{{ hermes_agent_dashboard_rotation_paths + [hermes_agent_home ~ '/config.yaml'] }}"
+  register: hermes_agent_dashboard_recovery_stats
+  no_log: true
+
+- name: Require independent regular recovery destinations
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.isreg and not item.stat.islnk and item.stat.nlink == 1
+      - >-
+        (item.item == hermes_agent_home ~ '/config.yaml' and
+         item.stat.pw_name == hermes_agent_user and item.stat.gr_name == hermes_agent_group and
+         item.stat.mode == '0600') or
+        (item.item == hermes_agent_managed_config_path and item.stat.uid == 0 and
+         item.stat.gr_name == hermes_agent_group and item.stat.mode == '0640') or
+        (item.item in hermes_agent_dashboard_rotation_paths[:3] and
+         item.stat.uid == 0 and item.stat.gid == 0 and item.stat.mode == '0600')
+  loop: "{{ hermes_agent_dashboard_recovery_stats.results }}"
+  no_log: true
+
+- name: Read current recovery destinations
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop: "{{ hermes_agent_dashboard_rotation_paths + [hermes_agent_home ~ '/config.yaml'] }}"
+  register: hermes_agent_dashboard_recovery_contents
+  no_log: true
+
+- name: Reject changes outside the saved or proposed generation
+  vars:
+    journal: "{{ hermes_agent_dashboard_restore_journal.content | b64decode | from_json }}"
+    proposal: "{{ journal.proposal | default({}) }}"
+    old_policy: "{{ journal.contents[3] | b64decode | from_yaml }}"
+    new_policy: >-
+      {{ old_policy | combine({'dashboard': {'basic_auth': {
+        'password_hash': proposal.password_hash | default(''),
+        'secret': proposal.secret | default('')
+      }}}, recursive=true) }}
+    new_state: >-
+      {{ {'username': proposal.username | default(''),
+          'password_hash': proposal.password_hash | default(''),
+          'secret': proposal.secret | default(''),
+          'session_ttl_seconds': proposal.session_ttl_seconds | default(0)} }}
+    new_marker: >-
+      {{ {'path': hermes_agent_dashboard_basic_auth_bootstrap_password_file,
+          'sha256': proposal.password_sha256 | default('')} }}
+    current: "{{ hermes_agent_dashboard_recovery_contents.results | map(attribute='content') | list }}"
+  ansible.builtin.assert:
+    that:
+      - >-
+        current[0] == journal.contents[0] or
+        (proposal | length > 0 and (current[0] | b64decode | from_yaml) == new_state)
+      - >-
+        current[1] == journal.contents[1] or
+        (proposal | length > 0 and
+         (current[1] | b64decode | hash('sha256')) == proposal.password_sha256)
+      - >-
+        current[2] == journal.contents[2] or
+        (proposal | length > 0 and (current[2] | b64decode | from_yaml) == new_marker)
+      - >-
+        current[3] == journal.contents[3] or
+        (proposal | length > 0 and (current[3] | b64decode | from_yaml) == new_policy)
+      - >-
+        current[4] == journal.contents[3] or
+        (proposal | length > 0 and (current[4] | b64decode | from_yaml) == new_policy)
+    fail_msg: >-
+      Dashboard files changed outside this rotation. Preserve the journal and
+      reconcile the intervening changes before retrying.
+  no_log: true
