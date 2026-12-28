@@ -1,4 +1,9 @@
 ---
+- name: Authenticate bootstrap credential ancestors before accessing rotation files
+  ansible.builtin.include_tasks: validate-dashboard-credential-ancestors.yml
+  vars:
+    hermes_agent_dashboard_credential_path: "{{ hermes_agent_dashboard_basic_auth_bootstrap_password_file }}"
+
 - name: Inspect all rotation recovery destinations
   ansible.builtin.stat:
     path: "{{ item }}"
@@ -8,10 +13,22 @@
   register: hermes_agent_dashboard_recovery_stats
   no_log: true
 
+- name: Require all previously present recovery destinations
+  vars:
+    saved: "{{ (hermes_agent_dashboard_restore_journal.content | b64decode | from_json).contents }}"
+  ansible.builtin.assert:
+    that:
+      - >-
+        item.stat.exists or
+        (rotation_index in [1, 2] and saved[rotation_index] is none)
+  loop: "{{ hermes_agent_dashboard_recovery_stats.results }}"
+  loop_control:
+    index_var: rotation_index
+  no_log: true
+
 - name: Require independent regular recovery destinations
   ansible.builtin.assert:
     that:
-      - item.stat.exists
       - item.stat.isreg and not item.stat.islnk and item.stat.nlink == 1
       - >-
         (item.item == hermes_agent_home ~ '/config.yaml' and
@@ -22,12 +39,16 @@
         (item.item in hermes_agent_dashboard_rotation_paths[:3] and
          item.stat.uid == 0 and item.stat.gid == 0 and item.stat.mode == '0600')
   loop: "{{ hermes_agent_dashboard_recovery_stats.results }}"
+  when: item.stat.exists
   no_log: true
 
 - name: Read current recovery destinations
   ansible.builtin.slurp:
     src: "{{ item }}"
   loop: "{{ hermes_agent_dashboard_rotation_paths + [hermes_agent_home ~ '/config.yaml'] }}"
+  loop_control:
+    index_var: rotation_index
+  when: hermes_agent_dashboard_recovery_stats.results[rotation_index].stat.exists
   register: hermes_agent_dashboard_recovery_contents
   no_log: true
 
@@ -49,7 +70,7 @@
     new_marker: >-
       {{ {'path': hermes_agent_dashboard_basic_auth_bootstrap_password_file,
           'sha256': proposal.password_sha256 | default('')} }}
-    current: "{{ hermes_agent_dashboard_recovery_contents.results | map(attribute='content') | list }}"
+    current: "{{ hermes_agent_dashboard_recovery_contents.results | map(attribute='content') | map('default', none) | list }}"
   ansible.builtin.assert:
     that:
       - >-
@@ -57,11 +78,11 @@
         (proposal | length > 0 and (current[0] | b64decode | from_yaml) == new_state)
       - >-
         current[1] == journal.contents[1] or
-        (proposal | length > 0 and
+        (proposal | length > 0 and current[1] is not none and
          (current[1] | b64decode | hash('sha256')) == proposal.password_sha256)
       - >-
         current[2] == journal.contents[2] or
-        (proposal | length > 0 and (current[2] | b64decode | from_yaml) == new_marker)
+        (proposal | length > 0 and current[2] is not none and (current[2] | b64decode | from_yaml) == new_marker)
       - >-
         current[3] == journal.contents[3] or
         (proposal | length > 0 and (current[3] | b64decode | from_yaml) == new_policy)

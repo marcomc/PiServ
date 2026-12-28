@@ -7,7 +7,7 @@
       {{ {
         'version': 1,
         'paths': hermes_agent_dashboard_rotation_paths,
-        'contents': hermes_agent_dashboard_rotation_file_contents.results | map(attribute='content') | list,
+        'contents': hermes_agent_dashboard_rotation_contents,
         'proposal': {
           'username': proposal.username,
           'password_hash': proposal.password_hash,

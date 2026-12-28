@@ -9,6 +9,17 @@
     group: "{{ hermes_agent_group if item == 3 else 'root' }}"
     mode: "{{ '0640' if item == 3 else '0600' }}"
   loop: [0, 1, 2, 3]
+  when: saved[item] is not none
+  no_log: true
+
+- name: Restore the absence of bootstrap files
+  vars:
+    saved: "{{ (hermes_agent_dashboard_restore_journal.content | b64decode | from_json).contents }}"
+  ansible.builtin.file:
+    path: "{{ hermes_agent_dashboard_rotation_paths[item] }}"
+    state: absent
+  loop: [1, 2]
+  when: saved[item] is none
   no_log: true
 
 - name: Restore the previous runtime policy

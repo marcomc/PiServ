@@ -125,6 +125,36 @@
             hermes_agent_service_policy: "{{ original.results[3] }}"
           no_log: true
 
+        - name: Create an unsafe bootstrap parent
+          ansible.builtin.file:
+            path: "{{ fixture_dir.path }}/unsafe"
+            state: directory
+            mode: "0777"
+
+        - name: Reject a writable bootstrap parent before saving
+          block:
+            - name: Attempt to save with an unsafe bootstrap path
+              ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/save-dashboard-rotation.yml
+              vars:
+                hermes_agent_dashboard_basic_auth_bootstrap_password_file: "{{ fixture_dir.path }}/unsafe/password"
+
+            - name: Fail on unexpected acceptance of the unsafe parent
+              ansible.builtin.fail:
+                msg: Unsafe bootstrap parent was accepted.
+          rescue:
+            - name: Verify the ancestor authentication rejected the parent
+              ansible.builtin.assert:
+                that: ansible_failed_task.name == 'Authenticate every existing Hermes dashboard credential ancestor'
+
+        - name: Inspect the journal after the rejected save
+          ansible.builtin.stat:
+            path: "{{ hermes_agent_dashboard_rotation_journal }}"
+          register: rejected_journal
+
+        - name: Verify rejection preceded journal creation
+          ansible.builtin.assert:
+            that: not rejected_journal.stat.exists
+
         - name: Save the original generation
           ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/save-dashboard-rotation.yml
 
@@ -259,6 +289,14 @@
           ansible.builtin.assert:
             that: converged.content == original.results[0].content
           no_log: true
+        - name: Exercise rotation with removed bootstrap files
+          ansible.builtin.include_tasks: tasks/hermes-dashboard-rotation-absent-case.yml
+          loop:
+            - marker_only
+            - both_absent
+          loop_control:
+            loop_var: fixture_bootstrap_mode
+
       always:
         - name: Remove isolated fixture files
           ansible.builtin.file:

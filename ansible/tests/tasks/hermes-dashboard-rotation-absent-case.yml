@@ -1,0 +1,132 @@
+---
+- name: Remove the bootstrap password as the operator may do
+  ansible.builtin.file:
+    path: "{{ hermes_agent_dashboard_basic_auth_bootstrap_password_file }}"
+    state: absent
+
+- name: Remove the marker when neither bootstrap file is retained
+  ansible.builtin.file:
+    path: "{{ hermes_agent_dashboard_basic_auth_bootstrap_password_file }}.managed.yml"
+    state: absent
+  when: fixture_bootstrap_mode == 'both_absent'
+
+- name: Reject a foreign marker before saving
+  when: fixture_bootstrap_mode == 'marker_only'
+  block:
+    - name: Write a foreign marker
+      ansible.builtin.copy:
+        dest: "{{ hermes_agent_dashboard_basic_auth_bootstrap_password_file }}.managed.yml"
+        content: '{"path": "/foreign", "sha256": "invalid"}'
+        mode: "0600"
+
+    - name: Attempt to save the foreign marker
+      ansible.builtin.include_tasks: ../../roles/hermes_agent/tasks/save-dashboard-rotation.yml
+
+    - name: Fail if the foreign marker was accepted
+      ansible.builtin.fail:
+        msg: Foreign marker was accepted.
+  rescue:
+    - name: Require the marker validation to reject the file
+      ansible.builtin.assert:
+        that: ansible_failed_task.name == 'Require a recognized bootstrap password and marker'
+
+    - name: Restore the original marker
+      ansible.builtin.copy:
+        dest: "{{ hermes_agent_dashboard_basic_auth_bootstrap_password_file }}.managed.yml"
+        content: "{{ original.results[2].content | b64decode }}"
+        mode: "0600"
+      no_log: true
+
+- name: Save the generation with absent bootstrap files
+  ansible.builtin.include_tasks: ../../roles/hermes_agent/tasks/save-dashboard-rotation.yml
+
+- name: Rotate after bootstrap removal
+  ansible.builtin.include_tasks: ../../roles/hermes_agent/tasks/dashboard-auth.yml
+  vars:
+    hermes_agent_dashboard_rotate_basic_auth: true
+    hermes_agent_dashboard_requested_password: fixture-removed-password
+    hermes_agent_dashboard_record_rotation_proposal: true
+
+- name: Publish the rotated policy
+  ansible.builtin.include_tasks: ../../roles/hermes_agent/tasks/publish-dashboard-rotation.yml
+
+- name: Read the recovery journal
+  ansible.builtin.include_tasks: ../../roles/hermes_agent/tasks/read-dashboard-rotation-journal.yml
+
+- name: Validate the published generation for rollback
+  ansible.builtin.include_tasks: ../../roles/hermes_agent/tasks/validate-dashboard-rotation-recovery.yml
+
+- name: Restore the previous generation
+  ansible.builtin.include_tasks: ../../roles/hermes_agent/tasks/restore-dashboard-rotation-files.yml
+
+- name: Validate and repeat restoration after interruption
+  ansible.builtin.include_tasks: ../../roles/hermes_agent/tasks/validate-dashboard-rotation-recovery.yml
+
+- name: Repeat the restoration
+  ansible.builtin.include_tasks: ../../roles/hermes_agent/tasks/restore-dashboard-rotation-files.yml
+
+- name: Inspect restored bootstrap files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+  loop: "{{ hermes_agent_dashboard_rotation_paths[1:3] }}"
+  register: restored_bootstrap
+  no_log: true
+
+- name: Verify the original bootstrap presence was preserved
+  ansible.builtin.assert:
+    that:
+      - not restored_bootstrap.results[0].stat.exists
+      - restored_bootstrap.results[1].stat.exists == (fixture_bootstrap_mode == 'marker_only')
+  no_log: true
+
+- name: Remove the restored fixture journal before testing interruption
+  ansible.builtin.file:
+    path: "{{ hermes_agent_dashboard_rotation_journal }}"
+    state: absent
+  no_log: true
+
+- name: Save the original generation again
+  ansible.builtin.include_tasks: ../../roles/hermes_agent/tasks/save-dashboard-rotation.yml
+
+- name: Record the same proposal before the interrupted write
+  ansible.builtin.include_tasks: ../../roles/hermes_agent/tasks/record-dashboard-rotation-proposal.yml
+
+- name: Simulate interruption after the password write and before the marker write
+  ansible.builtin.copy:
+    dest: "{{ hermes_agent_dashboard_basic_auth_bootstrap_password_file }}"
+    content: fixture-removed-password
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Read the interrupted recovery journal
+  ansible.builtin.include_tasks: ../../roles/hermes_agent/tasks/read-dashboard-rotation-journal.yml
+
+- name: Validate the interrupted password write
+  ansible.builtin.include_tasks: ../../roles/hermes_agent/tasks/validate-dashboard-rotation-recovery.yml
+
+- name: Restore after the interrupted password write
+  ansible.builtin.include_tasks: ../../roles/hermes_agent/tasks/restore-dashboard-rotation-files.yml
+
+- name: Inspect bootstrap files after the interrupted write was restored
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+  loop: "{{ hermes_agent_dashboard_rotation_paths[1:3] }}"
+  register: interrupted_bootstrap
+  no_log: true
+
+- name: Verify the interrupted write restored the original presence
+  ansible.builtin.assert:
+    that:
+      - not interrupted_bootstrap.results[0].stat.exists
+      - interrupted_bootstrap.results[1].stat.exists == (fixture_bootstrap_mode == 'marker_only')
+  no_log: true
+
+- name: Remove the restored fixture journal
+  ansible.builtin.file:
+    path: "{{ hermes_agent_dashboard_rotation_journal }}"
+    state: absent
+  no_log: true

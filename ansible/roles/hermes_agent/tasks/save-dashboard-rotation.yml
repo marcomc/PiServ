@@ -1,5 +1,10 @@
 ---
-- name: Authenticate existing dashboard credential files for recovery
+- name: Authenticate bootstrap credential ancestors before accessing rotation files
+  ansible.builtin.include_tasks: validate-dashboard-credential-ancestors.yml
+  vars:
+    hermes_agent_dashboard_credential_path: "{{ hermes_agent_dashboard_basic_auth_bootstrap_password_file }}"
+
+- name: Inspect dashboard credential files for recovery
   ansible.builtin.stat:
     path: "{{ item }}"
     follow: false
@@ -9,10 +14,16 @@
   changed_when: false
   no_log: true
 
-- name: Require independent private credential files and managed policy
+- name: Require the authentication state and managed policy
   ansible.builtin.assert:
     that:
-      - item.stat.exists
+      - hermes_agent_dashboard_rotation_file_stats.results[0].stat.exists
+      - hermes_agent_dashboard_rotation_file_stats.results[3].stat.exists
+  no_log: true
+
+- name: Authenticate existing private credential files and managed policy
+  ansible.builtin.assert:
+    that:
       - item.stat.isreg and not item.stat.islnk and item.stat.nlink == 1
       - item.stat.uid == 0
       - >-
@@ -20,24 +31,33 @@
          item.stat.gr_name == hermes_agent_group and item.stat.mode == '0640') or
         (item.item != hermes_agent_managed_config_path and item.stat.gid == 0 and item.stat.mode == '0600')
   loop: "{{ hermes_agent_dashboard_rotation_file_stats.results }}"
+  when: item.stat.exists
   no_log: true
 
-- name: Read the current generation for recovery
+- name: Read existing files for recovery
   ansible.builtin.slurp:
     src: "{{ item }}"
   loop: "{{ hermes_agent_dashboard_rotation_paths }}"
+  loop_control:
+    index_var: rotation_index
+  when: hermes_agent_dashboard_rotation_file_stats.results[rotation_index].stat.exists
   register: hermes_agent_dashboard_rotation_file_contents
   no_log: true
 
-- name: Require the bootstrap record to match the password
+- name: Require a recognized bootstrap password and marker
   ansible.builtin.assert:
     that:
       - >-
-        (hermes_agent_dashboard_rotation_file_contents.results[2].content | b64decode | from_yaml).path ==
-        hermes_agent_dashboard_basic_auth_bootstrap_password_file
-      - >-
-        (hermes_agent_dashboard_rotation_file_contents.results[2].content | b64decode | from_yaml).sha256 ==
-        hermes_agent_dashboard_rotation_file_stats.results[1].stat.checksum
+        (not hermes_agent_dashboard_rotation_file_stats.results[1].stat.exists and
+         not hermes_agent_dashboard_rotation_file_stats.results[2].stat.exists) or
+        (hermes_agent_dashboard_rotation_file_stats.results[2].stat.exists and
+         (hermes_agent_dashboard_rotation_file_contents.results[2].content | b64decode | from_yaml).path ==
+         hermes_agent_dashboard_basic_auth_bootstrap_password_file and
+         (hermes_agent_dashboard_rotation_file_contents.results[2].content | b64decode | from_yaml).sha256
+         is match('^[a-f0-9]{64}$') and
+         (not hermes_agent_dashboard_rotation_file_stats.results[1].stat.exists or
+          (hermes_agent_dashboard_rotation_file_contents.results[2].content | b64decode | from_yaml).sha256 ==
+          hermes_agent_dashboard_rotation_file_stats.results[1].stat.checksum))
       - >-
         (hermes_agent_dashboard_rotation_file_contents.results[0].content | b64decode | from_yaml).password_hash ==
         (hermes_agent_service_policy.content | b64decode | from_yaml).dashboard.basic_auth.password_hash
@@ -46,13 +66,22 @@
         (hermes_agent_service_policy.content | b64decode | from_yaml).dashboard.basic_auth.secret
   no_log: true
 
+- name: Preserve missing bootstrap files distinctly from empty files
+  ansible.builtin.set_fact:
+    hermes_agent_dashboard_rotation_contents: >-
+      {{ [hermes_agent_dashboard_rotation_file_contents.results[0].content,
+          hermes_agent_dashboard_rotation_file_contents.results[1].content | default(none),
+          hermes_agent_dashboard_rotation_file_contents.results[2].content | default(none),
+          hermes_agent_dashboard_rotation_file_contents.results[3].content] }}
+  no_log: true
+
 - name: Save the previous generation before publishing any credentials
   ansible.builtin.copy:
     content: >-
       {{ {
         'version': 1,
         'paths': hermes_agent_dashboard_rotation_paths,
-        'contents': hermes_agent_dashboard_rotation_file_contents.results | map(attribute='content') | list
+        'contents': hermes_agent_dashboard_rotation_contents
       } | to_json }}
     dest: "{{ hermes_agent_dashboard_rotation_journal }}"
     owner: root

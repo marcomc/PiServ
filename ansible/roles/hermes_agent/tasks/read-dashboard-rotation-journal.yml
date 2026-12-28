@@ -38,5 +38,16 @@
       - >-
         (hermes_agent_dashboard_restore_journal.content | b64decode | from_json).contents
         | length == 4
+      - >-
+        (hermes_agent_dashboard_restore_journal.content | b64decode | from_json).contents[0] is string
+      - >-
+        (hermes_agent_dashboard_restore_journal.content | b64decode | from_json).contents[3] is string
+      - >-
+        (hermes_agent_dashboard_restore_journal.content | b64decode | from_json).contents[1] is none or
+        ((hermes_agent_dashboard_restore_journal.content | b64decode | from_json).contents[1] is string and
+         (hermes_agent_dashboard_restore_journal.content | b64decode | from_json).contents[2] is string)
+      - >-
+        (hermes_agent_dashboard_restore_journal.content | b64decode | from_json).contents[2] is none or
+        (hermes_agent_dashboard_restore_journal.content | b64decode | from_json).contents[2] is string
   when: hermes_agent_dashboard_rotation_journal_stat.stat.exists
   no_log: true
