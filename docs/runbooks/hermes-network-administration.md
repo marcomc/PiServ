@@ -63,6 +63,9 @@ descriptions are not proof of support on the current console.
    It preserves other Hermes settings and restarts the existing services only
    when configuration or policy changes. The full Hermes playbook also
    installs the role when enabled.
+   Changes to the MCP package, launcher or credentials also restart the managed
+   Hermes services. Restart any separately started interactive Hermes sessions
+   to replace their existing MCP children.
    If activation fails, the scoped workflow restores the previous credentials
    and Hermes configuration. An MCP package or launcher upgrade may remain;
    inspect it before retrying.

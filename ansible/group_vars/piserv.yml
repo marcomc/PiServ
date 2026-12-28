@@ -105,6 +105,12 @@ piserv_unifi_network_mcp_ssl_fingerprint: ""
 piserv_unifi_network_mcp_username: ""
 piserv_unifi_network_mcp_allow_writes: true
 piserv_unifi_network_mcp_allow_deletes: true
+piserv_hermes_agent_enabled_toolsets:
+  - file
+  - memory
+  - skills
+  - terminal
+  - cronjob
 piserv_hermes_delegation_mcp_ssh_manage: true
 piserv_hermes_delegation_mcp_ssh_user: codex-hermes-delegate
 piserv_hermes_delegation_mcp_ssh_group: codex-hermes-delegate

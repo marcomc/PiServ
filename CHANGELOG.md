@@ -19,6 +19,9 @@ Planned minor release: 0.7.0 (provisional).
   provisioning in check mode.
 - Cover disabled integrations, missing MCP configuration and read-only inventory
   in regression tests. Verify UniFi and Home Assistant discovery on PiServ.
+- Track the activated UniFi runtime generation to recover restarts after
+  interrupted changes. Validate the complete CLI catalog and write tools in
+  the managed integration paths.
 
 ### Freebox CLI
 

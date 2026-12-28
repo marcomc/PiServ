@@ -39,12 +39,6 @@
       - gpt-6-luna
       - gpt-6.1-terra
       - gpt-6.2-sol
-    piserv_hermes_agent_enabled_toolsets:
-      - file
-      - memory
-      - skills
-      - terminal
-      - cronjob
   vars_files:
     -
       - ../vars/hermes-agent.yml
@@ -193,6 +187,29 @@
         # Re-enable only after a guarded 64K proof on hardware with more RAM.
         hermes_agent_manage_local_models: false
   post_tasks:
+    - name: Refresh Hermes after UniFi runtime changes
+      when:
+        - piserv_hermes_agent_manage_unifi_network_mcp | bool
+        - not ansible_check_mode
+      block:
+        - name: Compare the installed and applied UniFi runtime generations
+          ansible.builtin.import_tasks: ../tasks/hermes-unifi-runtime-generation.yml
+
+        - name: Determine whether the UniFi runtime changed
+          ansible.builtin.import_tasks: ../tasks/hermes-unifi-restart.yml
+
+        - name: Restart Hermes services using the updated UniFi runtime
+          ansible.builtin.systemd_service:
+            name: "{{ item }}"
+            state: restarted
+          loop:
+            - hermes-gateway.service
+            - hermes-agent-dashboard.service
+          when: hermes_unifi_restart_required | bool
+
+        - name: Record the successfully activated UniFi runtime generation
+          ansible.builtin.import_tasks: ../tasks/hermes-unifi-runtime-generation-commit.yml
+
     - name: Validate delegation destinations before configuring either SSH endpoint
       ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
       when: piserv_hermes_delegation_mcp_ssh_manage | bool

@@ -69,6 +69,12 @@
         mode: "0644"
       register: hermes_unifi_policy_publish
 
+    - name: Compare the installed and applied UniFi runtime generations
+      ansible.builtin.import_tasks: hermes-unifi-runtime-generation.yml
+
+    - name: Determine whether the Hermes runtime must restart
+      ansible.builtin.import_tasks: hermes-unifi-restart.yml
+
     - name: Restart Hermes services after integration changes
       ansible.builtin.systemd_service:
         name: "{{ item }}"
@@ -76,9 +82,7 @@
       loop:
         - hermes-gateway.service
         - hermes-agent-dashboard.service
-      when: >-
-        hermes_unifi_config_publish.changed or hermes_unifi_runtime_publish.changed or
-        hermes_unifi_policy_publish.changed or hermes_unifi_units_publish.changed
+      when: hermes_unifi_restart_required | bool
 
     - name: Require both Hermes services to be active
       ansible.builtin.command:
@@ -91,43 +95,14 @@
         - hermes-agent-dashboard.service
       changed_when: false
 
-    - name: Probe the UniFi MCP through the Hermes client
-      ansible.builtin.command:
-        argv:
-          - systemd-run
-          - --quiet
-          - --wait
-          - --pipe
-          - --service-type=exec
-          - --uid=hermes-agent
-          - --gid=hermes-agent
-          - >-
-            --property=BindReadOnlyPaths=/usr/local/lib/hermes-agent/.hermes-config.yaml:/var/lib/hermes-agent/config.yaml
-          - --setenv=HOME=/var/lib/hermes-agent
-          - --setenv=HERMES_HOME=/var/lib/hermes-agent
-          - --
-          - /usr/local/bin/hermes
-          - mcp
-          - get
-          - unifi-network
-          - --probe
-          - --json
-      register: hermes_unifi_client_probe
-      changed_when: false
-      retries: 3
-      delay: 5
-      until: hermes_unifi_client_probe.rc == 0
-      no_log: true
-
-    - name: Require a connected Hermes Network MCP
-      ansible.builtin.assert:
-        that:
-          - (hermes_unifi_client_probe.stdout | from_json).probe.ok | bool
-          - >-
-            ['unifi_read', 'unifi_change', 'unifi_disrupt'] |
-            difference((hermes_unifi_client_probe.stdout | from_json).probe.tools |
-            map(attribute='name') | list) | length == 0
-      no_log: true
+    - name: Validate the configured UniFi Hermes client
+      ansible.builtin.import_tasks: ../roles/hermes_agent/tasks/validate-unifi-client.yml
+      vars:
+        hermes_agent_user: hermes-agent
+        hermes_agent_group: hermes-agent
+        hermes_agent_home: /var/lib/hermes-agent
+        hermes_agent_managed_config_path: /usr/local/lib/hermes-agent/.hermes-config.yaml
+        hermes_agent_binary_path: /usr/local/bin/hermes
 
     - name: Read the Hermes CLI tool catalog
       ansible.builtin.command:
@@ -153,11 +128,11 @@
       changed_when: false
       no_log: true
 
-    - name: Require the file toolset to be enabled
-      ansible.builtin.assert:
-        that:
-          - hermes_unifi_tool_catalog.stdout is search('(?m)^\\s*\\S+\\s+enabled\\s+file\\s+')
-      no_log: true
+    - name: Validate the complete Hermes CLI tool policy
+      ansible.builtin.import_tasks: hermes-unifi-tool-catalog.yml
+
+    - name: Record the successfully validated runtime generation
+      ansible.builtin.import_tasks: hermes-unifi-runtime-generation-commit.yml
 
   rescue:
     - name: Restore the original Hermes service units

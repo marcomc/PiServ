@@ -173,6 +173,7 @@
     virtualenv_command: /usr/bin/python3 -m venv
     extra_args: --disable-pip-version-check --no-cache-dir
   become: true
+  register: unifi_network_mcp_package_install
   when: not ansible_check_mode
 
 - name: Install the controlled stdio launcher
@@ -184,6 +185,7 @@
     mode: "0755"
     validate: /usr/bin/python3 -I -m py_compile %s
   become: true
+  register: unifi_network_mcp_launcher_install
 
 - name: Read the installed Network MCP package version
   ansible.builtin.command:

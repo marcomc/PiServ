@@ -1,0 +1,33 @@
+---
+- name: Probe the configured UniFi MCP through the Hermes client
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/systemd-run
+      - --quiet
+      - --wait
+      - --pipe
+      - --service-type=exec
+      - "--uid={{ hermes_agent_user }}"
+      - "--gid={{ hermes_agent_group }}"
+      - >-
+        --property=BindReadOnlyPaths={{ hermes_agent_managed_config_path
+        }}:{{ hermes_agent_home }}/config.yaml
+      - "--setenv=HOME={{ hermes_agent_home }}"
+      - "--setenv=HERMES_HOME={{ hermes_agent_home }}"
+      - --
+      - "{{ hermes_agent_binary_path }}"
+      - mcp
+      - get
+      - unifi-network
+      - --probe
+      - --json
+  register: hermes_agent_unifi_client_probe
+  become: true
+  changed_when: false
+  retries: 3
+  delay: 5
+  until: hermes_agent_unifi_client_probe.rc == 0
+  no_log: true
+
+- name: Require read, write and disruption tools through Hermes
+  ansible.builtin.import_tasks: validate-unifi-client-result.yml

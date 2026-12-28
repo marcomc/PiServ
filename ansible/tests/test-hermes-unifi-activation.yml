@@ -1,0 +1,137 @@
+---
+- name: Verify scoped Hermes UniFi activation policy
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    piserv_hermes_agent_enabled_toolsets: >-
+      {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../group_vars/piserv.yml') | from_yaml)
+         .piserv_hermes_agent_enabled_toolsets }}
+    catalog_defaults: >-
+      {{ lookup('ansible.builtin.file', playbook_dir ~ '/../roles/hermes_agent/defaults/main.yml') | from_yaml }}
+    fixture_catalog: |
+      Built-in toolsets (cli):
+      {% for toolset in piserv_hermes_agent_enabled_toolsets %}
+        yes enabled  {{ toolset }}  Fixture
+      {% endfor %}
+      {% for toolset in catalog_defaults.hermes_agent_catalog_disabled_candidates | difference(piserv_hermes_agent_enabled_toolsets) %}
+        no disabled  {{ toolset }}  Fixture
+      {% endfor %}
+      MCP servers:
+        unifi-network  all tools enabled
+    hermes_unifi_runtime_environment:
+      stdout: /fixture/venv
+  tasks:
+    - name: Verify every restart input independently
+      ansible.builtin.include_tasks: fixtures/hermes-unifi-restart-case.yml
+      loop:
+        - none
+        - config
+        - runtime
+        - policy
+        - units
+        - credentials
+        - package
+        - launcher
+        - generation
+      vars:
+        hermes_unifi_config_publish: {changed: "{{ item == 'config' }}"}
+        hermes_unifi_runtime_publish: {changed: "{{ item == 'runtime' }}"}
+        hermes_unifi_policy_publish: {changed: "{{ item == 'policy' }}"}
+        hermes_unifi_units_publish: {changed: "{{ item == 'units' }}"}
+        hermes_unifi_credentials_publish: {changed: "{{ item == 'credentials' }}"}
+        unifi_network_mcp_package_install: {changed: "{{ item == 'package' }}"}
+        unifi_network_mcp_launcher_install: {changed: "{{ item == 'launcher' }}"}
+        hermes_unifi_runtime_generation_changed: "{{ item == 'generation' }}"
+
+    - name: Accept the complete PiServ catalog
+      ansible.builtin.include_tasks: ../tasks/hermes-unifi-tool-catalog-policy.yml
+      vars:
+        hermes_unifi_tool_catalog:
+          stdout: "{{ fixture_catalog }}"
+
+    - name: Initialize a runtime generation without an applied record
+      ansible.builtin.set_fact:
+        hermes_unifi_runtime_packages: {stdout: package-version-1}
+        hermes_unifi_runtime_inputs:
+          results:
+            - stat: {checksum: launcher-1}
+            - stat: {checksum: credential-1}
+        hermes_unifi_generation_stat: {stat: {exists: false}}
+
+    - name: Compare the first runtime generation
+      ansible.builtin.import_tasks: ../tasks/hermes-unifi-runtime-generation-compare.yml
+
+    - name: Require a restart for an unrecorded generation
+      ansible.builtin.assert:
+        that: hermes_unifi_runtime_generation_changed | bool
+
+    - name: Simulate the successfully applied generation
+      ansible.builtin.set_fact:
+        hermes_unifi_generation_stat: {stat: {exists: true}}
+        hermes_unifi_generation_record:
+          content: "{{ hermes_unifi_runtime_generation | b64encode }}"
+
+    - name: Compare the applied generation
+      ansible.builtin.import_tasks: ../tasks/hermes-unifi-runtime-generation-compare.yml
+
+    - name: Require no restart for the applied generation
+      ansible.builtin.assert:
+        that: not (hermes_unifi_runtime_generation_changed | bool)
+
+    - name: Simulate an interrupted package update
+      ansible.builtin.set_fact:
+        hermes_unifi_runtime_packages: {stdout: package-version-2}
+
+    - name: Compare the interrupted runtime generation
+      ansible.builtin.import_tasks: ../tasks/hermes-unifi-runtime-generation-compare.yml
+
+    - name: Require a restart after an interrupted update
+      ansible.builtin.assert:
+        that: hermes_unifi_runtime_generation_changed | bool
+
+    - name: Require the complete UniFi client catalog
+      ansible.builtin.import_tasks: ../roles/hermes_agent/tasks/validate-unifi-client-result.yml
+      vars:
+        hermes_agent_unifi_client_probe:
+          rc: 0
+          stdout: >-
+            {{ {'probe': {'ok': true, 'tools': [{'name': 'unifi_read'},
+               {'name': 'unifi_change'}, {'name': 'unifi_disrupt'}]}} | to_json }}
+
+    - name: Reject a UniFi client without write access
+      block:
+        - name: Validate a client missing write tools
+          ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/validate-unifi-client-result.yml
+          vars:
+            hermes_agent_unifi_client_probe:
+              rc: 0
+              stdout: >-
+                {{ {'probe': {'ok': true, 'tools': [{'name': 'unifi_read'},
+                   {'name': 'unifi_disrupt'}]}} | to_json }}
+
+        - name: Fail after unexpected client acceptance
+          ansible.builtin.fail:
+            msg: The client without write tools was accepted.
+      rescue:
+        - name: Require rejection by the client policy
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Require read, write and disruption tools through the configured Hermes client'
+
+    - name: Reject a newly enabled upstream toolset
+      block:
+        - name: Validate the unexpected catalog
+          ansible.builtin.include_tasks: ../tasks/hermes-unifi-tool-catalog-policy.yml
+          vars:
+            hermes_unifi_tool_catalog:
+              stdout: "{{ fixture_catalog | replace('MCP servers:', '  yes enabled  future_tool  Fixture\nMCP servers:') }}"
+
+        - name: Fail after unexpected catalog acceptance
+          ansible.builtin.fail:
+            msg: The unexpected toolset was accepted.
+      rescue:
+        - name: Require the catalog policy to reject the unexpected toolset
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Require the complete configured Hermes CLI tool catalog'
