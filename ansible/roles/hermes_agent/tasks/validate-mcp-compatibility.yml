@@ -1,4 +1,47 @@
 ---
+- name: Validate UniFi Network MCP discovery as the runtime identity
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/systemd-run
+      - --quiet
+      - --wait
+      - --pipe
+      - --service-type=exec
+      - "--uid={{ hermes_agent_user }}"
+      - "--gid={{ hermes_agent_group }}"
+      - --
+      - "{{ hermes_agent_runtime_venv }}/bin/python"
+      - -B
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'probe-mcp.py') }}"
+      - unifi
+  register: hermes_agent_unifi_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+  when:
+    - hermes_agent_runtime_user_available
+    - hermes_agent_manage_unifi_network_mcp | bool
+    - not ansible_check_mode
+
+- name: Require UniFi Network MCP discovery
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_unifi_probe.rc == 0
+      - "'MCP discovery succeeded:' in hermes_agent_unifi_probe.stdout"
+    fail_msg: UniFi Network MCP discovery failed under the runtime identity.
+  when:
+    - hermes_agent_manage_unifi_network_mcp | bool
+    - not ansible_check_mode
+
+- name: Validate the configured UniFi Hermes client
+  ansible.builtin.import_tasks: validate-unifi-client.yml
+  when:
+    - hermes_agent_runtime_user_available
+    - hermes_agent_manage_unifi_network_mcp | bool
+    - not ansible_check_mode
+
 - name: Validate messaging MCP discovery
   when:
     - hermes_agent_runtime_user_available

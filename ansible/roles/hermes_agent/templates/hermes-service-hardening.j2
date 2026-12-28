@@ -2,6 +2,9 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
+{% if not hermes_agent_manage_unifi_network_mcp %}
+InaccessiblePaths=-/etc/unifi-network-mcp
+{% endif %}
 ReadWritePaths={{ hermes_agent_home }}
 BindReadOnlyPaths={{ hermes_agent_managed_config_path }}:{{ hermes_agent_home }}/config.yaml
 {% for binding in hermes_agent_dashboard_bind_read_only_paths %}

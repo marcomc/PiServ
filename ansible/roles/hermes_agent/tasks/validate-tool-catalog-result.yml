@@ -44,7 +44,9 @@
       - "{{ hermes_agent_runtime_venv }}/bin/python"
       - -B
       - -c
-      - "{{ lookup('ansible.builtin.file', 'probe-hidden-toolset.py') }}"
+      - >-
+        {{ lookup('ansible.builtin.file',
+        hermes_agent_hidden_toolset_probe_path | default('probe-hidden-toolset.py')) }}
   become: true
   register: hermes_agent_hidden_toolset_probe
   changed_when: false

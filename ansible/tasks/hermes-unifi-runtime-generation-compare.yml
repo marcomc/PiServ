@@ -1,0 +1,16 @@
+---
+- name: Calculate the desired runtime generation
+  ansible.builtin.set_fact:
+    hermes_unifi_runtime_generation: >-
+      {{ ([hermes_unifi_runtime_packages.stdout | hash('sha256')] +
+          (hermes_unifi_runtime_inputs.results | map(attribute='stat.checksum') | list)) |
+         to_json | hash('sha256') }}
+  no_log: true
+
+- name: Compare the desired runtime generation with the applied generation
+  ansible.builtin.set_fact:
+    hermes_unifi_runtime_generation_changed: >-
+      {{ not hermes_unifi_generation_stat.stat.exists or
+         (hermes_unifi_generation_record.content | default('') | b64decode | trim) !=
+         hermes_unifi_runtime_generation }}
+  no_log: true

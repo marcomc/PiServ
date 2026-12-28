@@ -1,0 +1,106 @@
+---
+- name: Validate UniFi MCP policy rendering without contacting a controller
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../roles/hermes_agent/defaults/main.yml
+    - ../roles/unifi_network_mcp/defaults/main.yml
+  vars:
+    hermes_agent_effective_version: "0.22.0"
+    unifi_network_mcp_host: controller.example.test
+    unifi_network_mcp_runtime_user: test-user
+    unifi_network_mcp_credential_group: test-user
+  tasks:
+    - name: Require independent Hermes MCP enablement combinations
+      ansible.builtin.assert:
+        that:
+          - "('unifi-network' in (config.mcp_servers | default({}))) == item.unifi"
+          - "(hermes_agent_home_assistant_mcp_name in (config.mcp_servers | default({}))) == item.ha"
+          - "('unifi-network' in config.platform_toolsets.cli) == item.unifi"
+          - >-
+            not item.unifi or
+            config.mcp_servers['unifi-network'].command == '/usr/local/bin/unifi-network-mcp'
+          - >-
+            not item.unifi or
+            config.mcp_servers['unifi-network'].supports_parallel_tool_calls == false
+      vars:
+        hermes_agent_manage_home_assistant_mcp: "{{ item.ha }}"
+        hermes_agent_manage_unifi_network_mcp: "{{ item.unifi }}"
+        config: >-
+          {{ lookup('ansible.builtin.template',
+          playbook_dir ~ '/../roles/hermes_agent/templates/config.yaml.j2',
+          template_vars={
+            'hermes_agent_effective_version': '0.22.0',
+            'hermes_agent_manage_home_assistant_mcp': item.ha,
+            'hermes_agent_manage_unifi_network_mcp': item.unifi
+          }) | from_yaml }}
+      loop:
+        - {ha: false, unifi: false}
+        - {ha: true, unifi: false}
+        - {ha: false, unifi: true}
+        - {ha: true, unifi: true}
+
+    - name: Compile the launcher and check its effective environment
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -I
+          - -c
+          - |
+            import ast
+            import sys
+            from unittest.mock import patch
+            source = sys.stdin.read()
+            ast.parse(source)
+            with patch("os.execve") as execute:
+                exec(compile(source, "launcher", "exec"), {})
+            env = execute.call_args.args[2]
+            assert env["UNIFI_NETWORK_READ_ONLY"] == sys.argv[1]
+            assert env["UNIFI_NETWORK_REQUIRE_PREVIEW_TOKEN"] == "true"
+            assert env["UNIFI_POLICY_NETWORK_DELETE"] == sys.argv[3]
+            assert env["UNIFI_POLICY_NETWORK_DESTRUCTIVE"] == sys.argv[3]
+            assert env["UNIFI_NETWORK_VERIFY_SSL"] == "true"
+            assert env["UNIFI_DEFER_CONTROLLER_INIT"] == "true"
+            assert env["UNIFI_NETWORK_WEBSOCKET_ENABLED"] == "false"
+            assert env["UNIFI_NETWORK_HOST"] == "controller.example.test"
+            assert ("UNIFI_NETWORK_PASSWORD_FILE" in env) == (sys.argv[2] == "true")
+          - "{{ 'false' if item.writes else 'true' }}"
+          - "{{ 'true' if item.writes else 'false' }}"
+          - "{{ 'true' if item.deletes else 'false' }}"
+        stdin: >-
+          {{ lookup('ansible.builtin.template',
+          playbook_dir ~ '/../roles/unifi_network_mcp/templates/unifi-network-mcp.py.j2',
+          template_vars={
+            'unifi_network_mcp_host': 'controller.example.test',
+            'unifi_network_mcp_allow_writes': item.writes,
+            'unifi_network_mcp_allow_deletes': item.deletes,
+            'unifi_network_mcp_username': 'test-user' if item.writes else ''
+          }) }}
+      vars:
+        unifi_network_mcp_allow_writes: "{{ item.writes }}"
+        unifi_network_mcp_username: "{{ 'test-user' if item.writes else '' }}"
+      loop:
+        - {writes: false, deletes: false}
+        - {writes: true, deletes: false}
+        - {writes: true, deletes: true}
+      changed_when: false
+
+    - name: Require service credential isolation when UniFi is disabled
+      ansible.builtin.assert:
+        that:
+          - "('InaccessiblePaths=-/etc/unifi-network-mcp' in rendered) == (not item[1])"
+      vars:
+        rendered: >-
+          {{ lookup('ansible.builtin.template',
+          playbook_dir ~ '/../roles/hermes_agent/templates/' ~ item[0],
+          template_vars={
+            'hermes_agent_manage_unifi_network_mcp': item[1],
+            'hermes_agent_runtime_generation': 'fixture',
+            'hermes_agent_service_uses_ha': false,
+            'hermes_agent_service_config': {'stat': {'checksum': 'fixture'}},
+            'hermes_agent_runtime_venv': '/usr/local/lib/hermes-agent/venv'
+          }) }}
+      loop: >-
+        {{ ['hermes-agent-dashboard.service.j2', 'hermes-gateway.service.j2']
+           | product([true, false]) | list }}

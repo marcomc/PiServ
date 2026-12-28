@@ -1,0 +1,15 @@
+---
+- name: Require managed units with only the supported credential mask
+  ansible.builtin.assert:
+    that:
+      - (item.content | b64decode).startswith('# Managed by marcomc.hermes_agent' ~ '\n')
+      - >-
+        '/etc/unifi-network-mcp' not in
+        (item.content | b64decode).replace(hermes_unifi_unit_mask ~ '\n', '')
+      - (item.content | b64decode).count(hermes_unifi_unit_mask ~ '\n') <= 1
+      - >-
+        ((item.content | b64decode).splitlines() |
+        select('match', '^InaccessiblePaths=') |
+        difference([hermes_unifi_unit_mask]) | list | length) == 0
+  loop: "{{ hermes_unifi_unit_contents.results }}"
+  no_log: true

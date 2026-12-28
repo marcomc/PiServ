@@ -1,0 +1,7 @@
+---
+- name: Preserve the runtime telemetry preference
+  ansible.builtin.set_fact:
+    hermes_unifi_updated: >-
+      {{ hermes_unifi_updated | combine(
+        {'telemetry': hermes_unifi_runtime.telemetry} if 'telemetry' in hermes_unifi_runtime else {}) }}
+  no_log: true

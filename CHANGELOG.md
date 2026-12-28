@@ -4,6 +4,25 @@
 
 Planned minor release: 0.7.0 (provisional).
 
+### Hermes UniFi Network
+
+- Add a Network MCP installation role and Hermes stdio integration.
+  Enable writes and deletions on PiServ with previews, and isolate credentials
+  from the delegated Hermes profile. Add scoped deployment and live inventory
+  and deletion-preview validation.
+- Document network capabilities, activation, recovery and Home Assistant
+  and Apple Home verification boundaries.
+- Enable the Hermes CLI file toolset and preserve other MCP settings and
+  existing telemetry preferences during scoped activation.
+- Validate credential and service-unit state before activation, restore managed
+  credentials and configuration on failure, and support fresh credential
+  provisioning in check mode.
+- Cover disabled integrations, missing MCP configuration and read-only inventory
+  in regression tests. Verify UniFi and Home Assistant discovery on PiServ.
+- Track the activated UniFi runtime generation to recover restarts after
+  interrupted changes. Validate the complete CLI catalog and write tools in
+  the managed integration paths.
+
 ### Freebox CLI
 
 - Added a `freebox-cli` Ansible role and full-installation entry point for

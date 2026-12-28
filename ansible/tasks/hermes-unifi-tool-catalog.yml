@@ -1,0 +1,17 @@
+---
+- name: Locate the installed Hermes runtime for catalog validation
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -B
+      - -c
+      - >-
+        {{ lookup('ansible.builtin.file',
+        playbook_dir ~ '/../roles/hermes_agent/files/resolve-runtime-python.py') }}
+      - /usr/local/lib/hermes-agent
+      - /var/lib/hermes-agent
+  register: hermes_unifi_runtime_environment
+  changed_when: false
+
+- name: Validate the complete Hermes CLI catalog against the PiServ policy
+  ansible.builtin.import_tasks: hermes-unifi-tool-catalog-policy.yml

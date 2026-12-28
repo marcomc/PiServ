@@ -100,10 +100,12 @@
         hermes_agent_fallback_providers | map(attribute='provider') |
         difference(['openai-codex', 'openai-api']) | length == 0
       - >-
-        hermes_agent_enabled_toolsets | difference(["memory", "skills", "terminal", "cronjob"]) | length == 0
+        hermes_agent_enabled_toolsets | difference(["file", "memory", "skills", "terminal", "cronjob"]) | length == 0
       - >-
         hermes_agent_enabled_toolsets | intersect(hermes_agent_disabled_toolsets) | length == 0
-      - "'file' in hermes_agent_disabled_toolsets"
+      - >-
+        ('file' in hermes_agent_disabled_toolsets) ==
+        ('file' not in hermes_agent_enabled_toolsets)
       - "'browser' in hermes_agent_disabled_toolsets"
       - "'code_execution' in hermes_agent_disabled_toolsets"
       - >-

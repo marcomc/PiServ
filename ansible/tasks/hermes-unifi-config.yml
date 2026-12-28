@@ -1,0 +1,203 @@
+---
+- name: Publish and activate the Hermes integration
+  when: not ansible_check_mode
+  block:
+    - name: Remove only the managed UniFi credential mask from the Hermes units
+      ansible.builtin.copy:
+        content: >-
+          {{ (item.content | b64decode).replace(hermes_unifi_unit_mask ~ '\n', '') }}
+        dest: "{{ item.item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ hermes_unifi_unit_contents.results }}"
+      when: (item.content | b64decode).count(hermes_unifi_unit_mask ~ '\n') == 1
+      register: hermes_unifi_units_publish
+      no_log: true
+      diff: false
+
+    - name: Inspect the updated dashboard unit
+      ansible.builtin.stat:
+        path: /etc/systemd/system/hermes-agent-dashboard.service
+        checksum_algorithm: sha256
+      register: hermes_unifi_dashboard_unit_updated
+
+    - name: Update the dashboard managed unit record
+      ansible.builtin.copy:
+        content: >-
+          {{ {'name': 'hermes-agent-dashboard.service',
+              'sha256': hermes_unifi_dashboard_unit_updated.stat.checksum} | to_nice_yaml(indent=2) }}
+        dest: /etc/systemd/system/.hermes-agent-dashboard-managed.yml
+        owner: root
+        group: root
+        mode: "0600"
+
+    # Reload must precede activation and remain inside the rollback block.
+    - name: Reload systemd after the credential mask changes  # noqa: no-handler
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: hermes_unifi_units_publish.changed
+
+    - name: Install the authoritative Hermes configuration
+      ansible.builtin.copy:
+        content: "{{ hermes_unifi_updated | to_nice_yaml(indent=2, width=4096, sort_keys=false) }}"
+        dest: /usr/local/lib/hermes-agent/.hermes-config.yaml
+        owner: root
+        group: hermes-agent
+        mode: "0640"
+      register: hermes_unifi_config_publish
+      no_log: true
+      diff: false
+
+    - name: Install the Hermes runtime configuration mount point
+      ansible.builtin.copy:
+        content: "{{ hermes_unifi_updated | to_nice_yaml(indent=2, width=4096, sort_keys=false) }}"
+        dest: /var/lib/hermes-agent/config.yaml
+        owner: hermes-agent
+        group: hermes-agent
+        mode: "0600"
+      register: hermes_unifi_runtime_publish
+      no_log: true
+      diff: false
+
+    - name: Install the network administration policy
+      ansible.builtin.copy:
+        src: hermes-smart-home-AGENTS.md
+        dest: /etc/hermes-agent/policies/smart-home-AGENTS.md
+        owner: root
+        group: root
+        mode: "0644"
+      register: hermes_unifi_policy_publish
+
+    - name: Compare the installed and applied UniFi runtime generations
+      ansible.builtin.import_tasks: hermes-unifi-runtime-generation.yml
+
+    - name: Determine whether the Hermes runtime must restart
+      ansible.builtin.import_tasks: hermes-unifi-restart.yml
+
+    - name: Restart Hermes services after integration changes
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: restarted
+      loop:
+        - hermes-gateway.service
+        - hermes-agent-dashboard.service
+      when: hermes_unifi_restart_required | bool
+
+    - name: Require both Hermes services to be active
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - "{{ item }}"
+      loop:
+        - hermes-gateway.service
+        - hermes-agent-dashboard.service
+      changed_when: false
+
+    - name: Validate the configured UniFi Hermes client
+      ansible.builtin.import_tasks: ../roles/hermes_agent/tasks/validate-unifi-client.yml
+      vars:
+        hermes_agent_user: hermes-agent
+        hermes_agent_group: hermes-agent
+        hermes_agent_home: /var/lib/hermes-agent
+        hermes_agent_managed_config_path: /usr/local/lib/hermes-agent/.hermes-config.yaml
+        hermes_agent_binary_path: /usr/local/bin/hermes
+
+    - name: Read the Hermes CLI tool catalog
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - --quiet
+          - --wait
+          - --pipe
+          - --service-type=exec
+          - --uid=hermes-agent
+          - --gid=hermes-agent
+          - >-
+            --property=BindReadOnlyPaths=/usr/local/lib/hermes-agent/.hermes-config.yaml:/var/lib/hermes-agent/config.yaml
+          - --setenv=HOME=/var/lib/hermes-agent
+          - --setenv=HERMES_HOME=/var/lib/hermes-agent
+          - --
+          - /usr/local/bin/hermes
+          - tools
+          - list
+          - --platform
+          - cli
+      register: hermes_unifi_tool_catalog
+      changed_when: false
+      no_log: true
+
+    - name: Validate the complete Hermes CLI tool policy
+      ansible.builtin.import_tasks: hermes-unifi-tool-catalog.yml
+
+    - name: Record the successfully validated runtime generation
+      ansible.builtin.import_tasks: hermes-unifi-runtime-generation-commit.yml
+
+  rescue:
+    - name: Restore the original Hermes service units
+      ansible.builtin.copy:
+        content: "{{ item.content | b64decode }}"
+        dest: "{{ item.item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ hermes_unifi_unit_contents.results }}"
+      no_log: true
+      diff: false
+
+    - name: Restore the original dashboard managed unit record
+      ansible.builtin.copy:
+        content: "{{ hermes_unifi_dashboard_state.content | b64decode }}"
+        dest: /etc/systemd/system/.hermes-agent-dashboard-managed.yml
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
+
+    - name: Reload restored Hermes units
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Restore the original authoritative Hermes configuration
+      ansible.builtin.copy:
+        content: "{{ hermes_unifi_original.content | b64decode }}"
+        dest: /usr/local/lib/hermes-agent/.hermes-config.yaml
+        owner: root
+        group: hermes-agent
+        mode: "0640"
+      no_log: true
+      diff: false
+
+    - name: Restore the original Hermes runtime configuration
+      ansible.builtin.copy:
+        content: "{{ hermes_unifi_original_runtime.content | b64decode }}"
+        dest: /var/lib/hermes-agent/config.yaml
+        owner: hermes-agent
+        group: hermes-agent
+        mode: "0600"
+      no_log: true
+      diff: false
+
+    - name: Restore the original Hermes policy
+      ansible.builtin.copy:
+        content: "{{ hermes_unifi_original_policy.content | b64decode }}"
+        dest: /etc/hermes-agent/policies/smart-home-AGENTS.md
+        owner: root
+        group: root
+        mode: "0644"
+      no_log: true
+      diff: false
+
+    - name: Restart Hermes with its original configuration
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: restarted
+      loop:
+        - hermes-gateway.service
+        - hermes-agent-dashboard.service
+
+    - name: Report the unsuccessful activation
+      ansible.builtin.fail:
+        msg: Hermes configuration was restored. Inspect the failed task before retrying.

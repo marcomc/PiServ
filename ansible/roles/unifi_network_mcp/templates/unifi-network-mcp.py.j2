@@ -1,0 +1,31 @@
+#!/usr/bin/python3 -I
+# Managed by unifi_network_mcp.
+import os
+
+environment = {
+    "PATH": "/usr/bin:/bin",
+    "LANG": "C.UTF-8",
+    "HOME": "/nonexistent",
+    "UNIFI_NETWORK_HOST": {{ unifi_network_mcp_host | to_json }},
+    "UNIFI_NETWORK_SITE": {{ unifi_network_mcp_site | to_json }},
+    "UNIFI_NETWORK_CONTROLLER_TYPE": "proxy",
+    "UNIFI_DEFER_CONTROLLER_INIT": "true",
+    "UNIFI_NETWORK_WEBSOCKET_ENABLED": "false",
+    "UNIFI_NETWORK_VERIFY_SSL": {{ (unifi_network_mcp_verify_ssl | bool | string | lower) | to_json }},
+    "UNIFI_NETWORK_API_KEY_FILE": {{ unifi_network_mcp_api_key_file | to_json }},
+    "UNIFI_NETWORK_TOOL_PERMISSION_MODE": "confirm",
+    "UNIFI_NETWORK_REQUIRE_PREVIEW_TOKEN": "true",
+    "UNIFI_NETWORK_READ_ONLY": {{ ((not (unifi_network_mcp_allow_writes | bool)) | string | lower) | to_json }},
+    "UNIFI_POLICY_NETWORK_DESTRUCTIVE": {{ (unifi_network_mcp_allow_deletes | bool | string | lower) | to_json }},
+    "UNIFI_POLICY_NETWORK_DELETE": {{ (unifi_network_mcp_allow_deletes | bool | string | lower) | to_json }},
+    "UNIFI_NETWORK_REDACT_SENSITIVE_FIELDS": "true",
+}
+{% if unifi_network_mcp_ssl_fingerprint | length > 0 %}
+environment["UNIFI_NETWORK_SSL_FINGERPRINT"] = {{ unifi_network_mcp_ssl_fingerprint | to_json }}
+{% endif %}
+{% if unifi_network_mcp_username | length > 0 %}
+environment["UNIFI_NETWORK_USERNAME"] = {{ unifi_network_mcp_username | to_json }}
+environment["UNIFI_NETWORK_PASSWORD_FILE"] = {{ unifi_network_mcp_password_file | to_json }}
+{% endif %}
+binary = "/usr/local/lib/unifi-network-mcp/venv/bin/unifi-network-mcp"
+os.execve(binary, [binary], environment)

@@ -1,0 +1,11 @@
+---
+- name: Require read, write and disruption tools through the configured Hermes client
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_unifi_client_probe.rc == 0
+      - (hermes_agent_unifi_client_probe.stdout | from_json).probe.ok | bool
+      - >-
+        ['unifi_read', 'unifi_change', 'unifi_disrupt'] |
+        difference((hermes_agent_unifi_client_probe.stdout | from_json).probe.tools |
+        map(attribute='name') | list) | length == 0
+  no_log: true

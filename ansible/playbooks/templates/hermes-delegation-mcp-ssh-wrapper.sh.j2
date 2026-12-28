@@ -63,6 +63,7 @@ set +e
   --property=InaccessiblePaths={{ hermes_agent_home_assistant_mcp_token_env_file | quote }} \
   --property=UnsetEnvironment={{ hermes_agent_home_assistant_mcp_token_env_var }} \
 {% endif %}
+  --property=InaccessiblePaths=-/etc/unifi-network-mcp \
   --property=NoNewPrivileges=true \
   --property=PrivateTmp=true \
   --property=ProtectSystem=strict \
@@ -103,6 +104,7 @@ exec /usr/bin/systemd-run --quiet --wait --pipe --collect --service-type=exec \
   --property=KillMode=control-group \
   --property=MemoryMax={{ piserv_hermes_delegation_mcp_memory_max_bytes }} \
   --property=LimitAS={{ piserv_hermes_delegation_mcp_limit_as_bytes }} \
+  --property=InaccessiblePaths=-/etc/unifi-network-mcp \
   --property=NoNewPrivileges=true \
   --property=PrivateTmp=true \
   --property=ProtectSystem=strict \

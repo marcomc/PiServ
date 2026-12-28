@@ -199,6 +199,49 @@
 - name: Manage Hermes dashboard authentication material
   ansible.builtin.import_tasks: dashboard-auth.yml
 
+- name: Inspect the existing Hermes runtime configuration
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_home }}/config.yaml"
+    follow: false
+    get_checksum: false
+  register: hermes_agent_runtime_config_stat
+  check_mode: false
+  when: hermes_agent_runtime_user_available
+
+- name: Require a protected runtime configuration before preserving preferences
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_runtime_config_stat.stat.isreg
+      - hermes_agent_runtime_config_stat.stat.nlink == 1
+      - hermes_agent_runtime_config_stat.stat.pw_name == hermes_agent_user
+      - hermes_agent_runtime_config_stat.stat.mode == '0600'
+  when:
+    - hermes_agent_runtime_user_available
+    - hermes_agent_runtime_config_stat.stat.exists
+
+- name: Read the existing Hermes runtime preferences
+  ansible.builtin.slurp:
+    src: "{{ hermes_agent_home }}/config.yaml"
+  register: hermes_agent_runtime_config_content
+  no_log: true
+  when:
+    - hermes_agent_runtime_user_available
+    - hermes_agent_runtime_config_stat.stat.exists
+
+- name: Preserve the runtime telemetry preference
+  ansible.builtin.set_fact:
+    hermes_agent_preserved_telemetry: >-
+      {{ ((hermes_agent_runtime_config_content.content | b64decode | from_yaml) or {}).get('telemetry', {}) }}
+  no_log: true
+  when:
+    - hermes_agent_runtime_user_available
+    - hermes_agent_runtime_config_stat.stat.exists
+
+- name: Require a valid runtime telemetry preference
+  ansible.builtin.assert:
+    that: hermes_agent_preserved_telemetry | default({}) is mapping
+  no_log: true
+
 - name: Install root-controlled authoritative Hermes configuration
   ansible.builtin.template:
     src: config.yaml.j2
