@@ -32,9 +32,10 @@ plugins:
   enabled:
     - mcp-serve
 {% endif %}
-{% if hermes_agent_manage_home_assistant_mcp %}
+{% if hermes_agent_manage_home_assistant_mcp or hermes_agent_manage_unifi_network_mcp %}
 
 mcp_servers:
+{% if hermes_agent_manage_home_assistant_mcp %}
   {{ hermes_agent_home_assistant_mcp_name }}:
     url: "{{ hermes_agent_home_assistant_mcp_url }}"
     headers:
@@ -45,6 +46,18 @@ mcp_servers:
     tools:
       resources: false
       prompts: false
+{% endif %}
+{% if hermes_agent_manage_unifi_network_mcp %}
+  unifi-network:
+    command: /usr/local/bin/unifi-network-mcp
+    args: []
+    timeout: 60
+    connect_timeout: 30
+    supports_parallel_tool_calls: false
+    tools:
+      resources: false
+      prompts: false
+{% endif %}
 {% endif %}
 
 {% if hermes_agent_dashboard_manage_basic_auth %}
@@ -63,6 +76,9 @@ platform_toolsets:
 {% endfor %}
 {% if hermes_agent_manage_home_assistant_mcp %}
     - "{{ hermes_agent_home_assistant_mcp_name }}"
+{% endif %}
+{% if hermes_agent_manage_unifi_network_mcp %}
+    - unifi-network
 {% endif %}
 
 agent:
@@ -100,3 +116,8 @@ smart_model_routing:
 
 session_reset:
   mode: none
+{% if hermes_agent_preserved_telemetry | default({}) | length > 0 %}
+
+telemetry:
+{{ hermes_agent_preserved_telemetry | to_nice_yaml(indent=2) | indent(2, true) }}
+{% endif %}

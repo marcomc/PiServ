@@ -17,7 +17,7 @@
     - name: Verify the GPT-6 policy in the Hermes playbook
       ansible.builtin.assert:
         that:
-          - agent_play.vars.piserv_hermes_agent_enabled_toolsets == ['memory', 'skills', 'terminal', 'cronjob']
+          - agent_play.vars.piserv_hermes_agent_enabled_toolsets == ['file', 'memory', 'skills', 'terminal', 'cronjob']
           - item.config.hermes_agent_enabled_toolsets is search('piserv_hermes_agent_enabled_toolsets')
           - "'cronjob' in role_defaults.hermes_agent_catalog_disabled_candidates"
           - >-

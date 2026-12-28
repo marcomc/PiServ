@@ -68,6 +68,7 @@ hermes_agent_openai_api_key: ""
 hermes_agent_inference_provenance_default_models: []
 hermes_agent_inference_provenance_fallback_models: []
 hermes_agent_manage_home_assistant_mcp: false
+hermes_agent_manage_unifi_network_mcp: false
 hermes_agent_home_assistant_mcp_name: home-assistant-assist
 hermes_agent_home_assistant_mcp_url: ""
 hermes_agent_home_assistant_mcp_token_env_file: >-

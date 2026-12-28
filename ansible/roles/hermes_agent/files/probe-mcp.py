@@ -31,7 +31,13 @@ async def tool_names(streams):
 
 async def main():
     """Discover the requested endpoint without calling any tools."""
-    if sys.argv[1] == "bridge":
+    if sys.argv[1] == "unifi":
+        params = StdioServerParameters(command="/usr/local/bin/unifi-network-mcp", args=[])
+        async with stdio_client(params) as streams:
+            names = await tool_names(streams)
+        if not {"unifi_tool_index", "unifi_read"} <= names:
+            raise RuntimeError("Incomplete UniFi Network MCP catalog")
+    elif sys.argv[1] == "bridge":
         # The SDK builds a restricted child environment. Hermes needs its
         # runtime home to select the installed package manager environment.
         child_env = {key: os.environ[key] for key in ("HOME", "HERMES_HOME") if key in os.environ}

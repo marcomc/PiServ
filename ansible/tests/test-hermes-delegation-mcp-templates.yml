@@ -488,6 +488,12 @@
             '--property=InaccessiblePaths=/var/lib/hermes-agent/home-assistant-mcp.env'
             in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - >-
+            '--property=InaccessiblePaths=-/etc/unifi-network-mcp'
+            in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
+          - >-
+            '--property=InaccessiblePaths=-/etc/unifi-network-mcp'
+            in (hermes_delegation_mcp_rendered_templates.results[8].content | b64decode)
+          - >-
             'EnvironmentFile=/var/lib/hermes-agent/home-assistant-mcp.env'
             not in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - >-

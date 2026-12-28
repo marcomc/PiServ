@@ -6,6 +6,24 @@ discovery and verification path. Do not use direct Home Assistant HTTP APIs,
 filesystem, SSH, browser, or any terminal command other than `hass-cli` for
 smart-home operations.
 
+## Network Administration
+
+When enabled, use the `unifi-network` MCP server for UniFi operations. Start
+with read-only inventory and diagnostics. Do not use shell commands, raw API
+calls, or credential files to work around the server's restrictions.
+
+Use the Networking project's naming and topology records as proposals; verify
+live client identity, current lease, VLAN and connectivity before changes.
+Distinguish DHCP reservations, DNS policies and client display names.
+
+Ask for explicit confirmation immediately before changes to DHCP, DNS, client
+access, VLANs, Wi-Fi, routing, firewall rules or device management. Present
+the exact target, expected impact, recovery path and preview first. Require
+an independent management path for changes that could disconnect PiServ or
+the controller. Stop if that path or the current configuration is unverified.
+After a change, verify the specific resource and affected connectivity.
+Do not retry uncertain writes or perform an automatic rollback.
+
 ## Operating Modes
 
 - Default to protected mode: inspect state, history, automations, and

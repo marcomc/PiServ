@@ -1,0 +1,14 @@
+---
+- name: Reject runtime drift except for locally recorded telemetry preferences
+  ansible.builtin.assert:
+    that:
+      - hermes_unifi_runtime is mapping
+      - >-
+        (hermes_unifi_runtime | dict2items | rejectattr('key', 'equalto', 'telemetry') | items2dict) ==
+        (hermes_unifi_config | dict2items | rejectattr('key', 'equalto', 'telemetry') | items2dict)
+      - >-
+        'telemetry' not in hermes_unifi_config or
+        hermes_unifi_config.telemetry == hermes_unifi_runtime.telemetry
+      - "'telemetry' not in hermes_unifi_runtime or hermes_unifi_runtime.telemetry is mapping"
+    fail_msg: Reconcile Hermes runtime configuration drift before activation.
+  no_log: true

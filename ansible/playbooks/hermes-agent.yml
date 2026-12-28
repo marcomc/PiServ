@@ -40,6 +40,7 @@
       - gpt-6.1-terra
       - gpt-6.2-sol
     piserv_hermes_agent_enabled_toolsets:
+      - file
       - memory
       - skills
       - terminal
@@ -94,6 +95,12 @@
             'terminal' in piserv_hermes_agent_enabled_toolsets
           }}
 
+    - name: Determine whether the Hermes runtime identity is required
+      ansible.builtin.set_fact:
+        piserv_hermes_runtime_required: >-
+          {{ piserv_hermes_homeassistant_cli_required or
+             (piserv_hermes_agent_manage_unifi_network_mcp | bool) }}
+
     - name: Preflight the Hermes runtime identity before project CLI setup
       ansible.builtin.include_role:
         name: hermes_agent
@@ -102,7 +109,7 @@
         hermes_agent_runtime_user_phase: preflight
         hermes_agent_manage_backup: true
         hermes_agent_backup_group: external-data
-      when: piserv_hermes_homeassistant_cli_required
+      when: piserv_hermes_runtime_required
 
     - name: Establish the Hermes runtime identity before project CLI setup
       ansible.builtin.include_role:
@@ -112,7 +119,32 @@
         hermes_agent_runtime_user_phase: mutate
         hermes_agent_manage_backup: true
         hermes_agent_backup_group: external-data
-      when: piserv_hermes_homeassistant_cli_required
+      when: piserv_hermes_runtime_required
+
+    - name: Provision dedicated UniFi credentials from the operator vault
+      ansible.builtin.include_tasks: ../tasks/hermes-unifi-credentials.yml
+      when:
+        - piserv_hermes_agent_manage_unifi_network_mcp | bool
+        - piserv_unifi_network_mcp_provision_credentials | default(false) | bool
+        - hermes_agent_runtime_user_available | default(false)
+
+    - name: Install the UniFi Network MCP for Hermes
+      ansible.builtin.include_role:
+        name: unifi_network_mcp
+      vars:
+        unifi_network_mcp_host: "{{ piserv_unifi_network_mcp_host }}"
+        unifi_network_mcp_version: "{{ piserv_unifi_network_mcp_version }}"
+        unifi_network_mcp_site: "{{ piserv_unifi_network_mcp_site }}"
+        unifi_network_mcp_verify_ssl: "{{ piserv_unifi_network_mcp_verify_ssl }}"
+        unifi_network_mcp_ssl_fingerprint: "{{ piserv_unifi_network_mcp_ssl_fingerprint }}"
+        unifi_network_mcp_username: "{{ piserv_unifi_network_mcp_username }}"
+        unifi_network_mcp_allow_writes: "{{ piserv_unifi_network_mcp_allow_writes }}"
+        unifi_network_mcp_allow_deletes: "{{ piserv_unifi_network_mcp_allow_deletes }}"
+        unifi_network_mcp_runtime_user: hermes-agent
+        unifi_network_mcp_credential_group: hermes-agent
+      when:
+        - piserv_hermes_agent_manage_unifi_network_mcp | bool
+        - hermes_agent_runtime_user_available | default(false)
 
     - name: Install Home Assistant CLI for the Hermes terminal
       ansible.builtin.include_role:
@@ -141,6 +173,8 @@
           {{ piserv_hermes_agent_dashboard_basic_auth_username }}
         hermes_agent_manage_home_assistant_mcp: >-
           {{ piserv_hermes_agent_manage_home_assistant_mcp }}
+        hermes_agent_manage_unifi_network_mcp: >-
+          {{ piserv_hermes_agent_manage_unifi_network_mcp }}
         hermes_agent_home_assistant_mcp_name: >-
           {{ piserv_hermes_agent_home_assistant_mcp_name }}
         hermes_agent_home_assistant_mcp_url: >-

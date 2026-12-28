@@ -1,0 +1,94 @@
+---
+- name: Activate UniFi Network for the existing Hermes installation
+  hosts: piserv
+  become: true
+  gather_facts: true
+  vars_files:
+    -
+      - ../vars/hermes-agent.yml
+      - ../vars/hermes-agent.yml.example
+  tasks:
+    - name: Require the intended host and enabled network integration
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.hostname | lower == 'piserv'
+          - piserv_hermes_agent_manage_unifi_network_mcp | bool
+          - piserv_unifi_network_mcp_allow_writes | bool
+          - piserv_unifi_network_mcp_allow_deletes | bool
+
+    - name: Inspect the existing Hermes configuration and policy
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+      loop:
+        - /usr/local/lib/hermes-agent/.hermes-config.yaml
+        - /var/lib/hermes-agent/config.yaml
+        - /etc/hermes-agent/policies/smart-home-AGENTS.md
+      register: hermes_unifi_existing
+      check_mode: false
+
+    - name: Require the managed configuration and policy
+      ansible.builtin.assert:
+        that:
+          - item.stat.isreg | default(false)
+          - item.stat.nlink == 1
+      loop: "{{ hermes_unifi_existing.results }}"
+
+    - name: Require protected configuration ownership
+      ansible.builtin.assert:
+        that:
+          - hermes_unifi_existing.results[0].stat.uid == 0
+          - hermes_unifi_existing.results[0].stat.gr_name == 'hermes-agent'
+          - hermes_unifi_existing.results[0].stat.mode == '0640'
+          - hermes_unifi_existing.results[1].stat.pw_name == 'hermes-agent'
+          - hermes_unifi_existing.results[1].stat.gr_name == 'hermes-agent'
+          - hermes_unifi_existing.results[1].stat.mode == '0600'
+          - hermes_unifi_existing.results[2].stat.uid == 0
+          - hermes_unifi_existing.results[2].stat.gid == 0
+          - hermes_unifi_existing.results[2].stat.mode == '0644'
+
+    - name: Authenticate existing Hermes service units before activation
+      ansible.builtin.import_tasks: ../tasks/hermes-unifi-units-preflight.yml
+
+    - name: Validate existing Hermes configuration before installation
+      ansible.builtin.import_tasks: ../tasks/hermes-unifi-config-preflight.yml
+
+    - name: Capture the existing credential state before provisioning
+      ansible.builtin.import_tasks: ../tasks/hermes-unifi-credential-backup.yml
+      when: piserv_unifi_network_mcp_provision_credentials | default(false) | bool
+
+    - name: Install and activate the scoped integration
+      block:
+        - name: Provision dedicated credentials from the operator vault
+          ansible.builtin.import_tasks: ../tasks/hermes-unifi-credentials.yml
+          when: piserv_unifi_network_mcp_provision_credentials | default(false) | bool
+
+        - name: Install the Network MCP
+          ansible.builtin.include_role:
+            name: unifi_network_mcp
+          vars:
+            unifi_network_mcp_host: "{{ piserv_unifi_network_mcp_host }}"
+            unifi_network_mcp_version: "{{ piserv_unifi_network_mcp_version }}"
+            unifi_network_mcp_site: "{{ piserv_unifi_network_mcp_site }}"
+            unifi_network_mcp_verify_ssl: "{{ piserv_unifi_network_mcp_verify_ssl }}"
+            unifi_network_mcp_ssl_fingerprint: "{{ piserv_unifi_network_mcp_ssl_fingerprint }}"
+            unifi_network_mcp_username: "{{ piserv_unifi_network_mcp_username }}"
+            unifi_network_mcp_allow_writes: "{{ piserv_unifi_network_mcp_allow_writes }}"
+            unifi_network_mcp_allow_deletes: "{{ piserv_unifi_network_mcp_allow_deletes }}"
+            unifi_network_mcp_runtime_user: hermes-agent
+            unifi_network_mcp_credential_group: hermes-agent
+
+        - name: Update the existing Hermes configuration
+          ansible.builtin.import_tasks: ../tasks/hermes-unifi-config.yml
+      rescue:
+        - name: Restore the previous credential files
+          ansible.builtin.import_tasks: ../tasks/hermes-unifi-credential-restore.yml
+          when:
+            - piserv_unifi_network_mcp_provision_credentials | default(false) | bool
+            - not ansible_check_mode
+
+        - name: Report the unsuccessful installation
+          ansible.builtin.fail:
+            msg: >-
+              UniFi activation failed. Prior credentials were restored if provisioning was requested.
+              Inspect the MCP package and launcher before retrying.
