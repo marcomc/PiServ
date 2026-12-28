@@ -5,7 +5,7 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/piserv-target.sh
 source "${script_dir}/lib/piserv-target.sh"
-target="$(piserv_ssh_target)"
+target="$(set -e; piserv_ssh_target)"
 
 if [[ "$#" -ne 1 ]]; then
   printf 'Usage: %s MODEL_ID\n' "$0" >&2
@@ -156,25 +156,50 @@ relax_limit_as() {
 }
 
 remove_limit_as_override() {
+  local result=0
+  local rmdir_status
+
   if [[ -n "${runtime_dropin_path}" ]]; then
-    rm -f -- "${runtime_dropin_path}"
+    rm -f -- "${runtime_dropin_path}" || result=$?
   fi
   if [[ "${runtime_dropin_dir_created}" == true ]]; then
-    rmdir "${runtime_dropin_dir}" 2>/dev/null || true
+    if rmdir "${runtime_dropin_dir}" 2>/dev/null; then
+      :
+    else
+      rmdir_status=$?
+      # An unrelated drop-in may legitimately keep this directory nonempty.
+      if [[ -d "${runtime_dropin_dir}" ]] && (
+        shopt -s nullglob dotglob
+        entries=("${runtime_dropin_dir}"/*)
+        (( ${#entries[@]} > 0 ))
+      ); then
+        :
+      else
+        result=${rmdir_status}
+      fi
+    fi
   fi
   if [[ -n "${runtime_dropin_path}" || "${runtime_dropin_dir_created}" == true ]]; then
-    systemctl daemon-reload
+    systemctl daemon-reload || result=$?
   fi
+  return "${result}"
 }
 
 cleanup() {
   local status=$?
+  local cleanup_status=0
 
   if [[ "${service_started_by_invocation}" == true ]]; then
-    systemctl stop "${service_name}" >/dev/null 2>&1 || true
+    systemctl stop "${service_name}" || cleanup_status=$?
   fi
-  remove_limit_as_override
-  rm -rf -- "${work_dir}"
+  remove_limit_as_override || cleanup_status=$?
+  rm -rf -- "${work_dir}" || cleanup_status=$?
+  if (( cleanup_status != 0 )); then
+    printf 'Local-provider proof cleanup failed with status %s.\n' "${cleanup_status}" >&2
+    if (( status == 0 )); then
+      status=${cleanup_status}
+    fi
+  fi
   exit "${status}"
 }
 trap cleanup EXIT

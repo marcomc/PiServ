@@ -62,9 +62,6 @@
 - [ ] Add a CI target that executes the dedicated `wifi_watchdog` test harness
   (`ansible/roles/wifi_watchdog/tests/test-watchdog.sh`) so it is enforced during
   merges and does not regress in isolation.
-- [ ] Extend Hermes/cleanup regression coverage to assert side-effect boundaries
-  (for example, daemon-reload and override teardown in the mock harness) before
-  collapsing them back to no-op coverage.
 
 ## Propositions
 

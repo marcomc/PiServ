@@ -4,6 +4,12 @@
 
 Planned minor release: 0.7.0 (provisional).
 
+### Hermes local-provider proof
+
+- Continue cleanup after service-stop or override-teardown failures, report
+  cleanup errors, and preserve the original proof failure status.
+- Test cleanup side effects, failure status, and preservation of unrelated systemd drop-ins.
+
 ### Hermes scheduled backups
 
 - Stage only private installer records in a sandboxed oneshot and archive them
