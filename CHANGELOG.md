@@ -105,6 +105,10 @@ Planned minor release: 0.7.0 (provisional).
   publication.
 - Added authenticated teardown for the dedicated endpoint while preserving
   the conversations bridge and its SSH policy.
+- Authenticated and canonicalized every privileged delegation publication
+  ancestor before writing adapter, broker, policy, or profile artifacts.
+- Preserved each administrator `authorized_keys` entry as a distinct restricted
+  key during dedicated MCP endpoint publication and stability revalidation.
 
 ## [0.6.0] - 2026-10-24
 

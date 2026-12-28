@@ -12,8 +12,10 @@ keys_template="${repository_root}/ansible/playbooks/templates/hermes-mcp-ssh-aut
 state_template="${repository_root}/ansible/playbooks/templates/hermes-mcp-ssh-state.json.j2"
 delegation_adapter_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-mcp.py.j2"
 delegation_adapter_task_file="${repository_root}/ansible/tasks/hermes-delegation-mcp-adapter.yml"
+delegation_publication_ancestor_task_file="${repository_root}/ansible/tasks/hermes-delegation-mcp-publication-ancestors.yml"
 delegation_profile_task_file="${repository_root}/ansible/tasks/hermes-delegation-mcp-profile.yml"
 delegation_adapter_validate_file="${repository_root}/ansible/tasks/hermes-delegation-mcp-validate.yml"
+key_normalization_task_file="${repository_root}/ansible/tasks/hermes-mcp-ssh-normalize-authorized-keys.yml"
 delegation_config_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-config.yaml.j2"
 delegation_profile_config="${repository_root}/ansible/playbooks/files/hermes-delegation-profile-config.yaml"
 delegation_profile_metadata="${repository_root}/ansible/playbooks/files/hermes-delegation-profile-metadata.yaml"
@@ -209,6 +211,22 @@ require_text 'environment="X ssh-ed25519 placeholder",command="unsafe"' \
   "${repository_root}/ansible/tests/test-hermes-mcp-ssh-templates.yml"
 require_text 'Require plain administrator public keys for automatic MCP SSH access' \
   "${task_file}"
+require_text "regex_findall('[^\\n]+')" "${key_normalization_task_file}"
+if rg --fixed-strings --quiet -- '.splitlines()' \
+  "${key_normalization_task_file}"; then
+  printf 'Administrator key normalization must match SSH LF boundaries.\n' >&2
+  exit 1
+fi
+normalization_include_count=$(rg --fixed-strings --count \
+  'ansible.builtin.include_tasks: hermes-mcp-ssh-normalize-authorized-keys.yml' \
+  "${task_file}")
+if (( normalization_include_count != 2 )); then
+  printf 'Initial and stability re-reads must share one key normalization task.\n' >&2
+  exit 1
+fi
+ansible-playbook --inventory localhost, --connection local \
+  "${repository_root}/ansible/tests/test-hermes-mcp-ssh-key-normalization.yml" \
+  >/dev/null
 require_text 'mode: "0600"' "${task_file}"
 require_text 'mode: "0440"' "${task_file}"
 require_text 'validate: /usr/sbin/visudo -cf %s' "${task_file}"
@@ -1057,6 +1075,34 @@ require_text 'Install the isolated Hermes delegation provider environment' \
   "${delegation_adapter_task_file}"
 require_text 'Create the Hermes delegation managed scope' \
   "${delegation_adapter_task_file}"
+require_text 'Authenticate delegation publication ancestors before mutation' \
+  "${delegation_adapter_task_file}"
+require_text 'hermes-delegation-mcp-publication-ancestors.yml' \
+  "${delegation_adapter_task_file}"
+delegation_ancestor_guard_line=$(rg -n --fixed-strings -- \
+  'Authenticate delegation publication ancestors before mutation' \
+  "${delegation_adapter_task_file}" | cut -d: -f1)
+delegation_first_publication_line=$(rg -n --fixed-strings -- \
+  'Create the Hermes delegation managed scope' \
+  "${delegation_adapter_task_file}" | cut -d: -f1)
+if (( delegation_ancestor_guard_line >= delegation_first_publication_line )); then
+  printf 'Delegation publication ancestors must be authenticated before the first privileged write.\n' >&2
+  exit 1
+fi
+for publication_ancestor in \
+  /usr/bin \
+  /usr/local/lib \
+  /usr/local/libexec \
+  /etc \
+  /var/lib; do
+  require_text "path: ${publication_ancestor}" \
+    "${delegation_publication_ancestor_task_file}"
+done
+require_text 'follow: false' "${delegation_publication_ancestor_task_file}"
+require_text 'path: /usr/bin/realpath' \
+  "${delegation_publication_ancestor_task_file}"
+require_text 'Require exact canonical delegation publication ancestors' \
+  "${delegation_publication_ancestor_task_file}"
 require_text 'Authenticate and prepare the persistent Hermes delegation profile' \
   "${delegation_adapter_task_file}"
 require_text 'Install delegation inference provenance plugin files' \

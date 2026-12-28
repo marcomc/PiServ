@@ -592,18 +592,16 @@
   when: piserv_hermes_mcp_ssh_copy_admin_authorized_keys
 
 - name: Normalize administrator public keys for automatic MCP SSH access
+  ansible.builtin.include_tasks: hermes-mcp-ssh-normalize-authorized-keys.yml
+  when: piserv_hermes_mcp_ssh_copy_admin_authorized_keys
+
+- name: Record administrator public keys before automatic MCP SSH publication
   ansible.builtin.set_fact:
-    piserv_hermes_mcp_ssh_source_public_key_lines: >-
-      {{ piserv_hermes_mcp_ssh_source_authorized_keys.content | b64decode |
-      split('\n') | map('trim') | reject('equalto', '') |
-      reject('match', '^#') | list }}
     piserv_hermes_mcp_ssh_source_authorized_keys_checksum: >-
       {{ piserv_hermes_mcp_ssh_source_authorized_keys.content | b64decode |
       hash('sha256') }}
     piserv_hermes_mcp_ssh_source_public_key_lines_before_publication: >-
-      {{ piserv_hermes_mcp_ssh_source_authorized_keys.content | b64decode |
-      split('\n') | map('trim') | reject('equalto', '') |
-      reject('match', '^#') | list }}
+      {{ piserv_hermes_mcp_ssh_source_public_key_lines }}
   no_log: true
   when: piserv_hermes_mcp_ssh_copy_admin_authorized_keys
 
@@ -1260,12 +1258,7 @@
   when: piserv_hermes_mcp_ssh_copy_admin_authorized_keys
 
 - name: Renormalize administrator public keys before automatic MCP SSH publication
-  ansible.builtin.set_fact:
-    piserv_hermes_mcp_ssh_source_public_key_lines: >-
-      {{ piserv_hermes_mcp_ssh_source_authorized_keys.content | b64decode |
-      split('\n') | map('trim') | reject('equalto', '') |
-      reject('match', '^#') | list }}
-  no_log: true
+  ansible.builtin.include_tasks: hermes-mcp-ssh-normalize-authorized-keys.yml
   when: piserv_hermes_mcp_ssh_copy_admin_authorized_keys
 
 - name: Require unchanged administrator key material across automatic MCP SSH publication guard

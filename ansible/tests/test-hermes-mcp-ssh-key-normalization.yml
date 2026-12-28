@@ -1,0 +1,85 @@
+---
+- name: Verify Hermes MCP SSH authorized-key normalization
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    hermes_mcp_ssh_plain_public_key_pattern: >-
+      ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|
+      sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)\s+
+  tasks:
+    - name: Model comments, blanks, and three administrator public keys
+      ansible.builtin.set_fact:
+        piserv_hermes_mcp_ssh_source_authorized_keys:
+          content: >-
+            {{ hermes_mcp_ssh_multiple_key_source | b64encode }}
+      vars:
+        hermes_mcp_ssh_multiple_key_source: |
+          # Managed outside PiServ.
+
+          ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA1 first@example.invalid
+            ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ2 second@example.invalid
+          ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY3 third@example.invalid
+
+    - name: Exercise shared administrator-key normalization
+      ansible.builtin.include_tasks: >-
+        ../tasks/hermes-mcp-ssh-normalize-authorized-keys.yml
+
+    - name: Require distinct normalized administrator public keys
+      ansible.builtin.assert:
+        that:
+          - piserv_hermes_mcp_ssh_source_public_key_lines | length == 3
+          - >-
+            piserv_hermes_mcp_ssh_source_public_key_lines ==
+            [
+              'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA1 first@example.invalid',
+              'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ2 second@example.invalid',
+              'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY3 third@example.invalid'
+            ]
+
+    - name: Model an embedded carriage return inside a commented SSH line
+      ansible.builtin.set_fact:
+        piserv_hermes_mcp_ssh_source_authorized_keys:
+          content: >-
+            {{ 'IyBkaXNhYmxlZA1zc2gtZWQyNTUxOSBBQUFBQzNOemFDMWxaREkxTlRFNUFBQUFJQTkgaGlk' ~
+            'ZGVuQGV4YW1wbGUuaW52YWxpZApzc2gtcnNhIEFBQUFCM056YUMxeWMyRUFBQUFEQVFBQkFB' ~
+            'QUJBUTIgdmlzaWJsZUBleGFtcGxlLmludmFsaWQK' }}
+
+    - name: Exercise LF-only normalization with a non-LF separator
+      ansible.builtin.include_tasks: >-
+        ../tasks/hermes-mcp-ssh-normalize-authorized-keys.yml
+
+    - name: Require non-LF text in a comment to remain disabled
+      ansible.builtin.assert:
+        that:
+          - >-
+            piserv_hermes_mcp_ssh_source_public_key_lines ==
+            ['ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ2 visible@example.invalid']
+
+    - name: Model mixed plain and option-prefixed administrator public keys
+      ansible.builtin.set_fact:
+        piserv_hermes_mcp_ssh_source_authorized_keys:
+          content: >-
+            {{ hermes_mcp_ssh_mixed_key_source | b64encode }}
+      vars:
+        hermes_mcp_ssh_mixed_key_source: |
+          ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA1 first@example.invalid
+          from="192.0.2.10" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA2 unsafe@example.invalid
+          ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ2 second@example.invalid
+
+    - name: Exercise shared normalization with a mixed key source
+      ansible.builtin.include_tasks: >-
+        ../tasks/hermes-mcp-ssh-normalize-authorized-keys.yml
+
+    - name: Require the option-prefixed key to remain independently rejectable
+      ansible.builtin.assert:
+        that:
+          - piserv_hermes_mcp_ssh_source_public_key_lines | length == 3
+          - >-
+            piserv_hermes_mcp_ssh_source_public_key_lines |
+            select('match', hermes_mcp_ssh_plain_public_key_pattern) |
+            list | length == 2
+          - >-
+            piserv_hermes_mcp_ssh_source_public_key_lines |
+            reject('match', hermes_mcp_ssh_plain_public_key_pattern) |
+            list | length == 1

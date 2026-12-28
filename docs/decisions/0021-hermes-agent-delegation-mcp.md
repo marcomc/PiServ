@@ -91,6 +91,10 @@ Root-side broker, supervisor, and source-validation commands use the trusted
 system Python. The role-selected Hermes environment is invoked only by a
 transient service after it assumes the `hermes-agent` identity. The adapter
 uses the native `MCPServer` stdio API exposed by the supported Hermes runtime.
+Before any privileged publication, Ansible authenticates and canonicalizes
+the complete existing ancestor chain for the managed scope, libexec files,
+sudoers policy, and persistent profile. An absent managed directory is created
+only below an authenticated parent.
 The endpoint-local supervisor starts a broker per turn and confirms its stop
 before the adapter returns. The sandbox retains `NoNewPrivileges`.
 The wrapper selects the root-controlled managed scope, applies `MemoryMax` and

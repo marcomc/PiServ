@@ -25,6 +25,11 @@
       (not piserv_hermes_delegation_mcp_managed_parent_state.stat.exists or
       not piserv_hermes_delegation_mcp_managed_state.stat.exists) }}
 
+- name: Authenticate delegation publication ancestors before mutation
+  ansible.builtin.include_tasks: >-
+    hermes-delegation-mcp-publication-ancestors.yml
+  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+
 - name: Authenticate the Hermes delegation managed-scope parent
   ansible.builtin.assert:
     that:
