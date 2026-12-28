@@ -354,7 +354,8 @@ validation gate while the role is developed inside its parent repository. It
 remains deployment-agnostic and covers fresh check mode, convergence,
 idempotence, the fixture Hermes and Codex installation, the loopback dashboard
 and terminal UI, scheduled backups, and the default-disabled local-model
-capability.
+capability. Its driver collections and the Docker inventory-filtering dependency
+are pinned to official upstream Git release commits.
 
 `default` retains the exhaustive security, path-alias, failure-recovery, rename,
 and optional local-model lifecycle matrix. It is intentionally an opt-in suite
@@ -370,7 +371,7 @@ claim that defects in implemented behavior should be ignored.
 ```sh
 uv venv --python 3.13
 uv pip install --python .venv/bin/python -r requirements-dev.txt
-.venv/bin/ansible-galaxy collection install -r molecule/default/collections.yml
+.venv/bin/ansible-galaxy collection install -r molecule/essential/collections.yml
 .venv/bin/ansible-lint .
 .venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 .venv/bin/molecule test -s essential
