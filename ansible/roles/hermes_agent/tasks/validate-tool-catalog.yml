@@ -7,33 +7,7 @@
   changed_when: false
   check_mode: false
 
-- name: Read complete enabled Hermes CLI tool catalog
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/systemd-run
-      - --quiet
-      - --wait
-      - --pipe
-      - --service-type=exec
-      - "--uid={{ hermes_agent_user }}"
-      - "--gid={{ hermes_agent_group }}"
-      - --property=ProtectSystem=strict
-      - "--property=ReadWritePaths={{ hermes_agent_home }}"
-      - >-
-        --property=BindReadOnlyPaths={{ hermes_agent_managed_config_path
-        }}:{{ hermes_agent_home }}/config.yaml
-      - "--setenv=HOME={{ hermes_agent_home }}"
-      - "--setenv=HERMES_HOME={{ hermes_agent_home }}"
-      - --
-      - "{{ hermes_agent_binary_path }}"
-      - tools
-      - list
-      - --platform
-      - cli
-  become: true
-  register: hermes_agent_tool_catalog_output
-  changed_when: false
-  check_mode: false
+- name: Validate the installed Hermes CLI tool catalog
   when:
     - hermes_agent_runtime_user_available
     - hermes_agent_checkout.stat.exists
@@ -41,13 +15,34 @@
     - >-
       not ansible_check_mode or
       (hermes_agent_installed_revision.stdout | default('')) == hermes_agent_effective_repo_version
+  block:
+    - name: Read complete enabled Hermes CLI tool catalog
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/systemd-run
+          - --quiet
+          - --wait
+          - --pipe
+          - --service-type=exec
+          - "--uid={{ hermes_agent_user }}"
+          - "--gid={{ hermes_agent_group }}"
+          - --property=ProtectSystem=strict
+          - "--property=ReadWritePaths={{ hermes_agent_home }}"
+          - >-
+            --property=BindReadOnlyPaths={{ hermes_agent_managed_config_path
+            }}:{{ hermes_agent_home }}/config.yaml
+          - "--setenv=HOME={{ hermes_agent_home }}"
+          - "--setenv=HERMES_HOME={{ hermes_agent_home }}"
+          - --
+          - "{{ hermes_agent_binary_path }}"
+          - tools
+          - list
+          - --platform
+          - cli
+      become: true
+      register: hermes_agent_tool_catalog_output
+      changed_when: false
+      check_mode: false
 
-- name: Parse the complete Hermes CLI tool catalog
-  ansible.builtin.include_tasks: validate-tool-catalog-result.yml
-  when:
-    - hermes_agent_runtime_user_available
-    - hermes_agent_checkout.stat.exists
-    - hermes_agent_tool_catalog_config.stat.exists
-    - >-
-      not ansible_check_mode or
-      (hermes_agent_installed_revision.stdout | default('')) == hermes_agent_effective_repo_version
+    - name: Parse the complete Hermes CLI tool catalog
+      ansible.builtin.include_tasks: validate-tool-catalog-result.yml

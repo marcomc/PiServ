@@ -26,22 +26,7 @@ WorkingDirectory={{ hermes_agent_home }}/workspace
 ExecStart={{ hermes_agent_runtime_venv }}/bin/python -B -m hermes_cli.main gateway run
 Restart=on-failure
 RestartSec=10
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=true
-ReadWritePaths={{ hermes_agent_home }}
-BindReadOnlyPaths={{ hermes_agent_managed_config_path }}:{{ hermes_agent_home }}/config.yaml
-{% for binding in hermes_agent_dashboard_bind_read_only_paths %}
-BindReadOnlyPaths={{ binding.source }}:{{ binding.destination }}
-{% endfor %}
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-RestrictSUIDSGID=true
-CapabilityBoundingSet=
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-UMask=0077
+{% include 'hermes-service-hardening.j2' %}
 
 [Install]
 WantedBy=multi-user.target

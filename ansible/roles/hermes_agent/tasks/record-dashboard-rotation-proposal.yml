@@ -1,0 +1,23 @@
+---
+- name: Record the proposed generation in the private recovery journal
+  vars:
+    proposal: "{{ hermes_agent_dashboard_basic_auth_generated.stdout | from_json }}"
+  ansible.builtin.copy:
+    content: >-
+      {{ {
+        'version': 1,
+        'paths': hermes_agent_dashboard_rotation_paths,
+        'contents': hermes_agent_dashboard_rotation_contents,
+        'proposal': {
+          'username': proposal.username,
+          'password_hash': proposal.password_hash,
+          'secret': proposal.secret,
+          'password_sha256': proposal.password | hash('sha256'),
+          'session_ttl_seconds': hermes_agent_dashboard_basic_auth_session_ttl_seconds
+        }
+      } | to_json }}
+    dest: "{{ hermes_agent_dashboard_rotation_journal }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true

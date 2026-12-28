@@ -1,0 +1,24 @@
+---
+- name: Read and validate the private recovery journal
+  ansible.builtin.include_tasks: read-dashboard-rotation-journal.yml
+
+- name: Require a journal to restore
+  ansible.builtin.assert:
+    that: hermes_agent_dashboard_rotation_journal_stat.stat.exists
+
+- name: Reject changes made outside the interrupted rotation
+  ansible.builtin.include_tasks: validate-dashboard-rotation-recovery.yml
+
+- name: Restore the saved credential files and policy
+  ansible.builtin.include_tasks: restore-dashboard-rotation-files.yml
+
+- name: Refresh services after restoring the previous generation
+  ansible.builtin.set_fact:
+    hermes_agent_dashboard_restored: true
+  changed_when: true
+  notify:
+    - Restart Hermes Agent dashboard
+    - Reload active Gateway after Agent configuration changes
+
+- name: Verify the restored dashboard and finish recovery
+  ansible.builtin.include_tasks: finish-dashboard-rotation.yml

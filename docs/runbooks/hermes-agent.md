@@ -561,11 +561,39 @@ Open either `http://<piserv-lan-ip>:9119` on the trusted LAN or
 transport; direct LAN HTTP does not. Use only a trusted LAN until a separate
 TLS reverse-proxy deployment is approved.
 
-The username is a deployment variable, while the password is generated on the
-Pi. Hermes stores only an scrypt hash and session-signing secret in its private
-state. To replace the password, set
-`hermes_agent_dashboard_rotate_basic_auth: true` for one playbook run, retrieve
-the new proposal, then return it to `false`.
+The username is a deployment variable. Hermes stores an scrypt hash and
+session-signing secret in its private state. To rotate only the dashboard password,
+run the dedicated playbook from the
+repository root. It prompts privately when the controller environment variable
+is unset.
+
+```sh
+ansible-playbook ansible/playbooks/hermes-dashboard-credential-rotation.yml \
+  --limit piserv01
+```
+
+For unattended use, set `HERMES_DASHBOARD_PASSWORD` in the controller's
+environment through your secret manager. Avoid putting the value in command
+arguments, shell history or tracked variables. The private bootstrap copy is
+stored on the host at the configured dashboard password path. The playbook
+requires an existing verified installation and preserves the other policy
+settings. It restarts the dashboard and refreshes the active Gateway when the
+managed configuration changes. Update the Desktop client after rotation.
+The playbook retains a root-only recovery journal until the dashboard passes
+its runtime policy check. After an interrupted run, rerun the playbook to
+restore the previous generation before rotating. If recovery fails, retain
+the journal and repair the reported service or installation issue before retrying.
+Run only one dashboard rotation or Agent deployment at a time.
+If the controller disconnects, the transient lock service can remain active.
+Check `systemctl list-units 'hermes-dashboard-rotation-*.service'` on the host.
+After confirming no rotation or deployment is running, stop the listed service
+with `systemctl stop <unit>` and rerun the rotation. Keep the private lock file;
+the service locks its inode. If recovery reports intervening changes, reconcile
+them manually before removing the journal.
+
+The normal Agent role also supports
+`hermes_agent_dashboard_rotate_basic_auth: true` for one run and generates a
+random password on the Pi. Ordinary deployments preserve existing credentials.
 
 Keep SSH tunneling available as the recovery path:
 

@@ -100,7 +100,9 @@
 
 - name: Require runtime policy to match the managed Agent configuration
   ansible.builtin.assert:
-    that: hermes_agent_service_target.stat.checksum == hermes_agent_service_config.stat.checksum
+    that: >-
+      (hermes_agent_dashboard_recovering_rotation | default(false) | bool) or
+      hermes_agent_service_target.stat.checksum == hermes_agent_service_config.stat.checksum
     fail_msg: Reconcile Agent configuration drift with the Agent role before running dependent services.
 
 - name: Read the managed policy without editing either copy

@@ -26,6 +26,11 @@ Planned minor release: 0.7.0 (provisional).
 - Configured the PiServ Jackett Search playbook to update from upstream `main`
   on each run instead of pinning a release version.
 
+### Hermes dashboard credentials
+
+- Add a targeted dashboard password rotation playbook with a private prompt
+  or optional controller environment input.
+
 ### Hermes WebUI and Gateway
 
 - Serve password-protected Hermex access through Tailscale Serve and share
