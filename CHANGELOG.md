@@ -7,7 +7,8 @@ Planned minor release: 0.7.0 (provisional).
 ### Hermes Agent role CI
 
 - Run role lint, Python unit tests, and the fixture-based essential Molecule
-  scenario on pull requests and pushes; provide the fixture version to backup
+  scenario on pull requests and main or release branch pushes, avoiding duplicate
+  feature-branch runs; provide the fixture version to backup
   preflight checks so they reach their intended assertions. Pin the Docker
   driver collections to upstream release commits for reproducible installation.
 
