@@ -71,6 +71,46 @@ class PMOwnershipTests(unittest.TestCase):
         self.assertEqual(generation.stat().st_uid, 0)
         self.assertEqual(self.run_helper().stdout.strip(), "unchanged")
 
+    def test_service_built_held_lock_is_not_replaced(self):
+        lock = self.venv / ".lock"
+        lock.touch()
+        os.chown(lock, self.user.pw_uid, self.group.gr_gid)
+        lock.chmod(0o600)
+        with lock.open("r+") as held:
+            original = os.fstat(held.fileno())
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            command = [
+                sys.executable, str(HELPER), str(self.home), str(self.checkout),
+                str(self.venv), self.user.pw_name, self.group.gr_name,
+                "--allow-service-generation",
+            ]
+            result = subprocess.run(command, capture_output=True, text=True, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(lock.stat().st_ino, original.st_ino)
+            self.assertEqual(lock.stat().st_uid, self.user.pw_uid)
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(lock.stat().st_ino, original.st_ino)
+        self.assertEqual(lock.stat().st_uid, 0)
+
+    def test_nonstandard_service_lock_is_rejected(self):
+        lock = self.venv / ".lock"
+        lock.write_text("unexpected lock content")
+        os.chown(lock, self.user.pw_uid, self.group.gr_gid)
+        lock.chmod(0o600)
+        with lock.open("r+") as held:
+            original = os.fstat(held.fileno())
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = subprocess.run(
+                [sys.executable, str(HELPER), str(self.home), str(self.checkout),
+                 str(self.venv), self.user.pw_name, self.group.gr_name,
+                 "--allow-service-generation"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Unsafe service-built PM lock", result.stderr)
+            self.assertEqual(lock.stat().st_ino, original.st_ino)
+
     def test_service_built_hardlink_is_rejected(self):
         unsafe = self.venv / "unsafe"
         unsafe.write_text("private")

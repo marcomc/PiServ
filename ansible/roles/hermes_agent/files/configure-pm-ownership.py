@@ -107,8 +107,12 @@ def reconcile(fd, uid, gid, mode, recursive, apply, cache=None, parent=None, nam
             raise ValueError("Unsafe service-built PM directory")
     if not is_dir and service_uid is not None and info.st_uid == service_uid:
         empty_lock = name == ".lock" and info.st_size == 0 and not info.st_mode & 0o111
+        if name == ".lock" and not empty_lock:
+            raise ValueError("Unsafe service-built PM lock")
         if parent is None or info.st_nlink != 1 or (info.st_mode & 0o022 and not empty_lock):
             raise ValueError("Unsafe service-built PM file")
+        if empty_lock:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         target_mode = 0o750 if info.st_mode & 0o111 else 0o640
         if apply:
             # Do not retain an inode with a writable descriptor held by the service.
