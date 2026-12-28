@@ -32,6 +32,36 @@
     hermes_agent_runtime_user_phase: preflight
     hermes_agent_install_dir: /usr/local/lib/hermes-checkout-provenance-fixture
 
+- name: Give the runtime fixture ownership of the Git configuration
+  ansible.builtin.file:
+    path: /usr/local/lib/hermes-checkout-provenance-fixture/.git/config
+    owner: daemon
+
+- name: Reject writable Git metadata before mutation
+  block:
+    - name: Preflight checkout with service-owned Git configuration
+      ansible.builtin.include_tasks:
+        file: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/tasks/runtime-user.yml"
+      vars:
+        hermes_agent_runtime_user_phase: preflight
+        hermes_agent_install_dir: /usr/local/lib/hermes-checkout-provenance-fixture
+
+    - name: Fail if service-owned configuration was accepted
+      ansible.builtin.fail:
+        msg: Service-owned Git configuration must fail preflight.
+  rescue:
+    - name: Assert preflight stopped at Git metadata authentication
+      ansible.builtin.assert:
+        that:
+          - >-
+            ansible_failed_task.name ==
+            'Require trusted Hermes Agent Git metadata before reading the checkout'
+
+- name: Restore root ownership of the Git configuration
+  ansible.builtin.file:
+    path: /usr/local/lib/hermes-checkout-provenance-fixture/.git/config
+    owner: root
+
 - name: Dirty tracked checkout provenance fixture
   ansible.builtin.lineinfile:
     path: >-

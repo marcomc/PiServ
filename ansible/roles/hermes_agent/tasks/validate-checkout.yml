@@ -1,0 +1,40 @@
+---
+- name: Authenticate the installed Agent checkout and read its revision
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -I
+      - -B
+      - -c
+      - "{{ lookup('ansible.builtin.file', '../files/validate-checkout.py') }}"
+      - "{{ hermes_agent_install_dir }}"
+      - "{{ hermes_agent_expected_repo_origin }}"
+    expand_argument_vars: false
+  register: hermes_agent_installed_revision
+  no_log: true
+  failed_when: false
+  changed_when: false
+  check_mode: false
+
+- name: Require trusted Hermes Agent Git metadata before reading the checkout
+  ansible.builtin.assert:
+    that: hermes_agent_installed_revision.rc in [0, 2, 3]
+    fail_msg: >-
+      Restore the root-owned Hermes Git metadata and supported clone settings
+      from a verified installation before continuing.
+
+- name: Require expected Hermes Agent checkout origin
+  ansible.builtin.assert:
+    that: hermes_agent_installed_revision.rc != 2
+    fail_msg: >-
+      An existing Hermes checkout must have the exact configured upstream
+      origin before the role can mutate host state.
+
+- name: Require pristine root-owned existing Hermes Agent checkout
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_installed_revision.rc == 0
+      - hermes_agent_installed_revision.stdout is match('^[a-f0-9]{40}$')
+    fail_msg: >-
+      Existing Hermes checkout tracked content and ownership must be pristine
+      and root-owned. Only the absent upstream .lazy-refresh-incomplete marker is allowed.

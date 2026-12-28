@@ -1,0 +1,33 @@
+---
+- name: Inspect persistent Tailscale Serve routing
+  ansible.builtin.command: /usr/bin/tailscale serve status --json
+  register: piserv_hermes_serve
+  check_mode: false
+  changed_when: false
+  no_log: true
+
+- name: Identify the exact route without disclosing unrelated Serve configuration
+  vars:
+    config: "{{ piserv_hermes_serve.stdout | from_json }}"
+    tcp: "{{ config.TCP | default({}) }}"
+    web: "{{ config.Web | default({}) }}"
+    public: "{{ config.AllowFunnel | default({}) }}"
+    route_port: "{{ piserv_hermes_https_port | string }}"
+    suffix: ":{{ route_port }}$"
+    endpoints: "{{ web.keys() | select('search', suffix) | list }}"
+    route_handlers: "{{ web.get(piserv_hermes_endpoint, {}).get('Handlers', {}) }}"
+  ansible.builtin.set_fact:
+    piserv_hermes_route_private: >-
+      {{ public | dict2items | selectattr('key', 'search', suffix) | selectattr('value') | list | length == 0 }}
+    piserv_hermes_route_owned: >-
+      {{ endpoints == [piserv_hermes_endpoint] and tcp.get(route_port) == {'HTTPS': true}
+         and route_handlers == {'/': {'Proxy': piserv_hermes_upstream}} }}
+    piserv_hermes_route_empty: "{{ route_port not in tcp and endpoints | length == 0 }}"
+  no_log: true
+
+- name: Reject conflicting Serve routes and public ingress
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_route_private
+      - piserv_hermes_route_empty or piserv_hermes_route_owned
+    fail_msg: Existing Tailscale HTTPS or Funnel configuration conflicts with the requested Hermes endpoint.

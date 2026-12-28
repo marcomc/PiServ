@@ -1,0 +1,8 @@
+---
+# Example for a one-run -e @file override. Keep passwords outside tracked files.
+piserv_hermes_webui_state: present
+# Set only for a one-time rotation.
+piserv_hermes_webui_password_regenerate: false
+# Path overrides when your Hermes Agent runtime is elsewhere.
+piserv_hermes_webui_hermes_home: /var/lib/hermes-agent
+piserv_hermes_webui_hermes_agent_dir: /usr/local/lib/hermes-agent

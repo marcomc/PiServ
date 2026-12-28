@@ -24,6 +24,9 @@
       changed_when: false
       register: hermes_agent_essential_service_states
 
+    - name: Exercise interrupted dashboard runtime publication
+      ansible.builtin.include_tasks: tasks/dashboard-generation.yml
+
     - name: Verify loopback dashboard response
       ansible.builtin.uri:
         url: http://127.0.0.1:9119/
@@ -187,8 +190,25 @@
     - name: Verify visible and hidden tool catalog policy
       ansible.builtin.include_tasks: tasks/tool-catalog.yml
 
+    # Pass simulated host facts as include parameters so earlier registered results cannot override them.
     - name: Verify terminal UI fingerprint recovery and convergence
       ansible.builtin.include_tasks: tasks/tui-fingerprint.yml
+      vars:
+        hermes_agent_checkout:
+          stat:
+            exists: true
+        hermes_agent_install:
+          changed: false
+        hermes_agent_pm_source_build:
+          stat:
+            exists: true
 
     - name: Verify scoped Git trust for the runtime version probe
       ansible.builtin.include_tasks: tasks/version-git-trust.yml
+      vars:
+        hermes_agent_checkout:
+          stat:
+            exists: true
+        hermes_agent_codex_binary:
+          stat:
+            exists: false

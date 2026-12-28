@@ -151,6 +151,7 @@
       # Managed by marcomc.hermes_agent
       plugin={{ hermes_agent_mcp_plugin_effective_revision }}
       runtime={{ hermes_agent_runtime_venv }}
+      generation={{ hermes_agent_runtime_generation }}
       launcher={{ lookup('ansible.builtin.template', 'hermes-mcp-http.py.j2') | hash('sha256') }}
       override={{ lookup('ansible.builtin.template', 'hermes-mcp-http-override.conf.j2') | hash('sha256') }}
     hermes_agent_mcp_previous_state: >-
@@ -223,6 +224,7 @@
           - "--gid={{ hermes_agent_group }}"
           - --
           - "{{ hermes_agent_runtime_venv }}/bin/python"
+          - -B
           - -c
           - "{{ lookup('ansible.builtin.file', 'probe-mcp.py') }}"
           - bridge-http

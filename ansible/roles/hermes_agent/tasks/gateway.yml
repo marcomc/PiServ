@@ -1,0 +1,77 @@
+---
+- name: Resolve the installed Hermes Gateway runtime
+  ansible.builtin.include_tasks: resolve-installed-runtime.yml
+
+- name: Explain fresh-host Gateway preview
+  when: ansible_check_mode and not hermes_agent_installed_python.stat.exists
+  ansible.builtin.debug:
+    msg: Gateway preview is pending Hermes Agent installation. Policy and scheduler cannot yet be verified.
+
+- name: Validate and start the installed Hermes Gateway
+  when: hermes_agent_installed_python.stat.exists
+  block:
+    - name: Validate the shared Agent policy and service identity
+      ansible.builtin.include_tasks: validate-service-policy.yml
+
+    - name: Check scheduler policy and service ownership
+      ansible.builtin.include_tasks: validate-gateway.yml
+
+    - name: Prepare the optional workspace mount target
+      ansible.builtin.include_tasks: prepare-workspace-target.yml
+
+    - name: Restore writable Agent runtime state
+      ansible.builtin.include_tasks: prepare-writable-state.yml
+
+    - name: Recover Agent backup rotation before starting the Gateway
+      ansible.builtin.include_tasks: seed-runtime-backup.yml
+      when: not ansible_check_mode or not hermes_agent_writable_state.changed
+
+    - name: Install the Hermes Gateway service
+      ansible.builtin.template:
+        src: hermes-gateway.service.j2
+        dest: /etc/systemd/system/hermes-gateway.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart Hermes Gateway
+
+    - name: Enable and start Hermes Gateway
+      when: not ansible_check_mode
+      ansible.builtin.systemd_service:
+        name: hermes-gateway.service
+        daemon_reload: true
+        state: started
+        enabled: true
+
+    - name: Reconcile the running Gateway with its installed runtime and policy
+      when: not ansible_check_mode
+      ansible.builtin.include_tasks: reconcile-service-policy.yml
+      vars:
+        hermes_agent_policy_unit: hermes-gateway.service
+        hermes_agent_policy_handler: Restart Hermes Gateway
+        hermes_agent_policy_python: "{{ hermes_agent_runtime_venv }}/bin/python"
+
+    - name: Wait for the Hermes scheduler
+      when: not ansible_check_mode
+      become: true
+      become_user: "{{ hermes_agent_user }}"
+      environment:
+        HOME: "{{ hermes_agent_home }}"
+        HERMES_HOME: "{{ hermes_agent_home }}"
+        HERMES_INSTALL_STATE_DIR: /run/hermes-gateway/install-state
+      ansible.builtin.command:
+        argv:
+          - "{{ hermes_agent_runtime_venv }}/bin/python"
+          - -B
+          - -m
+          - hermes_cli.main
+          - cron
+          - status
+        chdir: "{{ hermes_agent_install_dir }}"
+      register: hermes_agent_gateway_cron_status
+      changed_when: false
+      retries: 35
+      delay: 2
+      until: >-
+        hermes_agent_gateway_cron_status.rc == 0
+        and 'cron jobs will fire automatically' in hermes_agent_gateway_cron_status.stdout

@@ -8,7 +8,6 @@ import sys
 import tempfile
 import unittest
 
-
 SCRIPT = (
     pathlib.Path(__file__).resolve().parents[1]
     / "roles/hermes_agent/files/resolve-runtime-python.py"
@@ -44,6 +43,13 @@ class RuntimeSelectionTests(unittest.TestCase):
         result = self.select()
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout.strip(), str((self.root / "venv").resolve()))
+
+    def test_missing_selection_cannot_activate_a_stale_legacy_venv(self):
+        (self.root / "venv").mkdir()
+        (self.state / "environments").mkdir(parents=True)
+        result = self.select()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing its selection", result.stderr)
 
     def test_selected_generation(self):
         environment = self.state / "environments" / ("a" * 32) / "venv"

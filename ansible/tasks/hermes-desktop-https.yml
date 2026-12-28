@@ -1,0 +1,163 @@
+---
+- name: Install Caddy without starting the default configuration
+  ansible.builtin.apt:
+    name: [caddy, openssl]
+    state: present
+    policy_rc_d: 101
+
+- name: Recheck Desktop ownership after installing packages
+  ansible.builtin.import_tasks: hermes-desktop-ownership.yml
+
+- name: Create the private Desktop certificate directory
+  ansible.builtin.file:
+    path: "{{ piserv_hermes_desktop_tls_dir }}"
+    state: directory
+    owner: root
+    group: caddy
+    mode: "0750"
+
+- name: Create the host-specific TLS certificate and key
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/openssl
+      - req
+      - -x509
+      - -newkey
+      - rsa:3072
+      - -noenc
+      - -days
+      - "365"
+      - -subj
+      - "/CN={{ piserv_hermes_desktop_hostname }}"
+      - -addext
+      - "subjectAltName=DNS:{{ piserv_hermes_desktop_hostname }}"
+      - -addext
+      - basicConstraints=critical,CA:FALSE
+      - -addext
+      - extendedKeyUsage=serverAuth
+      - -keyout
+      - "{{ piserv_hermes_desktop_tls_dir }}/key.pem"
+      - -out
+      - "{{ piserv_hermes_desktop_tls_dir }}/cert.pem"
+  register: piserv_hermes_desktop_created_tls
+  changed_when: piserv_hermes_desktop_created_tls.rc == 0
+  when: not piserv_hermes_desktop_tls_files.results[0].stat.exists
+
+- name: Validate the Desktop TLS material before configuring Caddy
+  ansible.builtin.import_tasks: hermes-desktop-validate-tls.yml
+
+- name: Set exclusive Desktop TLS file permissions
+  ansible.builtin.file:
+    path: "{{ piserv_hermes_desktop_tls_dir }}/{{ item }}"
+    state: file
+    owner: root
+    group: caddy
+    mode: "0640"
+  loop:
+    - cert.pem
+    - key.pem
+
+- name: Configure the LAN HTTPS listener for Desktop
+  ansible.builtin.copy:
+    dest: /etc/caddy/Caddyfile
+    owner: root
+    group: caddy
+    mode: "0640"
+    validate: /usr/bin/caddy validate --adapter caddyfile --config %s
+    content: "{{ piserv_hermes_desktop_caddy_config }}"
+
+- name: Validate the installed Desktop Caddy configuration as the service user
+  become: true
+  become_user: caddy
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/caddy
+      - validate
+      - --adapter
+      - caddyfile
+      - --config
+      - /etc/caddy/Caddyfile
+  changed_when: false
+
+- name: Enable the LAN Desktop HTTPS listener
+  ansible.builtin.systemd_service:
+    name: caddy.service
+    state: started
+    enabled: true
+
+- name: Authenticate the active Desktop configuration again before TLS reconciliation
+  ansible.builtin.import_tasks: hermes-desktop-active.yml
+
+- name: Compare the certificate served at the LAN listener with the managed certificate
+  ansible.builtin.command:
+    argv: &desktop_tls_probe_argv
+      - /usr/bin/python3
+      - -c
+      - |
+        import hashlib, hmac, pathlib, socket, ssl, sys
+
+        address, hostname, certificate = sys.argv[1:]
+        expected = ssl.PEM_cert_to_DER_cert(pathlib.Path(certificate).read_text(encoding="ascii"))
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        try:
+            with socket.create_connection((address, 443), timeout=5) as connection:
+                with context.wrap_socket(connection, server_hostname=hostname) as tls:
+                    actual = tls.getpeercert(binary_form=True)
+        except OSError:
+            sys.exit(1)
+        sys.exit(0 if hmac.compare_digest(hashlib.sha256(actual).digest(),
+                                          hashlib.sha256(expected).digest()) else 1)
+      - "{{ piserv_hermes_desktop_bind }}"
+      - "{{ piserv_hermes_desktop_hostname }}"
+      - "{{ piserv_hermes_desktop_tls_dir }}/cert.pem"
+  register: piserv_hermes_desktop_served_tls
+  changed_when: false
+  failed_when: false
+
+- name: Reload the dedicated Desktop configuration only for stale TLS material
+  become: true
+  become_user: caddy
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/caddy
+      - reload
+      - --force
+      - --address
+      - 127.0.0.1:2019
+      - --adapter
+      - caddyfile
+      - --config
+      - /etc/caddy/Caddyfile
+  register: piserv_hermes_desktop_reloaded
+  changed_when: piserv_hermes_desktop_reloaded.rc == 0
+  no_log: true
+  when: piserv_hermes_desktop_served_tls.rc | default(1) != 0
+
+- name: Verify the loaded Caddy configuration after reconciliation
+  ansible.builtin.uri:
+    url: http://127.0.0.1:2019/config/
+    use_netrc: false
+    use_proxy: false
+    follow_redirects: none
+    status_code: 200
+    timeout: 5
+    return_content: true
+  register: piserv_hermes_desktop_verified_config
+  until: >-
+    piserv_hermes_desktop_verified_config.status | default(0) == 200 and
+    (piserv_hermes_desktop_verified_config.json | default({})) ==
+    (piserv_hermes_desktop_adapted.stdout | from_json)
+  retries: 5
+  delay: 1
+  no_log: true
+
+- name: Verify the managed certificate is served after reconciliation
+  ansible.builtin.command:
+    argv: *desktop_tls_probe_argv
+  register: piserv_hermes_desktop_verified_tls
+  changed_when: false
+  until: piserv_hermes_desktop_verified_tls.rc == 0
+  retries: 5
+  delay: 1

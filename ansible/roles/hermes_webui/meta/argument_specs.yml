@@ -1,0 +1,56 @@
+---
+argument_specs:
+  main:
+    short_description: Install and manage the native password-authenticated Hermes WebUI.
+    options:
+      hermes_webui_state:
+        type: str
+        choices: [present, absent]
+      hermes_webui_service_name:
+        type: str
+      hermes_webui_service_enabled:
+        type: bool
+      hermes_webui_service_started:
+        type: bool
+      hermes_webui_runtime_user:
+        type: str
+      hermes_webui_runtime_group:
+        type: str
+      hermes_webui_hermes_home:
+        type: path
+      hermes_webui_hermes_agent_dir:
+        type: path
+      hermes_webui_launcher_python:
+        type: path
+      hermes_webui_agent_generation:
+        type: str
+      hermes_webui_managed_config:
+        type: str
+      hermes_webui_workspace_policy:
+        type: str
+      hermes_webui_agent_env_file:
+        type: str
+      hermes_webui_repo_root:
+        type: path
+      hermes_webui_repo_url:
+        type: str
+      hermes_webui_repo_version:
+        type: str
+      hermes_webui_repo_update:
+        type: bool
+      hermes_webui_bind_port:
+        type: int
+      hermes_webui_password:
+        type: str
+        no_log: true
+      hermes_webui_password_regenerate:
+        type: bool
+      hermes_webui_apt_packages:
+        type: list
+        elements: str
+      hermes_webui_systemd_restart_sec:
+        type: int
+      hermes_webui_systemd_timeout_start:
+        type: int
+      hermes_webui_systemd_timeout_stop:
+        type: int

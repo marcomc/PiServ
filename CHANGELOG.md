@@ -26,6 +26,23 @@ Planned minor release: 0.7.0 (provisional).
 - Configured the PiServ Jackett Search playbook to update from upstream `main`
   on each run instead of pinning a release version.
 
+### Hermes WebUI and Gateway
+
+- Serve password-protected Hermex access through Tailscale Serve and share
+  the existing Agent profile and Desktop conversation history.
+- Keep the saved password across deployments and rotate it only on request.
+  Check the running service, authenticated sessions and private HTTPS route.
+- Run scheduled jobs in the Agent Gateway with the installed Hermes Python
+  environment. Repair writable runtime paths without changing saved backups.
+- Recover interrupted Agent upgrades by comparing the running services with
+  the installed Hermes revision and Python environment. Prevent standalone
+  deployments from accepting an unfinished installation or dependencies
+  that have changed since verification.
+- Check the Agent checkout before privileged Git operations. Require trusted
+  Git metadata, the configured origin and matching staged and installed files.
+- Manage the optional Desktop HTTPS endpoints independently on the Tailnet
+  and LAN.
+
 ### RaiPlaySound CLI
 
 - Pin the daily sync playbook to RaiPlaySound CLI 2.6.0 and set `EMAIL_FORMAT`

@@ -1,6 +1,7 @@
 ---
 - name: Select the isolated messaging launcher
   ansible.builtin.set_fact:
+    hermes_agent_runtime_generation: "{{ 'isolated-mcp-runtime' | hash('sha256') }}"
     hermes_agent_mcp_http_launcher: /usr/local/libexec/hermes-mcp-fixture.py
 
 - name: Install Python virtual environment support for the MCP fixture
@@ -282,9 +283,7 @@
 
 - name: Simulate an interrupted deployment with an older process generation
   ansible.builtin.copy:
-    content: |
-      # Managed by marcomc.hermes_agent
-      plugin=previous
+    content: "{{ hermes_agent_mcp_process_state | replace(hermes_agent_runtime_generation, 'previous') }}"
     dest: /usr/local/libexec/hermes-mcp-fixture.py.state
     owner: root
     group: root

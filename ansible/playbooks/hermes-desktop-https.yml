@@ -1,0 +1,34 @@
+---
+- name: Serve the Hermes Desktop backend on PiServ HTTPS
+  hosts: piserv
+  gather_facts: true
+  become: true
+  vars:
+    piserv_hermes_desktop_tls_dir: /etc/caddy/hermes-desktop
+    piserv_hermes_desktop_caddy_config: |
+      {
+        auto_https disable_redirects
+      }
+      https://{{ piserv_hermes_desktop_hostname }} {
+        bind {{ piserv_hermes_desktop_bind }}
+        tls {{ piserv_hermes_desktop_tls_dir }}/cert.pem {{ piserv_hermes_desktop_tls_dir }}/key.pem
+        reverse_proxy 127.0.0.1:9119
+      }
+  tasks:
+    - name: Check the Desktop HTTPS prerequisites
+      ansible.builtin.import_tasks: ../tasks/hermes-desktop-preflight.yml
+
+    - name: Preview the Desktop HTTPS lifecycle
+      when: ansible_check_mode
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'Existing TLS and Caddy configuration checked. ' if piserv_hermes_desktop_managed else
+          'Caddy configuration is pending. ' }}Installation, certificate creation and service reload
+          are performed only during a normal run.
+      changed_when: >-
+        not piserv_hermes_desktop_managed or
+        'ActiveState=inactive' in piserv_hermes_desktop_units.results[0].stdout_lines
+
+    - name: Apply the Desktop HTTPS lifecycle
+      ansible.builtin.import_tasks: ../tasks/hermes-desktop-https.yml
+      when: not ansible_check_mode

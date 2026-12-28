@@ -1,0 +1,118 @@
+---
+- name: Verify the Agent account and dedicated WebUI paths
+  ansible.builtin.script:
+    cmd: >-
+      check-installation.py {{ hermes_webui_repo_root | quote }}
+      {{ hermes_webui_runtime_user | quote }} {{ hermes_webui_runtime_group | quote }}
+      {{ hermes_webui_hermes_home | quote }} {{ hermes_webui_hermes_agent_dir | quote }}
+      {{ 'rotate' if hermes_webui_password_regenerate else 'keep' }}
+    executable: /usr/bin/python3
+  check_mode: false
+  register: hermes_webui_installation
+  changed_when: false
+
+- name: Fingerprint the read-only Agent policy mounts
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    checksum_algorithm: sha256
+  loop: "{{ [hermes_webui_managed_config, hermes_webui_workspace_policy] | reject('equalto', '') | list }}"
+  register: hermes_webui_policy_sources
+  no_log: true
+
+- name: Require existing administrator-controlled policy sources
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.isreg and item.stat.nlink == 1
+      - item.stat.uid == 0 and item.stat.mode is match('^0[0-7][0145][0145]$')
+      - item.stat.checksum is defined
+  loop: "{{ hermes_webui_policy_sources.results }}"
+  no_log: true
+
+- name: Install native WebUI dependencies
+  when: hermes_webui_apt_packages | length > 0
+  ansible.builtin.apt:
+    name: "{{ hermes_webui_apt_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Prepare the administrator-controlled installation directory
+  ansible.builtin.file:
+    path: "{{ hermes_webui_repo_root }}"
+    state: directory
+    owner: root
+    group: "{{ hermes_webui_runtime_group }}"
+    mode: "0750"
+
+- name: Explain incomplete source preview
+  when: ansible_check_mode and hermes_webui_installation.stdout | trim != 'checkout'
+  ansible.builtin.debug:
+    msg: WebUI checkout is pending. Dependencies, credentials, service and HTTP authentication cannot yet be verified.
+
+- name: Configure the native WebUI and verify authentication
+  when: not ansible_check_mode or hermes_webui_installation.stdout | trim == 'checkout'
+  block:
+    - name: Install the pinned WebUI without modifying Agent dependencies
+      ansible.builtin.include_tasks: source.yml
+
+    - name: Publish WebUI credentials and environment together
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - "{{ lookup('ansible.builtin.file', 'credentials.py') }}"
+          - "{{ hermes_webui_repo_root }}"
+        stdin: >-
+          {{ {'check': ansible_check_mode, 'rotate': hermes_webui_password_regenerate,
+              'password': hermes_webui_password,
+              'environment': lookup('ansible.builtin.template', 'hermes-webui.env.j2')} | to_json }}
+      register: hermes_webui_credentials
+      check_mode: false
+      changed_when: hermes_webui_credentials.stdout == 'changed'
+      no_log: true
+      notify: Restart hermes-webui
+
+    - name: Deploy Hermes WebUI systemd unit
+      ansible.builtin.template:
+        src: hermes-webui.service.j2
+        dest: "/etc/systemd/system/{{ hermes_webui_service_name }}"
+        mode: "0644"
+        owner: root
+        group: root
+      notify: Restart hermes-webui
+
+    - name: Detect interrupted WebUI environment or policy updates
+      when: not ansible_check_mode and hermes_webui_service_started
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - "{{ lookup('ansible.builtin.file', 'inspect-service.py') }}"
+          - "{{ hermes_webui_service_name }}"
+          - "{{ hermes_webui_repo_root }}"
+          - "{{ hermes_webui_bind_port | string }}"
+          - "{{ hermes_webui_runtime_user }}"
+          - environment
+          - "{{ hermes_webui_hermes_home }}"
+          - "{{ hermes_webui_managed_config }}"
+          - "{{ hermes_webui_workspace_policy }}"
+      register: hermes_webui_live_environment
+      changed_when: hermes_webui_live_environment.stdout == 'stale'
+      notify: Restart hermes-webui
+
+    - name: Apply pending WebUI handler before verification
+      ansible.builtin.meta: flush_handlers
+
+    - name: Converge Hermes WebUI service state
+      when: not ansible_check_mode
+      ansible.builtin.systemd_service:
+        name: "{{ hermes_webui_service_name }}"
+        daemon_reload: true
+        enabled: "{{ hermes_webui_service_enabled }}"
+        state: "{{ 'started' if hermes_webui_service_started else 'stopped' }}"
+
+    - name: Verify native WebUI authentication
+      when: not ansible_check_mode and hermes_webui_service_started
+      ansible.builtin.include_tasks: verify-auth.yml

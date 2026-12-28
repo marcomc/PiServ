@@ -4,6 +4,19 @@ All notable changes to this role are documented here.
 
 ## [Unreleased]
 
+- Authenticate checkout metadata before invoking Git. Verify the origin,
+  index and tracked content through the same read-only check for the Agent,
+  Gateway and dependent services.
+- Verify the installed revision and dependency fingerprint before starting
+  dependent services. Withdraw the runtime record during installation and
+  reject stale or unverified package environments.
+- Recover missed service restarts after a runtime upgrade, even when the
+  selected interpreter path does not change.
+- Add the optional `gateway.yml` entry point to run scheduled jobs with the
+  installed Agent interpreter and validated configuration.
+- Reconcile writable state directories and empty installation locks without
+  recursively changing the private home or existing backups.
+
 - Pass the runtime home variables to the messaging MCP discovery subprocess.
 
 - Scope Git safe-directory trust to the runtime version probe for the

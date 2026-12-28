@@ -27,6 +27,10 @@
   import_playbook: freebox-cli.yml
 - name: Install Hermes Agent
   import_playbook: hermes-agent.yml
+- name: Enable Hermes scheduled jobs
+  import_playbook: hermes-gateway.yml
+- name: Install Hermes WebUI
+  import_playbook: hermes-webui.yml
 - name: Deploy Jackett Search
   import_playbook: jackett.yml
 - name: Install RaiPlaySound daily sync

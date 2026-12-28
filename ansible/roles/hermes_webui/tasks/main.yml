@@ -1,0 +1,26 @@
+---
+- name: Validate service inputs and ownership
+  ansible.builtin.import_tasks: preflight.yml
+
+- name: Retire only the managed service
+  when: hermes_webui_state == 'absent' and hermes_webui_unit.stat.exists
+  block:
+    - name: Stop and disable Hermes WebUI
+      ansible.builtin.systemd_service:
+        name: "{{ hermes_webui_service_name }}"
+        enabled: false
+        state: stopped
+
+    - name: Remove the managed systemd unit
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ hermes_webui_service_name }}"
+        state: absent
+
+    - name: Reload systemd after removing the unit
+      when: not ansible_check_mode
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+- name: Manage the native service
+  when: hermes_webui_state == 'present'
+  ansible.builtin.include_tasks: install.yml

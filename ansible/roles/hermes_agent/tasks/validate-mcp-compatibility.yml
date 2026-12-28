@@ -13,6 +13,7 @@
       - "--setenv=HERMES_HOME={{ hermes_agent_home }}"
       - --
       - "{{ hermes_agent_runtime_venv }}/bin/python"
+      - -B
       - -c
       - "{{ lookup('ansible.builtin.file', 'probe-mcp.py') }}"
       - bridge
@@ -52,6 +53,7 @@
       - "--property=EnvironmentFile={{ hermes_agent_home_assistant_mcp_token_env_file }}"
       - --
       - "{{ hermes_agent_runtime_venv }}/bin/python"
+      - -B
       - -c
       - "{{ lookup('ansible.builtin.file', 'probe-mcp.py') }}"
       - http

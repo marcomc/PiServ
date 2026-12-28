@@ -209,6 +209,27 @@ services and repeat the read-only checks. The launcher recovery restores
 its managed files; a runtime rollback also requires the matching source and
 dependency environment.
 
+### Package Environment Recovery
+
+An ordinary reinstall can reuse an existing package environment even when its
+contents have changed. The Agent, Gateway and WebUI check the installed Git
+revision and full dependency fingerprint against the private installation
+record. A missing or mismatched record for a package-managed environment
+stops deployment. Save the failed state separately before recovery.
+
+1. Select a verified private backup that includes the checkout, its
+   `.hermes-venv-managed.yml`, the matching `installs` selection, tools and
+   dependency generation. Check the revision, lock and recorded digest before
+   restoring. Keep the current credentials, configuration and databases.
+2. Stop the affected services for the switch. Restore the matching code,
+   package state and record together at their original paths. If no verified
+   set exists, rebuild from the pinned release in a clean environment and
+   validate it independently. Never certify the damaged environment by
+   updating its record.
+3. Run the Agent, Gateway and WebUI playbooks in order and repeat them.
+   Check the active generation, authenticated sessions, scheduler and MCP
+   discovery. Keep the rollback set until the second run is unchanged.
+
 The upstream PM filters `UV_LINK_MODE` from its uv subprocess. A fresh
 generation can therefore share wheel files with `home/cache/uv/archive-v0`
 and other generations. The role verifies shared files against the

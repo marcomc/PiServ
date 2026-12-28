@@ -18,6 +18,7 @@ Runbooks document repeatable PiServ operations and recovery steps.
 | [Base security hardening](base-security-hardening.md) | Track applied SSH, service, and unattended-upgrades hardening |
 | [Cockpit web console and extensions](cockpit-web-console.md) | Operate the Cockpit HTTPS administration console and extensions |
 | [Cgroup memory controller](cgroup-memory-controller.md) | Manage the reversible cgroup v2 memory-controller DTB |
+| [Hermes WebUI and Gateway](hermes-webui.md) | Access shared conversations, rotate the WebUI password and verify the scheduler |
 | [Glances observability](glances-observability.md) | Operate the LAN-accessible Glances JSON API |
 | [Hermes Agent](hermes-agent.md) | Deploy, authenticate, validate, back up, and access Hermes |
 | [Home Assistant CLI](homeassistant-cli.md) | Install and validate full Home Assistant API CLI access |

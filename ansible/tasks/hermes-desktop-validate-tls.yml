@@ -1,0 +1,60 @@
+---
+- name: Verify the Desktop certificate hostname and current validity
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/openssl
+      - verify
+      - -purpose
+      - sslserver
+      - -verify_hostname
+      - "{{ piserv_hermes_desktop_hostname }}"
+      - -CAfile
+      - "{{ piserv_hermes_desktop_tls_dir }}/cert.pem"
+      - "{{ piserv_hermes_desktop_tls_dir }}/cert.pem"
+  changed_when: false
+  check_mode: false
+
+- name: Require at least one day of Desktop certificate validity
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/openssl
+      - x509
+      - -in
+      - "{{ piserv_hermes_desktop_tls_dir }}/cert.pem"
+      - -noout
+      - -checkend
+      - '86400'
+  changed_when: false
+  check_mode: false
+
+- name: Read the Desktop certificate public key
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/openssl
+      - x509
+      - -in
+      - "{{ piserv_hermes_desktop_tls_dir }}/cert.pem"
+      - -pubkey
+      - -noout
+  register: piserv_hermes_desktop_cert_public_key
+  changed_when: false
+  check_mode: false
+
+- name: Read the Desktop private key public component
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/openssl
+      - pkey
+      - -in
+      - "{{ piserv_hermes_desktop_tls_dir }}/key.pem"
+      - -pubout
+      - -passin
+      - 'pass:'
+  register: piserv_hermes_desktop_key_public_key
+  changed_when: false
+  check_mode: false
+
+- name: Require the Desktop certificate and key to match
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_desktop_cert_public_key.stdout == piserv_hermes_desktop_key_public_key.stdout

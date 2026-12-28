@@ -1,0 +1,22 @@
+---
+- name: Inspect Hermes source checkout
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_install_dir }}/.git"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  register: hermes_agent_checkout
+
+- name: Locate the installed Hermes dependency environment
+  ansible.builtin.script:
+    cmd: >-
+      resolve-runtime-python.py {{ hermes_agent_install_dir | quote }}
+      {{ hermes_agent_home | quote }}
+    executable: /usr/bin/python3
+  register: hermes_agent_runtime_environment
+  changed_when: false
+  check_mode: false
+
+- name: Select the installed Hermes dependency environment
+  ansible.builtin.set_fact:
+    hermes_agent_runtime_venv: "{{ hermes_agent_runtime_environment.stdout | trim }}"

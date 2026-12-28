@@ -114,9 +114,17 @@ The entry point imports these playbooks in order:
 7. `freenove-post-os.yml`
 8. `pcloudcc-install.yml`
 9. `ha-mqtt-agent.yml`
-10. `hermes-agent.yml`
-11. `jackett.yml`
-12. `raiplaysound-cli-daily-sync.yml`
+10. `freebox-cli.yml`
+11. `hermes-agent.yml`
+12. `hermes-gateway.yml`
+13. `hermes-webui.yml`
+14. `jackett.yml`
+15. `raiplaysound-cli-daily-sync.yml`
+
+Hermes Agent owns the shared policy and runtime. The Gateway verifies scheduler
+access before the WebUI starts. Authenticate the Tailscale node and reserve its
+HTTPS root for [Hermes WebUI](hermes-webui.md). The optional Desktop HTTPS
+playbooks are separate operator actions.
 
 The storage preflight rejects an invalid identity before any host mutation.
 The remaining order keeps Tailscale and the firewall ready before the base
