@@ -35,7 +35,25 @@
           - jackett_playbook.pre_tasks[0]['ansible.builtin.import_tasks'] == '../tasks/network/resolve-policy.yml'
           - jackett_playbook.pre_tasks[0].when == "piserv_firewall_trusted_networks_mode == 'auto'"
           - jackett_playbook.pre_tasks[1]['ansible.builtin.import_tasks'] == '../tasks/network/derive-host-policy.yml'
-          - jackett_playbook.pre_tasks[2]['ansible.builtin.import_tasks'] == '../tasks/jackett/firewall.yml'
+          - jackett_playbook.pre_tasks[2]['ansible.builtin.import_tasks'] == '../tasks/firewall/resolve-recovery-policy.yml'
+          - jackett_playbook.pre_tasks[3]['ansible.builtin.import_tasks'] == '../tasks/jackett/firewall.yml'
+
+    - name: Reject overlapping recovery policy before Jackett ingress
+      block:
+        - name: Validate a recovery subnet inside the trusted network
+          ansible.builtin.include_tasks: ../tasks/firewall/resolve-recovery-policy.yml
+          vars:
+            piserv_firewall_trusted_networks_mode: manual
+            piserv_firewall_trusted_ipv4_cidrs: [192.0.2.0/24]
+            piserv_firewall_recovery_cidrs: [192.0.2.128/25]
+        - name: Fail if overlapping Jackett policy was accepted
+          ansible.builtin.fail:
+            msg: Overlapping Jackett policy was accepted.
+      rescue:
+        - name: Verify the recovery separation check rejected the policy
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Reject overlapping trusted and recovery networks'
 
     - name: Assert the rendered chain contains exactly the expected ordered rules
       ansible.builtin.assert:

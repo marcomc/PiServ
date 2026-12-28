@@ -17,7 +17,7 @@ Planned minor release: 0.7.0 (provisional).
   access and the default drop.
 - Require operator-supplied trusted and recovery network policy for PiServ
   deployments. Restrict recovery ingress to SSH and validate it separately
-  from trusted service ingress.
+  from trusted service ingress, including before standalone Jackett deployment.
 
 ### Hermes scheduled backups
 

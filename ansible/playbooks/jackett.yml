@@ -21,6 +21,9 @@
     - name: Derive trusted host policy for Jackett
       ansible.builtin.import_tasks: ../tasks/network/derive-host-policy.yml
 
+    - name: Validate the separate recovery network policy
+      ansible.builtin.import_tasks: ../tasks/firewall/resolve-recovery-policy.yml
+
     - name: Apply PiServ Docker ingress policy prerequisites
       ansible.builtin.import_tasks: ../tasks/jackett/firewall.yml
 
