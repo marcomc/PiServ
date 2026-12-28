@@ -94,14 +94,26 @@ def detach_file(fd, parent, name, uid, gid, mode, empty=False):
 
 
 def reconcile(fd, uid, gid, mode, recursive, apply, cache=None, parent=None, name=None,
-              root_child=False):
+              root_child=False, service_uid=None):
     """Inspect or change an already-open inode and optionally its descendants."""
     info = os.fstat(fd)
     is_dir = stat.S_ISDIR(info.st_mode)
     if not is_dir and not stat.S_ISREG(info.st_mode):
         raise ValueError("Unexpected PM artifact type")
     if is_dir and cache is not None:
-        require_root_directory(fd)
+        if service_uid is None or info.st_uid != service_uid:
+            require_root_directory(fd)
+        elif info.st_mode & 0o022:
+            raise ValueError("Unsafe service-built PM directory")
+    if not is_dir and service_uid is not None and info.st_uid == service_uid:
+        empty_lock = name == ".lock" and info.st_size == 0 and not info.st_mode & 0o111
+        if parent is None or info.st_nlink != 1 or (info.st_mode & 0o022 and not empty_lock):
+            raise ValueError("Unsafe service-built PM file")
+        target_mode = 0o750 if info.st_mode & 0o111 else 0o640
+        if apply:
+            # Do not retain an inode with a writable descriptor held by the service.
+            detach_file(fd, parent, name, uid, gid, target_mode, empty=empty_lock)
+        return True
     if not is_dir and cache is not None and (info.st_uid != 0 or info.st_mode & 0o022):
         # uv creates an empty, writable lock. Replace it without copying any
         # data so a previously opened writable descriptor cannot alter it.
@@ -141,7 +153,7 @@ def reconcile(fd, uid, gid, mode, recursive, apply, cache=None, parent=None, nam
             child_fd = os.open(name, flags, dir_fd=fd)
             try:
                 changed |= reconcile(child_fd, uid, gid, mode, True, apply, cache, fd, name,
-                                     cache is not None and parent is None)
+                                     cache is not None and parent is None, service_uid)
             finally:
                 os.close(child_fd)
     return changed
@@ -173,9 +185,17 @@ def main():
     def trusted_cache():
         return cache_inodes(home / "cache" / "uv" / "archive-v0")
 
+    allow_service_generation = sys.argv[6:] == ["--allow-service-generation"]
+    if sys.argv[6:] and not allow_service_generation:
+        raise ValueError("Invalid PM ownership options")
     for path in (state / "environments", generation):
         with directory(path) as fd:
-            require_root_directory(fd)
+            info = os.fstat(fd)
+            if path == generation and allow_service_generation and info.st_uid == uid:
+                if info.st_mode & 0o022:
+                    raise ValueError("Unsafe service-built PM directory")
+            else:
+                require_root_directory(fd)
     tools = home / "tools"
     if tools.exists() or tools.is_symlink():
         targets.append((tools, 0, gid, 0o750, True))
@@ -189,8 +209,11 @@ def main():
     for apply in (False, True):
         for path, owner, group, mode, recursive in targets:
             with directory(path) as fd:
-                changed |= reconcile(fd, owner, group, mode, recursive, apply,
-                                     trusted_cache if path == selected else None)
+                changed |= reconcile(
+                    fd, owner, group, mode, recursive, apply,
+                    trusted_cache if path == selected else None,
+                    service_uid=uid if allow_service_generation and path in (generation, selected) else None,
+                )
         for name in ("facts.json", ".install.lock", ".recovery.lock", "declined-packages.json"):
             with directory(state) as parent:
                 try:

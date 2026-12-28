@@ -1,0 +1,6 @@
+---
+- name: Determine whether the installer reused a PM environment
+  ansible.builtin.set_fact:
+    hermes_agent_pm_refresh_required: >-
+      {{ hermes_agent_previous_venv != (hermes_agent_install_dir ~ '/venv') and
+         hermes_agent_runtime_venv == hermes_agent_previous_venv }}

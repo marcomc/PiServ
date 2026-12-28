@@ -1,0 +1,23 @@
+---
+- name: Inspect the unauthenticated Hermes dashboard page
+  ansible.builtin.uri:
+    url: "http://{{ hermes_agent_dashboard_host }}:{{ hermes_agent_dashboard_port }}/"
+    status_code: "{{ [200, 302] if hermes_agent_dashboard_manage_basic_auth else [200] }}"
+    follow_redirects: none
+    use_netrc: false
+    use_proxy: false
+    return_content: false
+  check_mode: false
+  no_log: true
+
+- name: Require authentication for the Hermes dashboard API
+  ansible.builtin.uri:
+    url: "http://{{ hermes_agent_dashboard_host }}:{{ hermes_agent_dashboard_port }}/api/config"
+    status_code: 401
+    follow_redirects: none
+    use_netrc: false
+    use_proxy: false
+    return_content: false
+  check_mode: false
+  no_log: true
+  when: hermes_agent_dashboard_manage_basic_auth | bool
