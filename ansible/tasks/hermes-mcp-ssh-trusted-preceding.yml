@@ -1,47 +1,19 @@
 ---
 - name: Require exact trusted preceding Hermes MCP SSH Match policies
+  vars:
+    preceding_policies: >-
+      {{ piserv_hermes_mcp_ssh_preceding_sshd_config.results |
+      selectattr('item', 'equalto', item.path) | map(attribute='content') | list }}
+    sibling_endpoint:
+      piserv_hermes_mcp_ssh_user: "{{ item.user }}"
+      piserv_hermes_mcp_ssh_authorized_keys_path: "{{ item.authorized_keys_path }}"
+      piserv_hermes_mcp_ssh_wrapper_path: "{{ item.wrapper_path }}"
   ansible.builtin.assert:
     that:
       - >-
-        piserv_hermes_mcp_ssh_preceding_sshd_config.results |
-        selectattr('item', 'equalto', item.path) | list | length == 1
-      - >-
-        (piserv_hermes_mcp_ssh_preceding_sshd_config.results |
-        selectattr('item', 'equalto', item.path) |
-        map(attribute='content') | first | b64decode) is search(
-        '(?m)^# Managed by Ansible\\. Restrict this principal even when its authorized_keys$')
-      - >-
-        (piserv_hermes_mcp_ssh_preceding_sshd_config.results |
-        selectattr('item', 'equalto', item.path) |
-        map(attribute='content') | first | b64decode) is search(
-        '(?m)^Match User ' ~ (item.user | regex_escape) ~ '$')
-      - >-
-        (piserv_hermes_mcp_ssh_preceding_sshd_config.results |
-        selectattr('item', 'equalto', item.path) |
-        map(attribute='content') | first | b64decode) is search(
-        '(?m)^    AuthorizedKeysFile ' ~
-        (item.authorized_keys_path | regex_escape) ~ '$')
-      - >-
-        (piserv_hermes_mcp_ssh_preceding_sshd_config.results |
-        selectattr('item', 'equalto', item.path) |
-        map(attribute='content') | first | b64decode) is search(
-        '(?m)^    ForceCommand /usr/bin/sudo -n ' ~
-        (item.wrapper_path | regex_escape) ~ '$')
-      - >-
-        (piserv_hermes_mcp_ssh_preceding_sshd_config.results |
-        selectattr('item', 'equalto', item.path) |
-        map(attribute='content') | first | b64decode) is search(
-        '(?m)^Match all\\s*$')
-      - >-
-        ((piserv_hermes_mcp_ssh_preceding_sshd_config.results |
-        selectattr('item', 'equalto', item.path) |
-        map(attribute='content') | first | b64decode) |
-        regex_findall('(?im)^\\s*Match\\s+')) | length == 2
-      - >-
-        (piserv_hermes_mcp_ssh_preceding_sshd_config.results |
-        selectattr('item', 'equalto', item.path) |
-        map(attribute='content') | first | b64decode) is not search(
-        '(?im)^\\s*Include\\s+')
+        preceding_policies ==
+        [lookup('ansible.builtin.template', '../playbooks/templates/hermes-mcp-ssh-sshd.conf.j2',
+                template_vars=sibling_endpoint) | b64encode]
     fail_msg: >-
       {{ item.path }} is not the exact authenticated managed sibling Match
       policy required before this Hermes MCP SSH endpoint.
@@ -52,6 +24,5 @@
     not (
     ansible_check_mode and
     item.path in (piserv_hermes_mcp_ssh_predicted_preceding_config_paths | default([])) and
-    (piserv_hermes_mcp_ssh_preceding_sshd_config.results |
-    selectattr('item', 'equalto', item.path) | list | length == 0)
+    preceding_policies | length == 0
     )

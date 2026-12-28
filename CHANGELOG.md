@@ -109,6 +109,8 @@ Planned minor release: 0.7.0 (provisional).
   ancestor before writing adapter, broker, policy, or profile artifacts.
 - Preserved each administrator `authorized_keys` entry as a distinct restricted
   key during dedicated MCP endpoint publication and stability revalidation.
+- Verify the full rendered SSH policy of the messaging endpoint before
+  trusting it alongside the delegation endpoint.
 
 ## [0.6.0] - 2026-10-24
 

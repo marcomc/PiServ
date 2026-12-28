@@ -123,6 +123,11 @@ temporary directory, and Home Assistant environment-file boundary while
 preserving MCP stdio. Neither endpoint permits a shell, SSH forwarding, a PTY,
 arbitrary remote commands, general sudo, or a network listener.
 
+When both endpoints are managed, the delegation endpoint accepts the
+preceding messaging policy only if it matches the full SSH template rendered
+for that account. A fresh check-mode run may defer a missing policy that
+Ansible plans to install. It still validates any existing policy.
+
 The adapter accepts a non-empty UTF-8 prompt up to 32 KiB, permits one active
 turn, limits Hermes to 50 tool turns and 300 seconds, bounds stdout and stderr
 to 1 MiB each. A Linux subreaper owns each turn and stops adopted descendants,
