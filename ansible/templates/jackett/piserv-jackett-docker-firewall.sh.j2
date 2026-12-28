@@ -4,7 +4,6 @@ set -eu
 iptables=/usr/sbin/iptables
 iptables_restore=/usr/sbin/iptables-restore
 port={{ piserv_jackett_port }}
-lan_ipv4_cidr={{ piserv_jackett_lan_ipv4_cidr }}
 chain={{ piserv_jackett_docker_firewall_chain }}
 comment='PiServ Jackett Search Docker ingress'
 
@@ -21,7 +20,7 @@ delete_docker_user_rule() {
 }
 
 # Docker DNAT runs before UFW INPUT rules. Keep all Jackett Search-specific rules in
-# an isolated chain, so reruns replace a changed LAN CIDR without touching
+# an isolated chain, so reruns replace changed trusted networks without touching
 # unrelated DOCKER-USER policy.
 ensure_chain
 # Rebuild the chain in one filter-table transaction while the existing hook
@@ -31,7 +30,9 @@ ensure_chain
 -F ${chain}
 -A ${chain} -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
 -A ${chain} -i tailscale0 -m conntrack --ctstate NEW -j ACCEPT
--A ${chain} -s ${lan_ipv4_cidr} -m conntrack --ctstate NEW -j ACCEPT
+{% for cidr in piserv_firewall_trusted_ipv4_cidrs %}
+-A ${chain} -s {{ cidr }} -m conntrack --ctstate NEW -j ACCEPT
+{% endfor %}
 -A ${chain} -j DROP
 COMMIT
 EOF

@@ -66,6 +66,15 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
 - For fresh-host Ansible check mode, report pending bootstrap prerequisites
   without executing dependent tasks; reject inconsistent partial installations
   and state what the preview cannot verify. Exercise fresh and converged paths.
+- Keep trusted-network discovery independent of network-controller vendors.
+  Derive prefixes from verified host links or explicit operator inputs. Never
+  embed controller inventories, site-specific CIDRs, or controller credentials
+  in reusable project policy.
+  For routed trusted networks, supply the operator-verified prefixes at
+  deployment time. Interface discovery cannot establish trust for remote VLANs.
+  Keep recovery networks separate from trusted service ingress, allow only
+  SSH from recovery, and reject overlaps before changing host or Docker
+  ingress rules.
 - Before firewall changes, reject stale exclusions and compare every excluded
   network with every effective allow prefix in both containment directions.
   Test subnet and supernet overlaps before mutation.

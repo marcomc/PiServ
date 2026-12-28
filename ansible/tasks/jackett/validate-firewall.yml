@@ -24,7 +24,7 @@
       changed_when: false
       check_mode: false
 
-    - name: Assert Jackett Search Docker ingress is limited to the LAN and Tailnet
+    - name: Assert Jackett Search Docker ingress uses the trusted networks and Tailnet
       ansible.builtin.assert:
         that:
           - >-
@@ -33,7 +33,8 @@
             ~ (piserv_jackett_port | string)
             ~ ' -m comment --comment "PiServ Jackett Search Docker ingress" -j '
             ~ piserv_jackett_docker_firewall_chain)
-            in piserv_jackett_docker_firewall.stdout
+            == (piserv_jackett_docker_firewall.stdout_lines
+                | select('match', '^-A DOCKER-USER ') | first)
           - >-
             ('-A ' ~ piserv_jackett_docker_firewall_chain
             ~ ' -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN')
@@ -43,13 +44,24 @@
             ~ ' -i tailscale0 -m conntrack --ctstate NEW -j ACCEPT')
             in piserv_jackett_docker_firewall_chain_state.stdout
           - >-
-            ('-A ' ~ piserv_jackett_docker_firewall_chain
-            ~ ' -s ' ~ piserv_jackett_lan_ipv4_cidr
-            ~ ' -m conntrack --ctstate NEW -j ACCEPT')
-            in piserv_jackett_docker_firewall_chain_state.stdout
+            (piserv_jackett_docker_firewall_chain_state.stdout_lines | length)
+            == (4 + (piserv_firewall_trusted_ipv4_cidrs | length))
           - >-
-            ('-A ' ~ piserv_jackett_docker_firewall_chain ~ ' -j DROP')
-            in piserv_jackett_docker_firewall_chain_state.stdout
+            piserv_jackett_docker_firewall_chain_state.stdout_lines | first
+            == ('-N ' ~ piserv_jackett_docker_firewall_chain)
+          - >-
+            piserv_jackett_docker_firewall_chain_state.stdout_lines | last
+            == ('-A ' ~ piserv_jackett_docker_firewall_chain ~ ' -j DROP')
         fail_msg: >-
-          The managed Jackett Search hook must allow only PiServ's IPv4 LAN and
-          Tailnet before dropping other published TCP 9117 traffic.
+          The managed Jackett Search hook must allow only trusted IPv4 networks
+          and Tailnet before dropping other published TCP 9117 traffic.
+
+    - name: Assert each trusted network can reach Jackett Search
+      ansible.builtin.assert:
+        that:
+          - >-
+            ('-A ' ~ piserv_jackett_docker_firewall_chain
+            ~ ' -s ' ~ item ~ ' -m conntrack --ctstate NEW -j ACCEPT')
+            in piserv_jackett_docker_firewall_chain_state.stdout_lines
+        fail_msg: A trusted IPv4 network is missing from the Jackett ingress chain.
+      loop: "{{ piserv_firewall_trusted_ipv4_cidrs }}"

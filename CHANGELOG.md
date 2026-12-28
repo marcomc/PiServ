@@ -10,6 +10,15 @@ Planned minor release: 0.7.0 (provisional).
   cleanup errors, and preserve the original proof failure status.
 - Test cleanup side effects, failure status, and preservation of unrelated systemd drop-ins.
 
+### Jackett trusted ingress
+
+- Apply the resolved trusted IPv4 network policy to Jackett's Docker ingress,
+  including multiple networks and manual selection, while retaining Tailnet
+  access and the default drop.
+- Require operator-supplied trusted and recovery network policy for PiServ
+  deployments. Restrict recovery ingress to SSH and validate it separately
+  from trusted service ingress, including before standalone Jackett deployment.
+
 ### Hermes scheduled backups
 
 - Stage only private installer records in a sandboxed oneshot and archive them

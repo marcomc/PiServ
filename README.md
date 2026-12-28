@@ -291,7 +291,9 @@ standard OpenSSH; Tailscale SSH is not enabled. PiServ advertises networks
 discovered on trusted interfaces and configured gateway networks as a
 high-availability subnet router, while rejecting imported subnet routes.
 
-Configure and enable the PiServ firewall:
+Configure and enable the PiServ firewall after exporting the trusted and
+recovery CIDRs on the controller as described in the
+[firewall policy runbook](docs/runbooks/ufw-firewall-policy.md#change-rules):
 
 ```sh
 ansible-playbook ansible/playbooks/firewall.yml

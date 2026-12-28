@@ -18,6 +18,9 @@
     - name: Derive trusted host firewall policy
       ansible.builtin.import_tasks: ../tasks/network/derive-host-policy.yml
 
+    - name: Validate the separate recovery network policy
+      ansible.builtin.import_tasks: ../tasks/firewall/resolve-recovery-policy.yml
+
     - name: Verify PiServ firewall preconditions
       ansible.builtin.import_tasks: ../tasks/firewall/preflight.yml
 

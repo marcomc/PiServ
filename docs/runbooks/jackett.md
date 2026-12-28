@@ -46,9 +46,12 @@ reproducible deployments.
 
 PiServ adds the host-specific policy around those generated files: Jackett is
 published on TCP `9117`, FlareSolverr remains loopback-only on TCP `8191`, and
-Docker's `DOCKER-USER` chain permits new Jackett connections only from the
-current IPv4 LAN or `tailscale0`. Docker-published ports bypass UFW's normal
-input chain, so this policy is applied after every Docker start.
+Docker's `DOCKER-USER` chain permits new Jackett connections from the
+resolved trusted IPv4 networks or `tailscale0`. The playbook resolves the same
+network policy as the host firewall, rejects overlapping recovery networks before
+changing Docker ingress, and replaces the managed chain on each run.
+Docker-published ports bypass UFW's normal input chain, so this policy is
+applied after every Docker start.
 
 ## Managed Layout
 

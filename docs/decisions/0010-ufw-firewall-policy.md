@@ -28,7 +28,8 @@ default netfilter mode.
 | Routed default | Deny |
 | Logging | Low |
 | Trusted IPv4 host ingress | Allow all ports and protocols from selected networks on any interface |
-| Jackett Docker ingress | Allow TCP `9117` from the default-route IPv4 LAN and `tailscale0` only |
+| Recovery IPv4 host ingress | Allow SSH TCP `22` only |
+| Jackett Docker ingress | Allow TCP `9117` from trusted IPv4 networks and `tailscale0` |
 | LAN IPv6 ingress | Deny by default |
 | Tailnet ingress | Allow traffic arriving on `tailscale0` |
 | Tailscale subnet routing | Advertised routes, approvals and Tailnet grants govern routed access |
@@ -66,9 +67,10 @@ rules in the same run.
 
 Docker publishes bridge-network ports through NAT before UFW's normal input
 chain. The Jackett playbook therefore owns an explicit `DOCKER-USER` policy:
-it allows TCP `9117` from the current IPv4 LAN and traffic arriving on
-`tailscale0`, then drops other sources before Docker's bridge accept rule. This
-is separate from the UFW allowlist and must be validated with `iptables -S
+it allows TCP `9117` from the resolved trusted IPv4 networks and traffic
+arriving on `tailscale0`, then drops other sources before Docker's bridge accept
+rule. This is separate from the UFW allowlist and must be validated with
+`iptables -S
 DOCKER-USER` after every Docker restart.
 
 ## Tailscale Boundary
@@ -90,8 +92,8 @@ policy.
 
 - Host listeners are reachable on all ports and protocols from both trusted
   IPv4 subnets, subject to service binding and upstream network policy.
-- Jackett's Docker policy remains limited to the default-route LAN and
-  `tailscale0`; host UFW rules do not extend Docker-published access.
+- Jackett's Docker policy uses the same trusted IPv4 networks and `tailscale0`.
+  Its separate playbook must run to reconcile Docker-published access.
 - IPv6 LAN ingress remains denied by default; `tailscale0` is separate.
 - UDP `41641` remains allowed from any source for Tailscale's direct path.
 - Changes to the generated rule facts trigger the UFW role to rebuild its
