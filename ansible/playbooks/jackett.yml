@@ -6,8 +6,6 @@
   vars:
     piserv_jackett_user: admin
     piserv_jackett_port: 9117
-    piserv_jackett_lan_ipv4_cidr: >-
-      {{ ansible_facts.default_ipv4.network }}/{{ ansible_facts.default_ipv4.prefix }}
     piserv_jackett_firewall_script: >-
       /usr/local/libexec/piserv-jackett-search-docker-firewall
     piserv_jackett_docker_dropin_dir: /etc/systemd/system/docker.service.d
@@ -16,6 +14,13 @@
     piserv_jackett_docker_firewall_chain: PISERV-JACKETT-SEARCH
     piserv_jackett_validation_address: 127.0.0.1
   pre_tasks:
+    - name: Resolve trusted network policies for Jackett
+      ansible.builtin.import_tasks: ../tasks/network/resolve-policy.yml
+      when: piserv_firewall_trusted_networks_mode == 'auto'
+
+    - name: Derive trusted host policy for Jackett
+      ansible.builtin.import_tasks: ../tasks/network/derive-host-policy.yml
+
     - name: Apply PiServ Docker ingress policy prerequisites
       ansible.builtin.import_tasks: ../tasks/jackett/firewall.yml
 

@@ -11,6 +11,14 @@
            'comment': 'PiServ trusted IPv4 ingress'}] }}
   loop: "{{ piserv_firewall_trusted_ipv4_cidrs }}"
 
+- name: Add separate recovery IPv4 ingress rules
+  ansible.builtin.set_fact:
+    piserv_firewall_host_rules: >-
+      {{ piserv_firewall_host_rules +
+         [{'rule': 'allow', 'from_ip': item,
+           'comment': 'PiServ recovery IPv4 ingress'}] }}
+  loop: "{{ piserv_firewall_recovery_cidrs | default([]) }}"
+
 - name: Assemble PiServ firewall policy
   ansible.builtin.set_fact:
     piserv_firewall_rules: >-

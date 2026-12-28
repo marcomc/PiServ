@@ -29,8 +29,15 @@ ansible-galaxy collection install -r ansible/requirements.yml --force
 python -m pip install -r ansible/controller-requirements.txt
 ```
 
-Ensure the inventory can reach PiServ as `admin`. For a first installation,
-complete the required manual bootstrap before running the full entry point:
+Ensure the inventory can reach PiServ as `admin`. Export the current trusted
+and recovery network lists as JSON in `PISERV_TRUSTED_IPV4_CIDRS` and
+`PISERV_RECOVERY_IPV4_CIDRS` on the controller. See the
+[firewall policy runbook](ufw-firewall-policy.md#change-rules) for the policy
+and validation requirements. The installation checks both lists before
+changing networking.
+
+For a first installation, complete the required manual bootstrap before
+running the full entry point:
 
 1. Attach the prepared external disk with its unique `external-data`
    filesystem label. Use the read-only

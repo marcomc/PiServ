@@ -1,0 +1,104 @@
+---
+- name: Verify separate recovery network validation
+  hosts: localhost
+  gather_facts: false
+  vars:
+    piserv_firewall_trusted_ipv4_cidrs: [192.0.2.0/24]
+  tasks:
+    - name: Validate a separate recovery network
+      ansible.builtin.include_tasks: ../tasks/firewall/resolve-recovery-policy.yml
+      vars:
+        piserv_firewall_recovery_cidrs: [198.51.100.0/24]
+
+    - name: Validate an explicitly empty recovery policy
+      ansible.builtin.include_tasks: ../tasks/firewall/resolve-recovery-policy.yml
+      vars:
+        piserv_firewall_recovery_cidrs: []
+
+    - name: Reject missing recovery policy
+      block:
+        - name: Validate a missing recovery policy
+          ansible.builtin.include_tasks: ../tasks/firewall/resolve-recovery-policy.yml
+          vars:
+            piserv_firewall_recovery_cidrs: null
+        - name: Fail if missing recovery policy was accepted
+          ansible.builtin.fail:
+            msg: Missing recovery policy was accepted.
+      rescue:
+        - name: Verify missing policy failed at the required-input check
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Require an explicit recovery network policy'
+
+    - name: Reject a recovery subnet inside a trusted network
+      block:
+        - name: Validate an overlapping recovery subnet
+          ansible.builtin.include_tasks: ../tasks/firewall/resolve-recovery-policy.yml
+          vars:
+            piserv_firewall_recovery_cidrs: [192.0.2.128/25]
+        - name: Fail if overlapping subnet was accepted
+          ansible.builtin.fail:
+            msg: Overlapping subnet was accepted.
+      rescue:
+        - name: Verify subnet overlap failed at the overlap check
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Reject overlapping trusted and recovery networks'
+
+    - name: Reject a recovery supernet containing a trusted network
+      block:
+        - name: Validate an overlapping recovery supernet
+          ansible.builtin.include_tasks: ../tasks/firewall/resolve-recovery-policy.yml
+          vars:
+            piserv_firewall_recovery_cidrs: [192.0.2.0/23]
+        - name: Fail if overlapping supernet was accepted
+          ansible.builtin.fail:
+            msg: Overlapping supernet was accepted.
+      rescue:
+        - name: Verify supernet overlap failed at the overlap check
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Reject overlapping trusted and recovery networks'
+
+    - name: Reject a recovery subnet inside an automatic exclusion
+      block:
+        - name: Validate recovery against an excluded subnet
+          ansible.builtin.include_tasks: ../tasks/firewall/resolve-recovery-policy.yml
+          vars:
+            piserv_firewall_trusted_networks_mode: auto
+            piserv_firewall_trusted_ipv4_cidrs: [198.51.100.0/24]
+            piserv_firewall_excluded_cidrs: [192.0.2.0/24]
+            piserv_firewall_recovery_cidrs: [192.0.2.128/25]
+        - name: Fail if an excluded subnet was reopened
+          ansible.builtin.fail:
+            msg: Excluded subnet was reopened.
+      rescue:
+        - name: Verify the exclusion overlap check failed
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Reject recovery networks overlapping automatic exclusions'
+
+    - name: Reject a recovery supernet containing an automatic exclusion
+      block:
+        - name: Validate recovery against an excluded supernet
+          ansible.builtin.include_tasks: ../tasks/firewall/resolve-recovery-policy.yml
+          vars:
+            piserv_firewall_trusted_networks_mode: auto
+            piserv_firewall_trusted_ipv4_cidrs: [198.51.100.0/24]
+            piserv_firewall_excluded_cidrs: [192.0.2.128/25]
+            piserv_firewall_recovery_cidrs: [192.0.2.0/24]
+        - name: Fail if an excluded supernet was reopened
+          ansible.builtin.fail:
+            msg: Excluded supernet was reopened.
+      rescue:
+        - name: Verify the supernet exclusion overlap check failed
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Reject recovery networks overlapping automatic exclusions'
+
+    - name: Ignore inactive automatic exclusions in manual mode
+      ansible.builtin.include_tasks: ../tasks/firewall/resolve-recovery-policy.yml
+      vars:
+        piserv_firewall_trusted_networks_mode: manual
+        piserv_firewall_excluded_cidrs: [198.51.100.0/24]
+        piserv_firewall_recovery_cidrs: [198.51.100.0/24]

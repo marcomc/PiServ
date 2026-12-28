@@ -24,7 +24,7 @@ Tailscale administration access.
 | Outgoing host traffic | Allowed |
 | Routed traffic | Default denied; Tailscale and Docker may accept packets before UFW |
 | Trusted IPv4 host ingress | Allowed on all ports and protocols, regardless of ingress interface |
-| Jackett TCP `9117` | Docker permits only the default-route IPv4 LAN and `tailscale0` |
+| Jackett TCP `9117` | Docker permits trusted IPv4 networks and `tailscale0` |
 | IPv6 LAN ingress | Denied by default |
 | Ingress on `tailscale0` | Allowed |
 | Routed from `tailscale0` | Tailscale evaluates grants; current `ts-forward` accepts before UFW |
@@ -41,8 +41,9 @@ HA runbook records the observed approvals and current grants.
 
 Docker-published ports bypass UFW's normal input chain. The Jackett playbook
 therefore manages a persistent `DOCKER-USER` rule set that allows TCP `9117`
-from the current IPv4 LAN and `tailscale0`, then drops other sources before
-Docker accepts bridge traffic. Do not add a UFW port `9117` rule as a substitute.
+from the resolved trusted IPv4 networks and `tailscale0`, then drops other
+sources before Docker accepts bridge traffic. Do not add a UFW port `9117` rule
+as a substitute.
 
 ## Preconditions
 
@@ -91,16 +92,20 @@ before applying configuration changes.
 The `--force` flags make a changed pin or collection version take effect on a
 controller that already has the dependencies installed.
 
-Configure `piserv_network_discovery_interfaces` and
-`piserv_firewall_trusted_networks_mode` in `ansible/group_vars/piserv.yml`.
-In `auto` mode, discovered CIDRs form the host policy, minus exact matches in
+The PiServ default uses the operator-supplied JSON list
+`PISERV_TRUSTED_IPV4_CIDRS` for trusted ingress. Supply
+`PISERV_RECOVERY_IPV4_CIDRS` separately for host recovery access. Use an
+explicit empty list when no recovery network is permitted. Missing or invalid
+inputs stop the affected playbook before firewall changes.
+
+In `auto` mode, discovered CIDRs form the trusted policy, minus exact matches in
 `piserv_firewall_excluded_cidrs`, plus `piserv_firewall_additional_trusted_cidrs`.
 An exclusion must match a discovered network and cannot overlap any remaining
-trusted network. This prevents a stale exclusion or a broader allow rule from
-silently reopening it. In `manual` mode, only
-`piserv_firewall_manual_trusted_cidrs` is used; an empty list authorizes no IPv4
-host ingress. Inactive mode settings are ignored, including a populated manual
-list in `auto` mode. Tailscale discovery is independent of the host selection.
+trusted network. In `manual` mode, only
+`piserv_firewall_manual_trusted_cidrs` is used for trusted ingress. Inactive
+mode settings are ignored. Tailscale discovery is independent of the host
+selection. Recovery networks are validated separately and must not overlap
+trusted networks or active automatic exclusions.
 
 IPv4 prefixes are calculated from each selected interface, including multiple
 addresses and VLAN interfaces backed by physical links. Docker bridges, veth
@@ -176,16 +181,30 @@ Re-run the playbook. The steady-state result must be `changed=0`.
 
 ## Change Rules
 
-Set the desired mode, interfaces, exclusions, additions, and manual CIDRs in
-`ansible/group_vars/piserv.yml`. The playbook resolves these inputs into
-`piserv_firewall_rules` during each run. Review the current UFW status and the
-intended changes before applying the playbook; when the role-managed rule facts
-change, the role rebuilds the policy. Verify the resulting UFW status afterward.
+Obtain the current trusted and recovery CIDRs from the network operator's
+source and export them as JSON arrays in `PISERV_TRUSTED_IPV4_CIDRS` and
+`PISERV_RECOVERY_IPV4_CIDRS`. No controller credentials are needed on PiServ.
+Automatic interface discovery cannot identify routed trusted networks and can
+include a recovery interface. Use the default manual policy for this topology.
+
+Preview both playbooks with the same environment:
+
+```sh
+ansible-playbook ansible/playbooks/firewall.yml --check
+ansible-playbook ansible/playbooks/jackett.yml --check
+```
+
+Review the previews and verify an independent administration path before
+removing or rebuilding UFW rules. Apply each playbook after review. The Jackett
+playbook also installs or updates upstream components; use the managed ingress
+tasks alone when only the firewall helper needs updating.
 
 Update `piserv_tailscale_gateway_ipv4_cidrs` when gateway-route prefixes change,
 then reconcile the advertised routes and Tailnet approvals. The separate
-Jackett Docker policy remains managed by its own playbook. IPv6 management
-access requires a separately reviewed dual-stack policy.
+Jackett Docker policy remains managed by its own playbook. After changing the
+trusted networks, run both the firewall and Jackett playbooks to update both
+ingress paths. IPv6 management access requires a separately reviewed dual-stack
+policy.
 
 ## Recovery
 
