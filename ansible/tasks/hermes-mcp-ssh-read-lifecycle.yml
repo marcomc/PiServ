@@ -1,0 +1,19 @@
+---
+- name: Clear lifecycle state from any preceding SSH endpoint
+  ansible.builtin.set_fact:
+    piserv_hermes_mcp_ssh_lifecycle_state: {}
+
+- name: Read existing Hermes MCP SSH lifecycle state
+  ansible.builtin.slurp:
+    src: "{{ piserv_hermes_mcp_ssh_state_path }}"
+  register: piserv_hermes_mcp_ssh_lifecycle_state_raw
+  no_log: true
+  when: piserv_hermes_mcp_ssh_privileged_artifact_state.results[0].stat.exists
+
+- name: Decode existing Hermes MCP SSH lifecycle state
+  ansible.builtin.set_fact:
+    piserv_hermes_mcp_ssh_lifecycle_state: >-
+      {{ piserv_hermes_mcp_ssh_lifecycle_state_raw.content | b64decode |
+      from_json }}
+  no_log: true
+  when: piserv_hermes_mcp_ssh_privileged_artifact_state.results[0].stat.exists

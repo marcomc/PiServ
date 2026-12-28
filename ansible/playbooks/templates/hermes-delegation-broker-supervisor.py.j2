@@ -1,0 +1,140 @@
+"""Supervise one fixed credential broker per delegation turn."""
+
+import json
+import os
+import pathlib
+import pwd
+import signal
+import socket
+import stat
+import struct
+import subprocess
+import tempfile
+import time
+
+BROKER_WRAPPER = {{ piserv_hermes_delegation_mcp_broker_wrapper_path | to_json }}
+TIMEOUT = {{ piserv_hermes_delegation_mcp_timeout_seconds | int }}
+GRACE = {{ piserv_hermes_delegation_mcp_terminate_grace_seconds | int }}
+AGENT = {{ hermes_agent_user | to_json }}
+CONTROL = os.environ["HERMES_DELEGATION_CONTROL_SOCKET"]
+
+
+def receive_line(connection):
+    """Read one bounded control message."""
+    data = bytearray()
+    while len(data) < 256:
+        part = connection.recv(1)
+        if not part:
+            return bytes(data)
+        if part == b"\n":
+            return bytes(data)
+        data.extend(part)
+    raise ValueError("control message too large")
+
+
+def stop_broker(directory, unit, launcher):
+    """Wait for systemd to stop the broker before removing its socket."""
+    if launcher is not None:
+        # Stop the launcher first so it cannot enqueue a late service start.
+        if launcher.poll() is None:
+            launcher.terminate()
+        try:
+            launcher.wait(timeout=GRACE + 5)
+        except subprocess.TimeoutExpired:
+            launcher.kill()
+            launcher.wait(timeout=5)
+    subprocess.run(["/usr/bin/systemctl", "stop", unit], check=False,
+                   timeout=GRACE + 15, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
+    state = subprocess.run(
+        ["/usr/bin/systemctl", "show",
+         "--property=LoadState,ActiveState,MainPID,ControlPID,ControlGroup", unit],
+        check=False, timeout=5, capture_output=True, text=True,
+    )
+    properties = dict(line.split("=", 1) for line in state.stdout.splitlines() if "=" in line)
+    if properties.get("LoadState") != "not-found" and properties.get("ActiveState") not in {"inactive", "failed"}:
+        raise RuntimeError("broker stop was not confirmed")
+    if properties.get("LoadState") != "not-found":
+        if properties.get("MainPID") != "0" or properties.get("ControlPID") != "0":
+            raise RuntimeError("broker processes remain")
+        group = properties.get("ControlGroup", "")
+        if group:
+            if not group.startswith("/system.slice/") or ".." in group.split("/"):
+                raise RuntimeError("broker control group is invalid")
+            events = pathlib.Path("/sys/fs/cgroup") / group.lstrip("/") / "cgroup.events"
+            try:
+                if "populated 0" not in events.read_text().splitlines():
+                    raise RuntimeError("broker control group remains populated")
+            except FileNotFoundError:
+                pass
+    (directory / "broker.sock").unlink(missing_ok=True)
+    directory.rmdir()
+
+
+def serve_turn(connection):
+    """Keep the broker owned by the control connection until cleanup completes."""
+    if receive_line(connection) != b"start":
+        return
+    account = pwd.getpwnam(AGENT)
+    directory = pathlib.Path(tempfile.mkdtemp(prefix="hermes-delegation-mcp.", dir="/run"))
+    os.chown(directory, 0, account.pw_gid)
+    directory.chmod(0o2710)
+    socket_path = directory / "broker.sock"
+    unit = "hermes-delegation-broker-" + directory.name
+    env = os.environ.copy()
+    env.update(HERMES_DELEGATION_BROKER_SOCKET=str(socket_path),
+               HERMES_DELEGATION_BROKER_SOCKET_GROUP=str(account.pw_gid),
+               HERMES_DELEGATION_BROKER_UNIT=unit)
+    launcher = None
+    try:
+        launcher = subprocess.Popen([BROKER_WRAPPER], env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + GRACE
+        while True:
+            try:
+                info = socket_path.lstat()
+                if (stat.S_ISSOCK(info.st_mode) and info.st_uid == 0
+                        and info.st_gid == account.pw_gid and stat.S_IMODE(info.st_mode) == 0o660):
+                    break
+            except FileNotFoundError:
+                pass
+            if launcher.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("broker startup failed")
+            time.sleep(0.05)
+        connection.sendall(json.dumps({"socket": str(socket_path)}).encode() + b"\n")
+        connection.settimeout(TIMEOUT + GRACE + 15)
+        request = receive_line(connection)
+    finally:
+        stop_broker(directory, unit, launcher)
+    if request == b"stop":
+        connection.sendall(b"ok\n")
+
+
+def main():
+    """Accept only the Hermes runtime identity on the root-owned control socket."""
+    expected_uid = pwd.getpwnam(AGENT).pw_uid
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        listener.bind(CONTROL)
+        os.chmod(CONTROL, 0o660)
+        listener.listen(4)
+        while True:
+            connection, _ = listener.accept()
+            with connection:
+                _, uid, _ = struct.unpack("3i", connection.getsockopt(
+                    socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+                if uid != expected_uid:
+                    continue
+                try:
+                    serve_turn(connection)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                    # Closing the connection makes the adapter fail closed.
+                    continue
+    finally:
+        listener.close()
+        pathlib.Path(CONTROL).unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: exit(0))
+    main()

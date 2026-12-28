@@ -153,7 +153,7 @@ Active implementation tracks:
 | [Hermes WebUI and Gateway](docs/runbooks/hermes-webui.md) | Access shared conversations through Hermex and manage scheduled jobs |
 | [External SSD storage](docs/runbooks/external-storage.md) | Operate the PiServ-owned ext4 volume for shared data and backups |
 | [Wi-Fi connectivity watchdog](docs/runbooks/wifi-connectivity-watchdog.md) | Recover Wi-Fi after access-point or mesh outages |
-| [Hermes Agent](docs/tracks/hermes-agent-framework-research.md) | Run the persistent agent with Codex and bounded capabilities |
+| [Hermes Agent](docs/tracks/hermes-agent-framework-research.md) | Run the persistent agent with an [SSH-only messaging bridge](docs/runbooks/hermes-mcp-ssh.md) and separate [agent delegation MCP](docs/runbooks/hermes-delegation-mcp-ssh.md) |
 
 ## Automation
 

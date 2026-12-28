@@ -82,6 +82,53 @@ Planned minor release: 0.7.0 (provisional).
 - Route authentication notifications through the helper and preserve the
   legacy database with a private backup before clearing a rejected auth token.
 
+### Hermes MCP SSH Access
+
+- Added a password-locked `codex-hermes-mcp` SSH principal that runs
+  only the Hermes MCP stdio server as `hermes-agent` through a root-owned
+  wrapper and exact no-argument sudoers rule.
+- Added manual-key and automatic-copy modes. Automatic copy is enabled by
+  default and converts each current `admin` public key into a restricted
+  forced-command key; manual mode creates an empty private key file once and
+  preserves subsequent operator edits.
+- Documented Codex registration, validation, and revocation for SSH-only MCP
+  access without a LAN or Tailnet MCP listener.
+- Added a distinct `codex-hermes-delegate` SSH principal and bounded stdio MCP
+  adapter that exposes `delegate_task(prompt)` and runs one Hermes agent turn
+  with its persistent identity, configured tools, and Home Assistant MCP.
+- Isolated the delegated CLI policy from the dashboard and conversations MCP;
+  the native Hermes loop receives delegation, file, memory, session search,
+  skills, terminal, todo, and configured Home Assistant MCP tools rather than
+  stateless MCP callbacks. A delegation-only config bypasses non-interactive
+  approval staging without changing dashboard or conversations policy.
+- Run delegated turns through a separate persistent Hermes named profile and
+  gateway, with root-managed config and provider credentials, one shared root
+  OAuth authority, cross-process turn serialization, per-turn gateway cleanup,
+  and a separate inference audit.
+- Keep the infrastructure-only profile out of the ordinary host gateway and
+  integrated WebUI picker with exact native standalone and visibility controls.
+- Launch the delegated turn through the role-resolved Python environment and
+  `hermes_cli.main`, avoiding profile-dependent package-manager discovery.
+- Kept the existing `hermes-piserv` messaging bridge bound to the installed
+  `hermes mcp-serve` plugin command; delegation uses a separate client entry
+  without adding a network listener, shell access, general sudo, or credential
+  output.
+- Isolated the Home Assistant token in a root-supervised, fixed-target broker
+  for each delegation turn. Cancellation waits for broker cleanup, and the
+  sandbox retains `NoNewPrivileges`, `MemoryMax`, and `LimitAS`.
+- Kept root-side broker, supervisor, and syntax validation on the trusted
+  system Python. The role-selected Hermes PM environment now runs only after
+  transition to `hermes-agent`, with its MCPServer capability validated before
+  publication.
+- Added authenticated teardown for the dedicated endpoint while preserving
+  the conversations bridge and its SSH policy.
+- Authenticated and canonicalized every privileged delegation publication
+  ancestor before writing adapter, broker, policy, or profile artifacts.
+- Preserved each administrator `authorized_keys` entry as a distinct restricted
+  key during dedicated MCP endpoint publication and stability revalidation.
+- Verify the full rendered SSH policy of the messaging endpoint before
+  trusting it alongside the delegation endpoint.
+
 ## [0.6.0] - 2026-10-24
 
 ### RaiPlaySound CLI

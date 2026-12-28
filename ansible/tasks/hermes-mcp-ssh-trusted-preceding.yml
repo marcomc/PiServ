@@ -1,0 +1,28 @@
+---
+- name: Require exact trusted preceding Hermes MCP SSH Match policies
+  vars:
+    preceding_policies: >-
+      {{ piserv_hermes_mcp_ssh_preceding_sshd_config.results |
+      selectattr('item', 'equalto', item.path) | map(attribute='content') | list }}
+    sibling_endpoint:
+      piserv_hermes_mcp_ssh_user: "{{ item.user }}"
+      piserv_hermes_mcp_ssh_authorized_keys_path: "{{ item.authorized_keys_path }}"
+      piserv_hermes_mcp_ssh_wrapper_path: "{{ item.wrapper_path }}"
+  ansible.builtin.assert:
+    that:
+      - >-
+        preceding_policies ==
+        [lookup('ansible.builtin.template', '../playbooks/templates/hermes-mcp-ssh-sshd.conf.j2',
+                template_vars=sibling_endpoint) | b64encode]
+    fail_msg: >-
+      {{ item.path }} is not the exact authenticated managed sibling Match
+      policy required before this Hermes MCP SSH endpoint.
+  loop: "{{ piserv_hermes_mcp_ssh_trusted_preceding_match_configs }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: >-
+    not (
+    ansible_check_mode and
+    item.path in (piserv_hermes_mcp_ssh_predicted_preceding_config_paths | default([])) and
+    preceding_policies | length == 0
+    )

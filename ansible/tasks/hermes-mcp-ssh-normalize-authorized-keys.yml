@@ -1,0 +1,9 @@
+---
+- name: Normalize administrator authorized keys as distinct logical lines
+  ansible.builtin.set_fact:
+    piserv_hermes_mcp_ssh_source_public_key_lines: >-
+      {{ (piserv_hermes_mcp_ssh_source_authorized_keys.content |
+      b64decode) | regex_findall('[^\n]+') | map('trim') |
+      reject('equalto', '') |
+      reject('match', '^#') | list }}
+  no_log: true

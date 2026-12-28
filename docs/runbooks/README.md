@@ -21,6 +21,8 @@ Runbooks document repeatable PiServ operations and recovery steps.
 | [Hermes WebUI and Gateway](hermes-webui.md) | Access shared conversations, rotate the WebUI password and verify the scheduler |
 | [Glances observability](glances-observability.md) | Operate the LAN-accessible Glances JSON API |
 | [Hermes Agent](hermes-agent.md) | Deploy, authenticate, validate, back up, and access Hermes |
+| [Hermes MCP over restricted SSH](hermes-mcp-ssh.md) | Access Hermes messaging conversations without an MCP network listener |
+| [Hermes delegation MCP over restricted SSH](hermes-delegation-mcp-ssh.md) | Run bounded Hermes agent turns from MCP clients |
 | [Home Assistant CLI](homeassistant-cli.md) | Install and validate full Home Assistant API CLI access |
 | [Freebox CLI and Iliadbox access](freebox-cli.md) | Install and operate the Iliadbox API CLI |
 | [Jackett search](jackett.md) | Deploy and operate trusted-network Jackett search |

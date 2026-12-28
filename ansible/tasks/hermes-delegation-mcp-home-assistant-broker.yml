@@ -1,0 +1,88 @@
+---
+- name: Install the Home Assistant MCP credential broker
+  ansible.builtin.template:
+    src: "{{ item.source }}"
+    dest: "{{ item.destination }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - source: >-
+        {{ playbook_dir }}/templates/hermes-delegation-home-assistant-mcp-broker.py.j2
+      destination: "{{ piserv_hermes_delegation_mcp_broker_path }}"
+      mode: "0755"
+    - source: >-
+        {{ playbook_dir }}/templates/hermes-delegation-broker-supervisor.py.j2
+      destination: "{{ piserv_hermes_delegation_mcp_broker_path | regex_replace('\\.py$', '-supervisor.py') }}"
+      mode: "0755"
+    - source: >-
+        {{ playbook_dir }}/templates/hermes-delegation-home-assistant-mcp-broker-client.py.j2
+      destination: "{{ piserv_hermes_delegation_mcp_broker_client_path }}"
+      mode: "0755"
+    - source: >-
+        {{ playbook_dir }}/templates/hermes-delegation-home-assistant-mcp-broker-wrapper.sh.j2
+      destination: "{{ piserv_hermes_delegation_mcp_broker_wrapper_path }}"
+      mode: "0755"
+  register: piserv_hermes_delegation_mcp_broker_publication
+  no_log: true
+  when: piserv_hermes_agent_manage_home_assistant_mcp | bool
+
+- name: Inspect the retired broker sudo policy
+  ansible.builtin.stat:
+    path: "{{ piserv_hermes_delegation_mcp_broker_sudoers_path }}"
+    follow: false
+  register: delegation_retired_broker_policy
+  when: piserv_hermes_agent_manage_home_assistant_mcp | bool
+
+- name: Authenticate the retired broker sudo policy metadata
+  ansible.builtin.assert:
+    that:
+      - delegation_retired_broker_policy.stat.isreg
+      - not delegation_retired_broker_policy.stat.islnk
+      - delegation_retired_broker_policy.stat.pw_name == 'root'
+      - delegation_retired_broker_policy.stat.gr_name == 'root'
+      - delegation_retired_broker_policy.stat.mode == '0440'
+  when:
+    - piserv_hermes_agent_manage_home_assistant_mcp | bool
+    - delegation_retired_broker_policy.stat.exists
+
+- name: Read the retired broker sudo policy
+  ansible.builtin.slurp:
+    src: "{{ piserv_hermes_delegation_mcp_broker_sudoers_path }}"
+  register: delegation_retired_broker_content
+  no_log: true
+  when:
+    - piserv_hermes_agent_manage_home_assistant_mcp | bool
+    - delegation_retired_broker_policy.stat.exists
+
+- name: Authenticate the exact retired broker grant
+  ansible.builtin.assert:
+    that:
+      - >-
+        (delegation_retired_broker_content.content | b64decode | trim) ==
+        ('Defaults:' ~ hermes_agent_user ~ ' !use_pty\n' ~ hermes_agent_user ~
+        ' ALL=(root) NOPASSWD: ' ~ piserv_hermes_delegation_mcp_broker_wrapper_path ~ ' ""')
+  no_log: true
+  when:
+    - piserv_hermes_agent_manage_home_assistant_mcp | bool
+    - delegation_retired_broker_policy.stat.exists
+
+- name: Remove the superseded Home Assistant MCP broker sudoers policy
+  ansible.builtin.file:
+    path: "{{ piserv_hermes_delegation_mcp_broker_sudoers_path }}"
+    state: absent
+  register: piserv_hermes_delegation_mcp_broker_sudoers_removal
+  when: piserv_hermes_agent_manage_home_assistant_mcp | bool
+
+- name: Remove the Home Assistant MCP credential broker when disabled
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ piserv_hermes_delegation_mcp_broker_path | regex_replace('\\.py$', '-supervisor.py') }}"
+    - "{{ piserv_hermes_delegation_mcp_broker_path }}"
+    - "{{ piserv_hermes_delegation_mcp_broker_client_path }}"
+    - "{{ piserv_hermes_delegation_mcp_broker_wrapper_path }}"
+    - "{{ piserv_hermes_delegation_mcp_broker_sudoers_path }}"
+  register: piserv_hermes_delegation_mcp_broker_removal
+  when: not (piserv_hermes_agent_manage_home_assistant_mcp | bool)
