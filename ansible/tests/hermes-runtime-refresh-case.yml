@@ -1,0 +1,16 @@
+---
+- name: Set the environment selections
+  ansible.builtin.set_fact:
+    hermes_agent_previous_venv: >-
+      {{ hermes_agent_install_dir ~ '/venv' if item.previous == 'legacy'
+         else fixture.path ~ '/' ~ item.previous }}
+    hermes_agent_runtime_venv: >-
+      {{ hermes_agent_install_dir ~ '/venv' if item.current == 'legacy'
+         else fixture.path ~ '/' ~ item.current }}
+
+- name: Determine whether to rebuild
+  ansible.builtin.import_tasks: ../roles/hermes_agent/tasks/runtime-refresh-policy.yml
+
+- name: Require the expected refresh decision
+  ansible.builtin.assert:
+    that: hermes_agent_pm_refresh_required | bool == item.refresh

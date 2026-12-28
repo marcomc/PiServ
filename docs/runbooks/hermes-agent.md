@@ -513,6 +513,36 @@ ansible-playbook ansible/playbooks/hermes-agent.yml
 The full installation entry point imports this playbook after external storage
 and the Home Assistant MQTT Agent.
 
+During an upgrade, the installer runs in a transient systemd service with an
+empty read-only view of the profiles directory. The managed delegated profiles
+remain on the host and are reconciled by Ansible. If the installer reuses the
+previous package environment, the role runs PM repair as the Hermes runtime
+identity against the verified checkout. It temporarily grants that identity
+write access to the PM generations directory and revokes access in the task's
+cleanup block. The ownership handoff copies service-built files before
+publishing the new runtime record. If the controller is interrupted during
+repair, check that no repair service is running and restore the generations
+directory to root ownership and mode 0750 before retrying. Check the unit
+first and revoke only when it is inactive or absent.
+
+```sh
+ssh "admin@${PISERV_IP:-PiServ.local}" \
+  'systemctl show hermes-agent-pm-repair.service -p ActiveState -p LoadState'
+ansible piserv01 --become -m ansible.builtin.script \
+  -a 'ansible/roles/hermes_agent/files/pm-repair-access.py /var/lib/hermes-agent /usr/local/lib/hermes-agent revoke hermes-agent'
+```
+
+The revoke command expects the default paths and group. Adjust them for
+overrides. Restore and verify the runtime record as described below before
+retrying an interrupted upgrade.
+
+Dashboard validation accepts a successful SPA page or a login redirect when
+authentication is enabled. It also requires an unauthenticated request to
+`/api/config` to return HTTP 401. A failed upgrade leaves the runtime record
+unpublished so the next run cannot treat the installation as verified. Inspect
+the installation and restore a verified runtime before retrying if the role
+reports an unverified package environment.
+
 ## Complete ChatGPT Login
 
 Run the prepared operator helper:

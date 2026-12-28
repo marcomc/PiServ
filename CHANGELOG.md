@@ -45,6 +45,13 @@ Planned minor release: 0.7.0 (provisional).
 - Configured the PiServ Jackett Search playbook to update from upstream `main`
   on each run instead of pinning a release version.
 
+### Hermes installation recovery
+
+- Isolate delegated profiles from installer maintenance and rebuild reused
+  package environments after a checkout upgrade.
+- Validate dashboard authentication at the API boundary for both SPA and
+  redirect-based dashboard versions.
+
 ### Hermes dashboard credentials
 
 - Add a targeted dashboard password rotation playbook with a private prompt

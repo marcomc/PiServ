@@ -43,6 +43,89 @@ class PMOwnershipTests(unittest.TestCase):
             capture_output=True, text=True, check=False,
         )
 
+    def test_service_built_generation_requires_explicit_handoff(self):
+        generation = self.venv.parent
+        for path in (generation, self.venv):
+            os.chown(path, self.user.pw_uid, self.group.gr_gid)
+            path.chmod(0o750)
+        self.selected.unlink()
+        self.selected.write_text("service build\n")
+        os.chown(self.selected, self.user.pw_uid, self.group.gr_gid)
+        self.selected.chmod(0o640)
+        rejected = self.run_helper()
+        self.assertNotEqual(rejected.returncode, 0)
+        with self.selected.open("r+") as old:
+            original = os.fstat(old.fileno())
+            result = subprocess.run(
+                [sys.executable, str(HELPER), str(self.home), str(self.checkout),
+                 str(self.venv), self.user.pw_name, self.group.gr_name,
+                 "--allow-service-generation"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotEqual(self.selected.stat().st_ino, original.st_ino)
+            old.write("old descriptor")
+            old.flush()
+            self.assertEqual(self.selected.read_text(), "service build\n")
+        self.assertEqual(self.selected.stat().st_uid, 0)
+        self.assertEqual(generation.stat().st_uid, 0)
+        self.assertEqual(self.run_helper().stdout.strip(), "unchanged")
+
+    def test_service_built_held_lock_is_not_replaced(self):
+        lock = self.venv / ".lock"
+        lock.touch()
+        os.chown(lock, self.user.pw_uid, self.group.gr_gid)
+        lock.chmod(0o600)
+        with lock.open("r+") as held:
+            original = os.fstat(held.fileno())
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            command = [
+                sys.executable, str(HELPER), str(self.home), str(self.checkout),
+                str(self.venv), self.user.pw_name, self.group.gr_name,
+                "--allow-service-generation",
+            ]
+            result = subprocess.run(command, capture_output=True, text=True, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(lock.stat().st_ino, original.st_ino)
+            self.assertEqual(lock.stat().st_uid, self.user.pw_uid)
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(lock.stat().st_ino, original.st_ino)
+        self.assertEqual(lock.stat().st_uid, 0)
+
+    def test_nonstandard_service_lock_is_rejected(self):
+        lock = self.venv / ".lock"
+        lock.write_text("unexpected lock content")
+        os.chown(lock, self.user.pw_uid, self.group.gr_gid)
+        lock.chmod(0o600)
+        with lock.open("r+") as held:
+            original = os.fstat(held.fileno())
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = subprocess.run(
+                [sys.executable, str(HELPER), str(self.home), str(self.checkout),
+                 str(self.venv), self.user.pw_name, self.group.gr_name,
+                 "--allow-service-generation"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Unsafe service-built PM lock", result.stderr)
+            self.assertEqual(lock.stat().st_ino, original.st_ino)
+
+    def test_service_built_hardlink_is_rejected(self):
+        unsafe = self.venv / "unsafe"
+        unsafe.write_text("private")
+        os.chown(unsafe, self.user.pw_uid, self.group.gr_gid)
+        os.link(unsafe, self.venv / "alias")
+        result = subprocess.run(
+            [sys.executable, str(HELPER), str(self.home), str(self.checkout),
+             str(self.venv), self.user.pw_name, self.group.gr_name,
+             "--allow-service-generation"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unsafe service-built PM file", result.stderr)
+        self.assertEqual(unsafe.stat().st_uid, self.user.pw_uid)
+
     def test_selected_cache_link_is_detached_and_converges(self):
         original = self.source.stat()
         other = self.state / "environments" / ("b" * 32) / "venv/module.py"

@@ -8,6 +8,7 @@
       {{ hermes_agent_runtime_venv | quote }}
       {{ hermes_agent_user | quote }}
       {{ hermes_agent_group | quote }}
+      {{ '--allow-service-generation' if hermes_agent_pm_refresh_required | default(false) | bool else '' }}
     executable: /usr/bin/python3
   register: hermes_agent_pm_ownership
   changed_when: hermes_agent_pm_ownership.stdout | trim == 'changed'
