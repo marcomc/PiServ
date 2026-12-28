@@ -72,8 +72,8 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
   in reusable project policy.
   For routed trusted networks, supply the operator-verified prefixes at
   deployment time. Interface discovery cannot establish trust for remote VLANs.
-  Keep recovery networks separate from trusted service ingress and reject
-  overlaps before changing host firewall rules.
+  Keep recovery networks separate from trusted service ingress, allow only
+  SSH from recovery, and reject overlaps before changing host firewall rules.
 - Before firewall changes, reject stale exclusions and compare every excluded
   network with every effective allow prefix in both containment directions.
   Test subnet and supernet overlaps before mutation.

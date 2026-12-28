@@ -24,6 +24,7 @@ Tailscale administration access.
 | Outgoing host traffic | Allowed |
 | Routed traffic | Default denied; Tailscale and Docker may accept packets before UFW |
 | Trusted IPv4 host ingress | Allowed on all ports and protocols, regardless of ingress interface |
+| Recovery IPv4 host ingress | SSH TCP `22` only |
 | Jackett TCP `9117` | Docker permits trusted IPv4 networks and `tailscale0` |
 | IPv6 LAN ingress | Denied by default |
 | Ingress on `tailscale0` | Allowed |
@@ -104,7 +105,7 @@ An exclusion must match a discovered network and cannot overlap any remaining
 trusted network. In `manual` mode, only
 `piserv_firewall_manual_trusted_cidrs` is used for trusted ingress. Inactive
 mode settings are ignored. Tailscale discovery is independent of the host
-selection. Recovery networks are validated separately and must not overlap
+selection. Recovery networks allow SSH on TCP `22` only and must not overlap
 trusted networks or active automatic exclusions.
 
 IPv4 prefixes are calculated from each selected interface, including multiple

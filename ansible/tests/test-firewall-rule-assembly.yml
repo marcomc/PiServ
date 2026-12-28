@@ -16,8 +16,14 @@
         that:
           - piserv_firewall_host_rules | length == 3
           - piserv_firewall_rules | length == 5
-          - piserv_firewall_host_rules | last | dict2items | length == 3
-          - (piserv_firewall_host_rules | last).comment == 'PiServ recovery IPv4 ingress'
+          - >-
+            (piserv_firewall_host_rules | last) ==
+            {'rule': 'allow', 'from_ip': '203.0.113.0/24', 'to_port': '22',
+             'protocol': 'tcp', 'comment': 'PiServ recovery SSH ingress'}
+          - >-
+            (piserv_firewall_host_rules | first) ==
+            {'rule': 'allow', 'from_ip': '192.0.2.0/24',
+             'comment': 'PiServ trusted IPv4 ingress'}
           - piserv_firewall_rules | selectattr('route', 'defined') | list | length == 0
 
     - name: Set an empty manual host policy

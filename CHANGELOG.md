@@ -16,7 +16,8 @@ Planned minor release: 0.7.0 (provisional).
   including multiple networks and manual selection, while retaining Tailnet
   access and the default drop.
 - Require operator-supplied trusted and recovery network policy for PiServ
-  deployments, and validate recovery access separately from trusted ingress.
+  deployments. Restrict recovery ingress to SSH and validate it separately
+  from trusted service ingress.
 
 ### Hermes scheduled backups
 

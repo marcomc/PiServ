@@ -15,8 +15,8 @@
   ansible.builtin.set_fact:
     piserv_firewall_host_rules: >-
       {{ piserv_firewall_host_rules +
-         [{'rule': 'allow', 'from_ip': item,
-           'comment': 'PiServ recovery IPv4 ingress'}] }}
+         [{'rule': 'allow', 'from_ip': item, 'to_port': '22',
+           'protocol': 'tcp', 'comment': 'PiServ recovery SSH ingress'}] }}
   loop: "{{ piserv_firewall_recovery_cidrs | default([]) }}"
 
 - name: Assemble PiServ firewall policy
