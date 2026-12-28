@@ -2,11 +2,19 @@
 - name: Validate Hermes delegation MCP adapter settings
   ansible.builtin.include_tasks: hermes-delegation-mcp-validate.yml
 
-- name: Inspect the Hermes delegation configuration parent
+- name: Inspect the Hermes delegation managed-scope parent
   ansible.builtin.stat:
-    path: "{{ piserv_hermes_delegation_mcp_config_path | dirname }}"
+    path: "{{ piserv_hermes_delegation_mcp_managed_dir | dirname }}"
     follow: false
-  register: piserv_hermes_delegation_mcp_config_parent_state
+  register: piserv_hermes_delegation_mcp_managed_parent_state
+  changed_when: false
+  check_mode: false
+
+- name: Inspect the Hermes delegation managed scope
+  ansible.builtin.stat:
+    path: "{{ piserv_hermes_delegation_mcp_managed_dir }}"
+    follow: false
+  register: piserv_hermes_delegation_mcp_managed_state
   changed_when: false
   check_mode: false
 
@@ -14,12 +22,30 @@
   ansible.builtin.set_fact:
     piserv_hermes_delegation_mcp_is_fresh_check_mode: >-
       {{ ansible_check_mode and
-      not piserv_hermes_delegation_mcp_config_parent_state.stat.exists }}
+      (not piserv_hermes_delegation_mcp_managed_parent_state.stat.exists or
+      not piserv_hermes_delegation_mcp_managed_state.stat.exists) }}
+
+- name: Authenticate the Hermes delegation managed-scope parent
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_delegation_mcp_managed_parent_state.stat.exists
+      - piserv_hermes_delegation_mcp_managed_parent_state.stat.isdir
+      - not piserv_hermes_delegation_mcp_managed_parent_state.stat.islnk
+      - piserv_hermes_delegation_mcp_managed_parent_state.stat.pw_name == 'root'
+      - piserv_hermes_delegation_mcp_managed_parent_state.stat.gr_name == 'root'
+      - piserv_hermes_delegation_mcp_managed_parent_state.stat.mode == '0755'
+    fail_msg: >-
+      Deploy the authenticated root-owned Hermes install directory before
+      publishing the delegation managed scope.
+  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
 
 - name: Record delegation artifacts deferred on a fresh check-mode host
   ansible.builtin.set_fact:
     piserv_hermes_delegation_mcp_deferred_artifacts:
+      - "{{ piserv_hermes_delegation_mcp_home }}"
+      - "{{ piserv_hermes_delegation_mcp_managed_dir }}"
       - "{{ piserv_hermes_delegation_mcp_config_path }}"
+      - "{{ piserv_hermes_delegation_mcp_environment_path }}"
       - "{{ piserv_hermes_delegation_mcp_adapter_path }}"
       - "{{ piserv_hermes_delegation_mcp_broker_path }}"
       - "{{ piserv_hermes_delegation_mcp_broker_path | regex_replace('[.]py$', '-supervisor.py') }}"
@@ -28,18 +54,29 @@
       - "{{ piserv_hermes_delegation_mcp_broker_sudoers_path }}"
   when: piserv_hermes_delegation_mcp_is_fresh_check_mode
 
-- name: Authenticate the Hermes delegation configuration parent
+- name: Authenticate the Hermes delegation managed scope
   ansible.builtin.assert:
     that:
-      - piserv_hermes_delegation_mcp_config_parent_state.stat.exists
-      - piserv_hermes_delegation_mcp_config_parent_state.stat.isdir
-      - not piserv_hermes_delegation_mcp_config_parent_state.stat.islnk
-      - piserv_hermes_delegation_mcp_config_parent_state.stat.pw_name == 'root'
-      - piserv_hermes_delegation_mcp_config_parent_state.stat.gr_name == 'root'
-      - piserv_hermes_delegation_mcp_config_parent_state.stat.mode == '0755'
+      - >-
+        not piserv_hermes_delegation_mcp_managed_state.stat.exists or
+        (piserv_hermes_delegation_mcp_managed_state.stat.isdir and
+        not piserv_hermes_delegation_mcp_managed_state.stat.islnk and
+        piserv_hermes_delegation_mcp_managed_state.stat.pw_name == 'root' and
+        piserv_hermes_delegation_mcp_managed_state.stat.gr_name ==
+        hermes_agent_group and
+        piserv_hermes_delegation_mcp_managed_state.stat.mode == '0750')
     fail_msg: >-
-      Deploy the authenticated root-owned Hermes install directory before
-      publishing the delegation-only configuration.
+      The delegation managed scope must be absent or an authenticated
+      root-controlled directory.
+  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+
+- name: Create the Hermes delegation managed scope
+  ansible.builtin.file:
+    path: "{{ piserv_hermes_delegation_mcp_managed_dir }}"
+    state: directory
+    owner: root
+    group: "{{ hermes_agent_group }}"
+    mode: "0750"
   when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
 
 - name: Inspect the authoritative Hermes configuration for delegation
@@ -88,6 +125,11 @@
   ansible.builtin.assert:
     that:
       - piserv_hermes_delegation_mcp_base_config is mapping
+      - piserv_hermes_delegation_mcp_base_config.model is mapping
+      - piserv_hermes_delegation_mcp_base_config.model.default is string
+      - piserv_hermes_delegation_mcp_base_config.model.default | length > 0
+      - piserv_hermes_delegation_mcp_base_config.model.provider is string
+      - piserv_hermes_delegation_mcp_base_config.model.provider | length > 0
       - piserv_hermes_delegation_mcp_base_config.agent is mapping
       - piserv_hermes_delegation_mcp_base_config.platform_toolsets is mapping
       - >-
@@ -122,6 +164,148 @@
       integrations and a bounded global toolset deny-list before delegation.
   no_log: true
   when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+
+- name: Inspect the managed Hermes provider environment
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_home }}/.env"
+    follow: false
+  register: piserv_hermes_delegation_mcp_base_environment_state
+  changed_when: false
+  check_mode: false
+  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+
+- name: Authenticate the managed Hermes provider environment
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_delegation_mcp_base_environment_state.stat.exists
+      - piserv_hermes_delegation_mcp_base_environment_state.stat.isreg
+      - not piserv_hermes_delegation_mcp_base_environment_state.stat.islnk
+      - >-
+        piserv_hermes_delegation_mcp_base_environment_state.stat.pw_name ==
+        hermes_agent_user
+      - >-
+        piserv_hermes_delegation_mcp_base_environment_state.stat.gr_name ==
+        hermes_agent_group
+      - piserv_hermes_delegation_mcp_base_environment_state.stat.mode == '0600'
+      - piserv_hermes_delegation_mcp_base_environment_state.stat.nlink == 1
+    fail_msg: >-
+      Deploy the private managed Hermes provider environment before deriving
+      the delegation profile.
+  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+
+- name: Read the managed Hermes provider environment for delegation
+  ansible.builtin.slurp:
+    src: "{{ hermes_agent_home }}/.env"
+  register: piserv_hermes_delegation_mcp_base_environment_content
+  changed_when: false
+  check_mode: false
+  no_log: true
+  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+
+- name: Select the delegation provider credential
+  ansible.builtin.set_fact:
+    piserv_hermes_delegation_mcp_provider_environment_lines: >-
+      {{ (piserv_hermes_delegation_mcp_base_environment_content.content |
+      b64decode).splitlines() | select('match', '^OPENAI_API_KEY=') | list }}
+  no_log: true
+  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+
+- name: Require a singular delegation provider credential
+  ansible.builtin.assert:
+    that:
+      - >-
+        piserv_hermes_delegation_mcp_provider_environment_lines | length <= 1
+      - >-
+        piserv_hermes_delegation_mcp_base_config.model.provider != 'openai-api' or
+        piserv_hermes_delegation_mcp_provider_environment_lines | length == 1
+    fail_msg: >-
+      The delegation profile requires one managed OpenAI API credential when
+      the selected provider uses the OpenAI API.
+  no_log: true
+  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+
+- name: Inspect the isolated Hermes delegation provider environment
+  ansible.builtin.stat:
+    path: "{{ piserv_hermes_delegation_mcp_environment_path }}"
+    follow: false
+  register: piserv_hermes_delegation_mcp_environment_state
+  changed_when: false
+  check_mode: false
+  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+
+- name: Authenticate the isolated Hermes delegation provider environment
+  ansible.builtin.assert:
+    that:
+      - >-
+        not piserv_hermes_delegation_mcp_environment_state.stat.exists or
+        (piserv_hermes_delegation_mcp_environment_state.stat.isreg and
+        not piserv_hermes_delegation_mcp_environment_state.stat.islnk and
+        piserv_hermes_delegation_mcp_environment_state.stat.pw_name == 'root' and
+        piserv_hermes_delegation_mcp_environment_state.stat.gr_name ==
+        hermes_agent_group and
+        piserv_hermes_delegation_mcp_environment_state.stat.mode == '0640' and
+        piserv_hermes_delegation_mcp_environment_state.stat.nlink == 1)
+    fail_msg: >-
+      The delegation provider environment must be absent or an authenticated
+      root-controlled regular file.
+  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+
+- name: Install the isolated Hermes delegation provider environment
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/templates/hermes-delegation.env.j2"
+    dest: "{{ piserv_hermes_delegation_mcp_environment_path }}"
+    owner: root
+    group: "{{ hermes_agent_group }}"
+    mode: "0640"
+  no_log: true
+  register: piserv_hermes_delegation_mcp_environment_publication
+  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+
+- name: Define the persistent Hermes delegation profile directories
+  ansible.builtin.set_fact:
+    piserv_hermes_delegation_mcp_profile_parent: >-
+      {{ hermes_agent_home }}/profiles
+    piserv_hermes_delegation_mcp_profile_directories: >-
+      {{ [
+        piserv_hermes_delegation_mcp_home,
+        piserv_hermes_delegation_mcp_home ~ '/cron',
+        piserv_hermes_delegation_mcp_home ~ '/sessions',
+        piserv_hermes_delegation_mcp_home ~ '/logs',
+        piserv_hermes_delegation_mcp_home ~ '/memories',
+        piserv_hermes_delegation_mcp_home ~ '/skills',
+        piserv_hermes_delegation_mcp_home ~ '/plugins',
+        piserv_hermes_delegation_mcp_home ~ '/audit'
+      ] + ([
+        piserv_hermes_delegation_mcp_home ~ '/plugins/' ~
+        hermes_agent_inference_provenance_plugin_name
+      ] if hermes_agent_manage_inference_provenance | bool else []) }}
+  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+
+- name: Authenticate and prepare the persistent Hermes delegation profile
+  ansible.builtin.include_tasks: hermes-delegation-mcp-profile.yml
+  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+
+- name: Install delegation inference provenance plugin files
+  ansible.builtin.template:
+    src: "{{ item.source }}"
+    dest: >-
+      {{ piserv_hermes_delegation_mcp_home }}/plugins/{{
+      hermes_agent_inference_provenance_plugin_name }}/{{ item.destination }}
+    mode: "0600"
+  loop:
+    - source: >-
+        {{ playbook_dir }}/../roles/hermes_agent/templates/inference-provenance-plugin.yaml.j2
+      destination: plugin.yaml
+    - source: >-
+        {{ playbook_dir }}/../roles/hermes_agent/templates/inference-provenance-plugin.py.j2
+      destination: __init__.py
+  loop_control:
+    label: "{{ item.destination }}"
+  become: true
+  become_user: "{{ hermes_agent_user }}"
+  when:
+    - not piserv_hermes_delegation_mcp_is_fresh_check_mode
+    - hermes_agent_manage_inference_provenance | bool
 
 - name: Inspect the isolated Hermes delegation configuration
   ansible.builtin.stat:
@@ -194,7 +378,8 @@
       - "{{ ansible_facts.getent_passwd[hermes_agent_user][1] }}"
   environment:
     HOME: "{{ hermes_agent_home }}"
-    HERMES_HOME: "{{ hermes_agent_home }}"
+    HERMES_HOME: "{{ piserv_hermes_delegation_mcp_home }}"
+    HERMES_MANAGED_DIR: "{{ piserv_hermes_delegation_mcp_managed_dir }}"
     CODEX_HOME: "{{ hermes_agent_codex_home }}"
     PYTHONDONTWRITEBYTECODE: "1"
   become: true
@@ -299,7 +484,8 @@
       - "{{ piserv_hermes_delegation_mcp_adapter_path }}"
   environment:
     HOME: "{{ hermes_agent_home }}"
-    HERMES_HOME: "{{ hermes_agent_home }}"
+    HERMES_HOME: "{{ piserv_hermes_delegation_mcp_home }}"
+    HERMES_MANAGED_DIR: "{{ piserv_hermes_delegation_mcp_managed_dir }}"
     CODEX_HOME: "{{ hermes_agent_codex_home }}"
     PYTHONDONTWRITEBYTECODE: "1"
   become: true
@@ -370,7 +556,9 @@
         piserv_hermes_delegation_mcp_config.mcp_servers[
         piserv_hermes_agent_home_assistant_mcp_name].headers is not defined and
         piserv_hermes_delegation_mcp_config.mcp_servers[
-        piserv_hermes_agent_home_assistant_mcp_name].env is not defined)
+        piserv_hermes_agent_home_assistant_mcp_name].env ==
+        {'HERMES_DELEGATION_BROKER_SOCKET':
+        '${HERMES_DELEGATION_BROKER_SOCKET}'})
     fail_msg: >-
       The delegation-only Hermes configuration must remove the requested native
       tool deny-list and stateful write gates without exposing dashboard policy
@@ -393,7 +581,8 @@
           '--property=Group=' ~ hermes_agent_group,
           '--property=WorkingDirectory=' ~ hermes_agent_home ~ '/workspace',
           '--setenv=HOME=' ~ hermes_agent_home,
-          '--setenv=HERMES_HOME=' ~ hermes_agent_home,
+          '--setenv=HERMES_HOME=' ~ piserv_hermes_delegation_mcp_home,
+          '--setenv=HERMES_MANAGED_DIR=' ~ piserv_hermes_delegation_mcp_managed_dir,
           '--setenv=CODEX_HOME=' ~ hermes_agent_codex_home,
           '--setenv=PYTHONUNBUFFERED=1',
           '--setenv=PYTHONWARNINGS=ignore',
@@ -414,7 +603,7 @@
           '--property=ProtectSystem=strict',
           '--property=ProtectHome=true',
           '--property=ReadWritePaths=' ~ hermes_agent_home,
-          '--property=BindReadOnlyPaths=' ~ piserv_hermes_delegation_mcp_config_path ~ ':' ~ hermes_agent_home ~ '/config.yaml',
+          '--property=UnsetEnvironment=HERMES_TUI_GATEWAY_URL',
           '--property=BindReadOnlyPaths=/etc/hermes-agent/policies/smart-home-AGENTS.md:' ~ hermes_agent_home ~ '/workspace/AGENTS.md',
           '--property=ProtectKernelTunables=true',
           '--property=ProtectKernelModules=true',
@@ -425,7 +614,10 @@
           '--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6',
           '--property=UMask=0077',
           '--',
-          hermes_agent_binary_path,
+          piserv_hermes_delegation_mcp_python_path,
+          '-B',
+          '-m',
+          'hermes_cli.main',
           'tools',
           'list',
           '--platform',

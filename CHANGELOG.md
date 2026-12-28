@@ -84,9 +84,18 @@ Planned minor release: 0.7.0 (provisional).
   skills, terminal, todo, and configured Home Assistant MCP tools rather than
   stateless MCP callbacks. A delegation-only config bypasses non-interactive
   approval staging without changing dashboard or conversations policy.
-- Kept the existing `hermes-piserv` messaging bridge bound to
-  `hermes mcp serve`; delegation uses a separately named client entry without
-  adding a network listener, shell access, general sudo, or credential output.
+- Run delegated turns through a separate persistent Hermes named profile and
+  gateway, with root-managed config and provider credentials, one shared root
+  OAuth authority, cross-process turn serialization, per-turn gateway cleanup,
+  and a separate inference audit.
+- Keep the infrastructure-only profile out of the ordinary host gateway and
+  integrated WebUI picker with exact native standalone and visibility controls.
+- Launch the delegated turn through the role-resolved Python environment and
+  `hermes_cli.main`, avoiding profile-dependent package-manager discovery.
+- Kept the existing `hermes-piserv` messaging bridge bound to the installed
+  `hermes mcp-serve` plugin command; delegation uses a separate client entry
+  without adding a network listener, shell access, general sudo, or credential
+  output.
 - Isolated the Home Assistant token in a root-supervised, fixed-target broker
   for each delegation turn. Cancellation waits for broker cleanup, and the
   sandbox retains `NoNewPrivileges`, `MemoryMax`, and `LimitAS`.

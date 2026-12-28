@@ -10,7 +10,7 @@ piserv_hermes_agent_dashboard_host: 127.0.0.1
 piserv_hermes_agent_dashboard_manage_basic_auth: false
 piserv_hermes_agent_dashboard_basic_auth_username: ""
 
-# Enable a dedicated SSH account that can only start `hermes mcp serve` through
+# Enable a dedicated SSH account that can only start `hermes mcp-serve` through
 # an sshd-enforced forced command. It is enabled by default and the account
 # never receives a password.
 piserv_hermes_mcp_ssh_manage: true
@@ -74,8 +74,14 @@ piserv_hermes_delegation_mcp_terminate_grace_seconds: 5
 piserv_hermes_delegation_mcp_max_prompt_bytes: 32768
 piserv_hermes_delegation_mcp_max_output_bytes: 1048576
 piserv_hermes_delegation_mcp_max_turns: 50
+piserv_hermes_delegation_mcp_managed_dir: >-
+  /usr/local/lib/hermes-agent/delegation
 piserv_hermes_delegation_mcp_config_path: >-
-  /usr/local/lib/hermes-agent/.hermes-delegation-config.yaml
+  {{ piserv_hermes_delegation_mcp_managed_dir }}/config.yaml
+piserv_hermes_delegation_mcp_environment_path: >-
+  {{ piserv_hermes_delegation_mcp_managed_dir }}/.env
+piserv_hermes_delegation_mcp_home: >-
+  {{ hermes_agent_home }}/profiles/delegation
 piserv_hermes_delegation_mcp_native_toolsets:
   - delegation
   - file

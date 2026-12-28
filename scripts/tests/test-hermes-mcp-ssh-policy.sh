@@ -12,8 +12,11 @@ keys_template="${repository_root}/ansible/playbooks/templates/hermes-mcp-ssh-aut
 state_template="${repository_root}/ansible/playbooks/templates/hermes-mcp-ssh-state.json.j2"
 delegation_adapter_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-mcp.py.j2"
 delegation_adapter_task_file="${repository_root}/ansible/tasks/hermes-delegation-mcp-adapter.yml"
+delegation_profile_task_file="${repository_root}/ansible/tasks/hermes-delegation-mcp-profile.yml"
 delegation_adapter_validate_file="${repository_root}/ansible/tasks/hermes-delegation-mcp-validate.yml"
 delegation_config_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-config.yaml.j2"
+delegation_profile_config="${repository_root}/ansible/playbooks/files/hermes-delegation-profile-config.yaml"
+delegation_profile_metadata="${repository_root}/ansible/playbooks/files/hermes-delegation-profile-metadata.yaml"
 delegation_wrapper_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-mcp-ssh-wrapper.sh.j2"
 delegation_broker_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-home-assistant-mcp-broker.py.j2"
 delegation_broker_wrapper_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-home-assistant-mcp-broker-wrapper.sh.j2"
@@ -24,6 +27,7 @@ runbook="${repository_root}/docs/runbooks/hermes-mcp-ssh.md"
 delegation_runbook="${repository_root}/docs/runbooks/hermes-delegation-mcp-ssh.md"
 variables_example="${repository_root}/ansible/vars/hermes-agent.yml.example"
 group_variables="${repository_root}/ansible/group_vars/piserv.yml"
+mcp_compatibility_probe="${repository_root}/ansible/roles/hermes_agent/files/probe-mcp.py"
 
 require_text() {
   local expected=$1
@@ -640,7 +644,8 @@ require_text 'EnvironmentFile={{ hermes_agent_home_assistant_mcp_token_env_file 
   "${wrapper_template}"
 require_text 'WorkingDirectory={{ (hermes_agent_home ~ '\''/workspace'\'') | quote }}' \
   "${wrapper_template}"
-require_text '{{ hermes_agent_binary_path | quote }} mcp serve' "${wrapper_template}"
+require_text '{{ hermes_agent_binary_path | quote }} mcp-serve' "${wrapper_template}"
+require_text 'args=["mcp-serve"]' "${mcp_compatibility_probe}"
 require_text 'NOPASSWD: {{ piserv_hermes_mcp_ssh_wrapper_path }} ""' \
   "${sudoers_template}"
 require_text 'Defaults:{{ piserv_hermes_mcp_ssh_user }} !use_pty' \
@@ -909,6 +914,9 @@ fi
 
 require_text 'piserv_hermes_delegation_mcp_ssh_state_path:' "${group_variables}"
 require_text '.codex-hermes-delegation-mcp-state.json' "${group_variables}"
+require_text 'piserv_hermes_delegation_mcp_managed_dir:' "${group_variables}"
+require_text 'piserv_hermes_delegation_mcp_environment_path:' "${group_variables}"
+require_text 'piserv_hermes_delegation_mcp_home:' "${group_variables}"
 require_text 'piserv_hermes_delegation_mcp_ssh_trusted_preceding_match_configs:' \
   "${group_variables}"
 for toolset in delegation file memory session_search skills terminal todo; do
@@ -917,6 +925,23 @@ done
 require_text 'Configure restricted SSH access to Hermes delegation' "${playbook}"
 require_text 'piserv_hermes_mcp_ssh_trusted_preceding_match_configs:' "${playbook}"
 require_text 'if (piserv_hermes_mcp_ssh_manage | bool) else []' "${playbook}"
+if ! provenance_variable_count=$(rg --count \
+  '^[[:space:]]+hermes_agent_manage_inference_provenance: true$' \
+  "${playbook}"); then
+  provenance_variable_count=0
+fi
+if (( provenance_variable_count != 1 )); then
+  printf 'Inference provenance policy must have one play-scoped authority.\n' >&2
+  exit 1
+fi
+provenance_variable_line=$(rg -n \
+  '^[[:space:]]+hermes_agent_manage_inference_provenance: true$' \
+  "${playbook}" | cut -d: -f1)
+roles_line=$(rg -n '^[[:space:]]+roles:$' "${playbook}" | cut -d: -f1)
+if (( provenance_variable_line >= roles_line )); then
+  printf 'Delegation post-tasks must inherit the play-scoped provenance policy.\n' >&2
+  exit 1
+fi
 require_text 'piserv_hermes_delegation_mcp_native_toolsets' \
   "${delegation_adapter_template}"
 require_text 'piserv_hermes_delegation_mcp_integration_toolsets' \
@@ -932,6 +957,33 @@ require_text '"--toolsets"' "${delegation_adapter_template}"
 require_text '"--yolo"' "${delegation_adapter_template}"
 require_text 'subprocess.Popen(' "${delegation_adapter_template}"
 require_text 'start_new_session=True' "${delegation_adapter_template}"
+require_text 'DELEGATION_HOME =' "${delegation_adapter_template}"
+require_text 'DELEGATION_MANAGED_DIR =' "${delegation_adapter_template}"
+require_text '".env", "auth.json"' \
+  "${delegation_adapter_template}"
+require_text 'PROFILE_CONTROL_FILES =' "${delegation_adapter_template}"
+require_text '"config.yaml"' "${delegation_adapter_template}"
+require_text 'profile.yaml' "${delegation_adapter_template}"
+require_text 'hermes-delegation-profile-config.yaml' \
+  "${delegation_adapter_template}"
+require_multiline_text 'gateway:
+  standalone: true' "${delegation_profile_config}"
+require_text 'visible: false' "${delegation_profile_metadata}"
+if rg --quiet -- 'piserv_hermes_delegation_mcp_profile_(config|metadata)_content' \
+  "${group_variables}" "${variables_example}"; then
+  printf 'Delegation profile controls must not be inventory inputs.\n' >&2
+  exit 1
+fi
+require_text 'HERMES_COMMAND = (sys.executable, "-B", "-m", "hermes_cli.main")' \
+  "${delegation_adapter_template}"
+require_text 'fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)' \
+  "${delegation_adapter_template}"
+require_text 'child_env.pop("HERMES_TUI_GATEWAY_URL", None)' \
+  "${delegation_adapter_template}"
+require_text 'child_env["HERMES_HOME"] = DELEGATION_HOME' \
+  "${delegation_adapter_template}"
+require_text 'child_env["HERMES_MANAGED_DIR"] = DELEGATION_MANAGED_DIR' \
+  "${delegation_adapter_template}"
 if rg --fixed-strings --quiet -- 'shell=True' "${delegation_adapter_template}"; then
   printf 'Hermes delegation must never interpolate prompts through a shell.\n' >&2
   exit 1
@@ -941,6 +993,12 @@ require_text 'exec /usr/bin/systemd-run --quiet --wait --pipe --collect --servic
 require_text '--property=NoNewPrivileges=true' "${delegation_wrapper_template}"
 require_text '--property=ProtectSystem=strict' "${delegation_wrapper_template}"
 require_text 'BindReadOnlyPaths=' "${delegation_wrapper_template}"
+require_text 'piserv_hermes_delegation_mcp_managed_dir' \
+  "${delegation_wrapper_template}"
+require_text 'piserv_hermes_delegation_mcp_home' \
+  "${delegation_wrapper_template}"
+require_text 'UnsetEnvironment=HERMES_TUI_GATEWAY_URL' \
+  "${delegation_wrapper_template}"
 require_text 'MemoryMax={{ piserv_hermes_delegation_mcp_memory_max_bytes }}' \
   "${delegation_wrapper_template}"
 require_text 'LimitAS={{ piserv_hermes_delegation_mcp_limit_as_bytes }}' \
@@ -955,12 +1013,17 @@ if rg --fixed-strings --quiet \
   printf 'Delegated Hermes must not inherit the Home Assistant bearer token.\n' >&2
   exit 1
 fi
-require_text 'piserv_hermes_delegation_mcp_config_path' \
-  "${delegation_wrapper_template}"
+if rg --quiet -- 'piserv_hermes_delegation_mcp_(config|environment)_path' \
+  "${delegation_wrapper_template}"; then
+  printf 'Delegation must use the upstream managed scope, not bind into its writable home.\n' >&2
+  exit 1
+fi
 require_text "'memory': {'write_approval': false}" "${delegation_config_template}"
 require_text "'skills': {'write_approval': false}" "${delegation_config_template}"
 require_text "['env', 'headers', 'url']" "${delegation_config_template}"
 require_text "['dashboard', 'mcp_servers']" "${delegation_config_template}"
+require_text "'HERMES_DELEGATION_BROKER_SOCKET':" \
+  "${delegation_config_template}"
 require_text "difference(piserv_hermes_delegation_mcp_native_toolsets) | sort" \
   "${delegation_config_template}"
 require_text 'available_native_toolsets' "${delegation_config_template}"
@@ -990,6 +1053,34 @@ if rg --fixed-strings --quiet -- 'piserv_hermes_delegation_mcp_python_path' \
 fi
 require_text 'become_user: "{{ hermes_agent_user }}"' \
   "${delegation_adapter_task_file}"
+require_text 'Install the isolated Hermes delegation provider environment' \
+  "${delegation_adapter_task_file}"
+require_text 'Create the Hermes delegation managed scope' \
+  "${delegation_adapter_task_file}"
+require_text 'Authenticate and prepare the persistent Hermes delegation profile' \
+  "${delegation_adapter_task_file}"
+require_text 'Install delegation inference provenance plugin files' \
+  "${delegation_adapter_task_file}"
+require_text 'hermes-delegation-mcp-profile.yml' \
+  "${delegation_adapter_task_file}"
+require_text 'follow: false' "${delegation_profile_task_file}"
+require_text 'not item.stat.islnk' "${delegation_profile_task_file}"
+require_text 'Create persistent Hermes delegation profile directories as the service identity' \
+  "${delegation_profile_task_file}"
+require_text 'become_user: "{{ hermes_agent_user }}"' \
+  "${delegation_profile_task_file}"
+require_text 'Authenticate the persistent Hermes delegation profile control files' \
+  "${delegation_profile_task_file}"
+require_text 'Publish persistent Hermes delegation profile control files as the service identity' \
+  "${delegation_profile_task_file}"
+require_text '{{ hermes_agent_home }}/profiles' \
+  "${delegation_adapter_task_file}"
+require_text "match('^07[0145][0145]$')" \
+  "${delegation_profile_task_file}"
+require_text 'Create an absent shared Hermes profiles parent privately' \
+  "${delegation_profile_task_file}"
+require_text "hermes_agent_home ~ '/profiles/delegation'" \
+  "${delegation_adapter_validate_file}"
 require_text 'ansible.builtin.include_role:' "${delegation_adapter_task_file}"
 require_text 'tasks_from: validate-tool-catalog-result.yml' \
   "${delegation_adapter_task_file}"

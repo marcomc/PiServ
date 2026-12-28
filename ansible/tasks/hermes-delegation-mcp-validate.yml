@@ -13,8 +13,17 @@
         hermes_agent_home_assistant_mcp_token_env_file ==
         hermes_agent_home ~ '/home-assistant-mcp.env'
       - >-
-        piserv_hermes_delegation_mcp_config_path is match(
-        '^/usr/local/lib/hermes-agent/\.hermes-delegation-config\.yaml$')
+        piserv_hermes_delegation_mcp_managed_dir ==
+        '/usr/local/lib/hermes-agent/delegation'
+      - >-
+        piserv_hermes_delegation_mcp_config_path ==
+        piserv_hermes_delegation_mcp_managed_dir ~ '/config.yaml'
+      - >-
+        piserv_hermes_delegation_mcp_environment_path ==
+        piserv_hermes_delegation_mcp_managed_dir ~ '/.env'
+      - >-
+        piserv_hermes_delegation_mcp_home ==
+        hermes_agent_home ~ '/profiles/delegation'
       - >-
         piserv_hermes_delegation_mcp_broker_path is match(
         '^/usr/local/libexec/hermes-agent/[a-z0-9_-]+\.py$')
@@ -38,6 +47,7 @@
       - >-
         [piserv_hermes_delegation_mcp_adapter_path,
          piserv_hermes_delegation_mcp_config_path,
+         piserv_hermes_delegation_mcp_environment_path,
          piserv_hermes_delegation_mcp_broker_path,
          piserv_hermes_delegation_mcp_broker_client_path,
          (piserv_hermes_delegation_mcp_broker_path | regex_replace('\.py$', '-supervisor.py')),
@@ -52,7 +62,7 @@
          piserv_hermes_delegation_mcp_ssh_wrapper_path,
          piserv_hermes_delegation_mcp_ssh_sudoers_path,
          piserv_hermes_delegation_mcp_ssh_sshd_config_path,
-         piserv_hermes_delegation_mcp_ssh_state_path] | unique | length == 17
+         piserv_hermes_delegation_mcp_ssh_state_path] | unique | length == 18
       - piserv_hermes_delegation_mcp_timeout_seconds is integer
       - piserv_hermes_delegation_mcp_timeout_seconds >= 30
       - piserv_hermes_delegation_mcp_timeout_seconds <= 1800

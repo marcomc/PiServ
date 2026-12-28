@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import fcntl
 import importlib.util
 import json
+import os
+import stat
 import sys
 import tempfile
 import textwrap
@@ -15,6 +18,7 @@ import time
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ADAPTER_PATH = ""
 
@@ -85,6 +89,7 @@ class AdapterTests(unittest.TestCase):
                 """\
                 #!/usr/bin/env python3
                 import json
+                import os
                 import pathlib
                 import subprocess
                 import sys
@@ -127,15 +132,28 @@ class AdapterTests(unittest.TestCase):
                 if prompt == "flood":
                     print("x" * 100000)
                     raise SystemExit(0)
-                print(json.dumps(sys.argv[1:]))
+                print(json.dumps({
+                    "arguments": sys.argv[1:],
+                    "gateway_url": os.environ.get("HERMES_TUI_GATEWAY_URL"),
+                    "hermes_home": os.environ.get("HERMES_HOME"),
+                    "managed_dir": os.environ.get("HERMES_MANAGED_DIR"),
+                }))
                 """
             ),
             encoding="utf-8",
         )
         cls.fake_hermes.chmod(0o755)
         cls.adapter = load_adapter(Path(ADAPTER_PATH))
+        cls.delegation_home = temporary_path / "delegation-home"
+        cls.delegation_home.mkdir(mode=0o700)
+        cls.adapter.DELEGATION_HOME = str(cls.delegation_home.resolve())
+        for name, content in cls.adapter.PROFILE_CONTROL_FILES.items():
+            path = cls.delegation_home / name
+            path.write_bytes(content)
+            path.chmod(0o600)
+        cls.adapter.DELEGATION_MANAGED_DIR = str(temporary_path / "managed")
         cls.adapter._broker_turn = lambda: contextlib.nullcontext(None)
-        cls.adapter.HERMES_BINARY = str(cls.fake_hermes)
+        cls.adapter.HERMES_COMMAND = (str(cls.fake_hermes),)
         cls.adapter.MAX_PROMPT_BYTES = 4096
         cls.adapter.MAX_OUTPUT_BYTES = 1024
         cls.adapter.TIMEOUT_SECONDS = 2.0
@@ -148,14 +166,18 @@ class AdapterTests(unittest.TestCase):
 
     def test_prompt_is_one_literal_argv_value(self) -> None:
         prompt = f"literal $(touch {self.side_effect_path}) ; $HOME"
-        arguments = json.loads(self.adapter._run_hermes(prompt))
+        with patch.dict(
+            os.environ,
+            {"HERMES_TUI_GATEWAY_URL": "ws://ordinary-gateway.invalid"},
+        ):
+            invocation = json.loads(self.adapter._run_hermes(prompt))
         self.assertEqual(
             self.adapter.TOOLSETS,
             "delegation,file,memory,session_search,skills,terminal,todo,"
             "home-assistant-assist",
         )
         self.assertEqual(
-            arguments,
+            invocation["arguments"],
             [
                 "chat",
                 "--query",
@@ -170,7 +192,21 @@ class AdapterTests(unittest.TestCase):
                 self.adapter.TOOLSETS,
             ],
         )
+        self.assertEqual(invocation["hermes_home"], str(self.delegation_home))
+        self.assertEqual(
+            invocation["managed_dir"], self.adapter.DELEGATION_MANAGED_DIR
+        )
+        self.assertIsNone(invocation["gateway_url"])
         self.assertFalse(self.side_effect_path.exists())
+
+    def test_profile_controls_are_fixed(self) -> None:
+        self.assertEqual(
+            self.adapter.PROFILE_CONTROL_FILES,
+            {
+                "config.yaml": b"gateway:\n  standalone: true\n",
+                "profile.yaml": b"visible: false\n",
+            },
+        )
 
     def test_empty_prompt_is_rejected(self) -> None:
         with self.assertRaisesRegex(ToolError, "non-empty"):
@@ -266,12 +302,68 @@ class AdapterTests(unittest.TestCase):
             self.adapter.TIMEOUT_SECONDS = original_timeout
 
     def test_concurrent_turn_is_rejected(self) -> None:
-        self.adapter._delegation_lock.acquire()
+        lock_path = self.delegation_home / ".piserv-turn.lock"
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             with self.assertRaisesRegex(ToolError, "already processing"):
                 self.adapter._run_hermes("busy")
         finally:
-            self.adapter._delegation_lock.release()
+            os.close(lock_fd)
+
+    def test_gateway_lock_cannot_alias_another_home(self) -> None:
+        gateway_lock = self.delegation_home / "gateway.lock"
+        gateway_lock.symlink_to(self.delegation_home.parent / "ordinary-gateway.lock")
+        try:
+            with self.assertRaisesRegex(ToolError, "gateway state"):
+                self.adapter._run_hermes("busy")
+        finally:
+            gateway_lock.unlink()
+
+    def test_local_profile_settings_are_rejected(self) -> None:
+        for name in (".env", "auth.json"):
+            path = self.delegation_home / name
+            path.write_text("unmanaged")
+            try:
+                with self.assertRaisesRegex(ToolError, "unmanaged settings"):
+                    self.adapter._run_hermes("busy")
+            finally:
+                path.unlink()
+
+    def test_profile_controls_must_match(self) -> None:
+        path = self.delegation_home / "config.yaml"
+        expected = path.read_bytes()
+        path.write_text("unmanaged")
+        try:
+            with self.assertRaisesRegex(ToolError, "profile controls"):
+                self.adapter._run_hermes("busy")
+        finally:
+            path.write_bytes(expected)
+            path.chmod(0o600)
+
+    def test_profile_control_fifo_is_rejected_without_blocking(self) -> None:
+        path = self.delegation_home / "config.yaml"
+        expected = path.read_bytes()
+        path.unlink()
+        os.mkfifo(path, 0o600)
+        try:
+            with self.assertRaisesRegex(ToolError, "profile controls"):
+                self.adapter._run_hermes("busy")
+        finally:
+            path.unlink()
+            path.write_bytes(expected)
+            path.chmod(0o600)
+
+    def test_existing_read_only_profiles_parent_mode_is_preserved(self) -> None:
+        profile_root = self.delegation_home.parent
+        original_mode = stat.S_IMODE(profile_root.stat().st_mode)
+        profile_root.chmod(0o755)
+        try:
+            invocation = json.loads(self.adapter._run_hermes("busy"))
+            self.assertEqual(invocation["hermes_home"], str(self.delegation_home.resolve()))
+            self.assertEqual(stat.S_IMODE(profile_root.stat().st_mode), 0o755)
+        finally:
+            profile_root.chmod(original_mode)
 
     def test_stdio_uses_the_supported_native_mcp_transport(self) -> None:
         asyncio.run(self.adapter.run_stdio())

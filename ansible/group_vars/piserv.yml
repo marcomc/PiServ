@@ -94,7 +94,7 @@ piserv_hermes_mcp_ssh_source_authorized_keys_path: >-
   /home/admin/.ssh/authorized_keys
 
 # A separate restricted principal exposes a bounded agent turn. The existing
-# messaging bridge remains permanently bound to `hermes mcp serve`.
+# messaging bridge remains permanently bound to `hermes mcp-serve`.
 piserv_hermes_agent_home_assistant_mcp_name: home-assistant-assist
 piserv_hermes_delegation_mcp_ssh_manage: true
 piserv_hermes_delegation_mcp_ssh_user: codex-hermes-delegate
@@ -121,8 +121,14 @@ piserv_hermes_delegation_mcp_ssh_source_authorized_keys_path: >-
   /home/admin/.ssh/authorized_keys
 piserv_hermes_delegation_mcp_adapter_path: >-
   /usr/local/libexec/hermes-agent/hermes-delegation-mcp.py
+piserv_hermes_delegation_mcp_managed_dir: >-
+  /usr/local/lib/hermes-agent/delegation
 piserv_hermes_delegation_mcp_config_path: >-
-  /usr/local/lib/hermes-agent/.hermes-delegation-config.yaml
+  {{ piserv_hermes_delegation_mcp_managed_dir }}/config.yaml
+piserv_hermes_delegation_mcp_environment_path: >-
+  {{ piserv_hermes_delegation_mcp_managed_dir }}/.env
+piserv_hermes_delegation_mcp_home: >-
+  /var/lib/hermes-agent/profiles/delegation
 piserv_hermes_delegation_mcp_python_path: >-
   {{ hermes_agent_runtime_venv }}/bin/python
 piserv_hermes_delegation_mcp_timeout_seconds: 300

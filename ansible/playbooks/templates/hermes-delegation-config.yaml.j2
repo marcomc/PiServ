@@ -19,7 +19,11 @@
       '-I',
       '-B',
       piserv_hermes_delegation_mcp_broker_client_path
-    ]
+    ],
+    'env': {
+      'HERMES_DELEGATION_BROKER_SOCKET':
+        '${HERMES_DELEGATION_BROKER_SOCKET}'
+    }
   }, recursive=true) %}
 {% set ignored = delegation_brokered_mcp_servers.update({
   integration_name: sanitized_integration

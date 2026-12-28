@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import errno
+import fcntl
 import json
 import os
 import socket
@@ -16,7 +18,13 @@ import time
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-HERMES_BINARY = {{ hermes_agent_binary_path | to_json }}
+HERMES_COMMAND = (sys.executable, "-B", "-m", "hermes_cli.main")
+DELEGATION_HOME = {{ piserv_hermes_delegation_mcp_home | to_json }}
+DELEGATION_MANAGED_DIR = {{ piserv_hermes_delegation_mcp_managed_dir | to_json }}
+PROFILE_CONTROL_FILES = {
+    "config.yaml": {{ lookup('ansible.builtin.file', playbook_dir ~ '/../playbooks/files/hermes-delegation-profile-config.yaml', rstrip=false) | to_json }}.encode("utf-8"),
+    "profile.yaml": {{ lookup('ansible.builtin.file', playbook_dir ~ '/../playbooks/files/hermes-delegation-profile-metadata.yaml', rstrip=false) | to_json }}.encode("utf-8"),
+}
 MAX_TURNS = {{ piserv_hermes_delegation_mcp_max_turns | int }}
 TIMEOUT_SECONDS = {{ piserv_hermes_delegation_mcp_timeout_seconds | int }}
 TERMINATE_GRACE_SECONDS = {{ piserv_hermes_delegation_mcp_terminate_grace_seconds | int }}
@@ -24,8 +32,6 @@ MAX_PROMPT_BYTES = {{ piserv_hermes_delegation_mcp_max_prompt_bytes | int }}
 MAX_OUTPUT_BYTES = {{ piserv_hermes_delegation_mcp_max_output_bytes | int }}
 TOOLSETS = {{ (piserv_hermes_delegation_mcp_native_toolsets + piserv_hermes_delegation_mcp_integration_toolsets) | join(',') | to_json }}
 POLL_SECONDS = 0.1
-
-_delegation_lock = threading.Lock()
 
 # A separate Linux subreaper owns each turn. Descendants that create a new
 # session are adopted here when their parents exit, including double forks.
@@ -117,6 +123,100 @@ def _read_bounded(file_object, limit: int) -> bytes:
     return file_object.read(limit + 1)
 
 
+def _require_profile_control(managed_name: str, expected_content: bytes) -> None:
+    """Authenticate one fixed profile control without following or blocking."""
+    managed_path = os.path.join(DELEGATION_HOME, managed_name)
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    try:
+        managed_fd = os.open(managed_path, flags)
+        with os.fdopen(managed_fd, "rb") as managed_file:
+            managed_info = os.fstat(managed_fd)
+            if (
+                not stat.S_ISREG(managed_info.st_mode)
+                or managed_info.st_uid != os.geteuid()
+                or stat.S_IMODE(managed_info.st_mode) != 0o600
+                or managed_info.st_nlink != 1
+                or managed_info.st_size != len(expected_content)
+            ):
+                raise ToolError("Hermes delegation profile controls are unavailable")
+            managed_content = managed_file.read(len(expected_content) + 1)
+    except OSError as error:
+        raise ToolError("Hermes delegation profile controls are unavailable") from error
+    if managed_content != expected_content:
+        raise ToolError("Hermes delegation profile controls are unavailable")
+
+
+@contextlib.contextmanager
+def _delegation_home_turn():
+    """Own the dedicated Hermes gateway home for exactly one turn."""
+    profile_root = os.path.dirname(DELEGATION_HOME)
+    if (
+        os.path.realpath(DELEGATION_HOME) != os.path.abspath(DELEGATION_HOME)
+        or os.path.realpath(profile_root) != os.path.abspath(profile_root)
+    ):
+        raise ToolError("Hermes delegation home is unavailable")
+    profile_root_info = os.lstat(profile_root)
+    home_info = os.lstat(DELEGATION_HOME)
+    if (
+        not stat.S_ISDIR(profile_root_info.st_mode)
+        or profile_root_info.st_uid != os.geteuid()
+        or stat.S_IMODE(profile_root_info.st_mode) & 0o700 != 0o700
+        or stat.S_IMODE(profile_root_info.st_mode) & 0o022
+        or not stat.S_ISDIR(home_info.st_mode)
+        or home_info.st_uid != os.geteuid()
+        or stat.S_IMODE(home_info.st_mode) != 0o700
+    ):
+        raise ToolError("Hermes delegation home is unavailable")
+    for managed_name, expected_content in PROFILE_CONTROL_FILES.items():
+        _require_profile_control(managed_name, expected_content)
+    for unmanaged_name in (".env", "auth.json"):
+        try:
+            os.lstat(os.path.join(DELEGATION_HOME, unmanaged_name))
+        except FileNotFoundError:
+            continue
+        raise ToolError("Hermes delegation profile contains unmanaged settings")
+    gateway_lock = os.path.join(DELEGATION_HOME, "gateway.lock")
+    try:
+        gateway_info = os.lstat(gateway_lock)
+    except FileNotFoundError:
+        pass
+    else:
+        if (
+            not stat.S_ISREG(gateway_info.st_mode)
+            or gateway_info.st_uid != os.geteuid()
+            or gateway_info.st_nlink != 1
+        ):
+            raise ToolError("Hermes delegation gateway state is unavailable")
+    lock_path = os.path.join(DELEGATION_HOME, ".piserv-turn.lock")
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    try:
+        lock_fd = os.open(lock_path, flags, 0o600)
+    except OSError as error:
+        raise ToolError("Hermes delegation lock is unavailable") from error
+    try:
+        lock_info = os.fstat(lock_fd)
+        if (
+            not stat.S_ISREG(lock_info.st_mode)
+            or lock_info.st_uid != os.geteuid()
+            or stat.S_IMODE(lock_info.st_mode) != 0o600
+            or lock_info.st_nlink != 1
+        ):
+            raise ToolError("Hermes delegation lock is unavailable")
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            if error.errno in (errno.EACCES, errno.EAGAIN):
+                raise ToolError(
+                    "Hermes delegation is already processing another task"
+                ) from error
+            raise ToolError("Hermes delegation lock is unavailable") from error
+        yield
+    finally:
+        os.close(lock_fd)
+
+
 @contextlib.contextmanager
 def _broker_turn():
     """Acquire a broker for this turn and wait for its stop acknowledgement."""
@@ -154,15 +254,21 @@ def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
         raise ToolError("prompt must be a non-empty string")
     if len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES:
         raise ToolError(f"prompt exceeds the {MAX_PROMPT_BYTES}-byte limit")
-    if not _delegation_lock.acquire(blocking=False):
-        raise ToolError("Hermes delegation is already processing another task")
-
     try:
-        with _broker_turn() as broker_socket, tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file, tempfile.TemporaryFile() as completion:
+        with (
+            _delegation_home_turn(),
+            _broker_turn() as broker_socket,
+            tempfile.TemporaryFile() as stdout_file,
+            tempfile.TemporaryFile() as stderr_file,
+            tempfile.TemporaryFile() as completion,
+        ):
             if cancelled is not None and cancelled.is_set():
                 raise ToolError("Hermes delegation cancelled")
             child_env = os.environ.copy()
             child_env.pop("HERMES_DELEGATION_CONTROL_SOCKET", None)
+            child_env.pop("HERMES_TUI_GATEWAY_URL", None)
+            child_env["HERMES_HOME"] = DELEGATION_HOME
+            child_env["HERMES_MANAGED_DIR"] = DELEGATION_MANAGED_DIR
             if broker_socket:
                 child_env["HERMES_DELEGATION_BROKER_SOCKET"] = broker_socket
             process = subprocess.Popen(
@@ -172,7 +278,7 @@ def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
                     TURN_WORKER,
                     str(completion.fileno()),
                     str(TERMINATE_GRACE_SECONDS),
-                    HERMES_BINARY,
+                    *HERMES_COMMAND,
                     "chat",
                     "--query",
                     prompt,
@@ -231,8 +337,6 @@ def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
         return result
     except OSError as error:
         raise ToolError("Hermes delegation could not start") from error
-    finally:
-        _delegation_lock.release()
 
 
 mcp = MCPServer(

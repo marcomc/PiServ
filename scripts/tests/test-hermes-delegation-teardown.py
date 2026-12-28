@@ -34,8 +34,16 @@ class TeardownTests(unittest.TestCase):
         ssh_directory.mkdir()
         main_ssh = root / "sshd_config"
         main_ssh.write_text("Include /etc/ssh/sshd_config.d/*.conf\n")
+        managed_dir = root / "managed"
+        managed_dir.mkdir(mode=0o750)
+        os.chown(managed_dir, 0, 1001)
+        delegation_home = root / "delegation-home"
+        delegation_home.mkdir(mode=0o700)
+        retained = delegation_home / "retained-state"
+        retained.write_text("fixture")
         self.paths = {
             "ROOT": root, "HOME": home, "KEYS": keys, "USER": "codex-hermes-delegate",
+            "MANAGED_DIR": managed_dir, "DELEGATION_HOME": delegation_home,
             "LEGACY_SUDOERS": root / "legacy-sudoers",
             "STATE": root / "state", "WRAPPER": root / "wrapper",
             "SUDOERS": root / "sudoers", "SSH": ssh_directory / "61-delegate.conf",
@@ -63,11 +71,22 @@ class TeardownTests(unittest.TestCase):
             f"{self.paths['USER']} ALL=(root) NOPASSWD: {self.paths['WRAPPER']} \"\""
         )
         self.paths["SUDOERS"].chmod(0o440)
+        managed_config = managed_dir / "config.yaml"
+        managed_config.write_text("# Managed by Ansible. Hermes delegation configuration")
+        managed_config.chmod(0o640)
+        managed_environment = managed_dir / ".env"
+        managed_environment.write_text("OPENAI_API_KEY=fixture")
+        managed_environment.chmod(0o640)
+        for path in (managed_config, managed_environment):
+            os.chown(path, 0, 1001)
         self.paths["ARTIFACTS"] = {
             self.paths["WRAPPER"]: (0o755, b"# Managed by Ansible. This entry point"),
             self.paths["SSH"]: (0o644, b"# Managed by Ansible. Restrict this principal"),
             self.paths["SUDOERS"]: (0o440, b"NOPASSWD:"),
+            managed_config: (0o640, b"# Managed by Ansible. Hermes delegation configuration"),
+            managed_environment: (0o640, b""),
         }
+        self.paths["LEGACY_ARTIFACTS"] = {}
         self.addCleanup(patch.stopall)
         patch.multiple(module, **self.paths).start()
         patch.object(module.pwd, "getpwnam", return_value=types.SimpleNamespace(
@@ -99,6 +118,8 @@ class TeardownTests(unittest.TestCase):
         for path in (module.STATE, module.KEYS, module.WRAPPER, module.SSH,
                      module.SUDOERS, module.DENY):
             self.assertFalse(path.exists())
+        self.assertFalse(module.MANAGED_DIR.exists())
+        self.assertEqual((module.DELEGATION_HOME / "retained-state").read_text(), "fixture")
 
     def test_failed_deny_validation_preserves_artifacts(self):
         with patch("sys.argv", [str(SCRIPT), "--execute"]), self.assertRaisesRegex(RuntimeError, "deny is not effective"):

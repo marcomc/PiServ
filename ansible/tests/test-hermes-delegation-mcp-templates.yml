@@ -32,8 +32,18 @@
       /var/lib/hermes-agent/installs/0123456789abcdef/environments/0123456789abcdef0123456789abcdef/venv/bin/python
     piserv_hermes_delegation_mcp_adapter_path: >-
       /usr/local/libexec/hermes-agent/hermes-delegation-mcp.py
+    piserv_hermes_delegation_mcp_managed_dir: >-
+      /usr/local/lib/hermes-agent/delegation
     piserv_hermes_delegation_mcp_config_path: >-
-      /usr/local/lib/hermes-agent/.hermes-delegation-config.yaml
+      {{ piserv_hermes_delegation_mcp_managed_dir }}/config.yaml
+    piserv_hermes_delegation_mcp_environment_path: >-
+      {{ piserv_hermes_delegation_mcp_managed_dir }}/.env
+    piserv_hermes_delegation_mcp_home: /var/lib/hermes-agent/profiles/delegation
+    piserv_hermes_delegation_mcp_profile_config_content: |
+      gateway:
+        standalone: false
+    piserv_hermes_delegation_mcp_profile_metadata_content: |
+      visible: true
     piserv_hermes_delegation_mcp_timeout_seconds: 300
     piserv_hermes_delegation_mcp_terminate_grace_seconds: 5
     piserv_hermes_delegation_mcp_max_prompt_bytes: 32768
@@ -219,6 +229,99 @@
       vars:
         piserv_hermes_agent_manage_home_assistant_mcp: false
 
+    - name: Render isolated delegation provider environments
+      ansible.builtin.template:
+        src: ../playbooks/templates/hermes-delegation.env.j2
+        dest: >-
+          {{ hermes_delegation_mcp_template_test_directory.path }}/{{ item.name }}
+        mode: "0600"
+      vars:
+        piserv_hermes_delegation_mcp_provider_environment_lines: >-
+          {{ item.lines }}
+      loop:
+        - name: provider.env
+          lines:
+            - OPENAI_API_KEY=fixture-provider-key
+        - name: provider-empty.env
+          lines: []
+
+    - name: Read isolated delegation provider environments
+      ansible.builtin.slurp:
+        src: >-
+          {{ hermes_delegation_mcp_template_test_directory.path }}/{{ item }}
+      loop:
+        - provider.env
+        - provider-empty.env
+      register: hermes_delegation_mcp_rendered_provider_environments
+
+    - name: Require exact delegation provider environment bytes
+      ansible.builtin.assert:
+        that:
+          - >-
+            hermes_delegation_mcp_rendered_provider_environments.results[0].content ==
+            'T1BFTkFJX0FQSV9LRVk9Zml4dHVyZS1wcm92aWRlci1rZXkK'
+          - >-
+            hermes_delegation_mcp_rendered_provider_environments.results[1].content == ''
+
+    - name: Create a directory targeted by an unsafe delegation profile link
+      ansible.builtin.file:
+        path: >-
+          {{ hermes_delegation_mcp_template_test_directory.path }}/profile-target
+        state: directory
+        mode: "0700"
+
+    - name: Create an existing native Hermes profiles parent
+      ansible.builtin.file:
+        path: >-
+          {{ hermes_delegation_mcp_template_test_directory.path }}/profiles
+        state: directory
+        mode: "0755"
+
+    - name: Create an unsafe delegation profile link
+      ansible.builtin.file:
+        src: >-
+          {{ hermes_delegation_mcp_template_test_directory.path }}/profile-target
+        dest: >-
+          {{ hermes_delegation_mcp_template_test_directory.path }}/profile-link
+        state: link
+
+    - name: Reject a linked delegation profile directory before mutation
+      block:
+        - name: Exercise delegation profile directory authentication
+          ansible.builtin.include_tasks: >-
+            ../tasks/hermes-delegation-mcp-profile.yml
+          vars:
+            piserv_hermes_delegation_mcp_profile_directories:
+              - >-
+                {{ hermes_delegation_mcp_template_test_directory.path }}/profile-link
+            piserv_hermes_delegation_mcp_profile_parent: >-
+              {{ hermes_delegation_mcp_template_test_directory.path }}/profiles
+            hermes_agent_user: "{{ lookup('env', 'USER') }}"
+            hermes_agent_group: "{{ lookup('pipe', 'id -gn') }}"
+
+        - name: Fail when linked delegation profile authentication succeeds
+          ansible.builtin.fail:
+            msg: Linked delegation profile authentication unexpectedly succeeded.
+      rescue:
+        - name: Require rejection in the delegation profile authentication task
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Authenticate the persistent Hermes delegation profile directories'
+
+    - name: Inspect the existing native Hermes profiles parent after rejection
+      ansible.builtin.stat:
+        path: >-
+          {{ hermes_delegation_mcp_template_test_directory.path }}/profiles
+        follow: false
+      register: hermes_delegation_mcp_existing_profile_parent
+
+    - name: Require preservation of the existing native profiles parent mode
+      ansible.builtin.assert:
+        that:
+          - hermes_delegation_mcp_existing_profile_parent.stat.mode == '0755'
+
     - name: Validate the rendered delegation wrapper shell
       ansible.builtin.command:
         argv:
@@ -391,7 +494,16 @@
             'UnsetEnvironment=HASS_MCP_TOKEN'
             in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - >-
-            'BindReadOnlyPaths=/usr/local/lib/hermes-agent/.hermes-delegation-config.yaml:/var/lib/hermes-agent/config.yaml'
+            '--setenv=HERMES_HOME=/var/lib/hermes-agent/profiles/delegation'
+            in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
+          - >-
+            '--setenv=HERMES_MANAGED_DIR=/usr/local/lib/hermes-agent/delegation'
+            in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
+          - >-
+            '/usr/local/lib/hermes-agent/delegation/config.yaml:/var/lib/hermes-agent/profiles/delegation/config.yaml'
+            not in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
+          - >-
+            'UnsetEnvironment=HERMES_TUI_GATEWAY_URL'
             in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - >-
             'command="/usr/bin/sudo -n /usr/local/libexec/hermes-agent/codex-delegation-mcp-ssh",restrict'
@@ -427,7 +539,9 @@
           - >-
             hermes_delegation_mcp_config.mcp_servers['home-assistant-assist'].headers is not defined
           - >-
-            hermes_delegation_mcp_config.mcp_servers['home-assistant-assist'].env is not defined
+            hermes_delegation_mcp_config.mcp_servers['home-assistant-assist'].env ==
+            {'HERMES_DELEGATION_BROKER_SOCKET':
+            '${HERMES_DELEGATION_BROKER_SOCKET}'}
           - >-
             'RuntimeMaxSec=' in (hermes_delegation_mcp_rendered_templates.results[5].content | b64decode)
           - >-
@@ -450,6 +564,15 @@
           - >-
             'InaccessiblePaths=/var/lib/hermes-agent/home-assistant-mcp.env'
             not in (hermes_delegation_mcp_rendered_templates.results[8].content | b64decode)
+          - >-
+            '--setenv=HERMES_HOME=/var/lib/hermes-agent/profiles/delegation'
+            in (hermes_delegation_mcp_rendered_templates.results[8].content | b64decode)
+          - >-
+            '--setenv=HERMES_MANAGED_DIR=/usr/local/lib/hermes-agent/delegation'
+            in (hermes_delegation_mcp_rendered_templates.results[8].content | b64decode)
+          - >-
+            'UnsetEnvironment=HERMES_TUI_GATEWAY_URL'
+            in (hermes_delegation_mcp_rendered_templates.results[8].content | b64decode)
           - >-
             'future_native' in
             hermes_delegation_mcp_base_only_rendered_config.agent.disabled_toolsets

@@ -40,7 +40,7 @@ class ProtocolTests(unittest.TestCase):
                 f"spec = importlib.util.spec_from_file_location('adapter', {str(ADAPTER)!r})\n"
                 "adapter = importlib.util.module_from_spec(spec)\n"
                 "spec.loader.exec_module(adapter)\n"
-                "adapter.HERMES_BINARY = os.environ['FIXTURE_HERMES']\n"
+                "adapter.HERMES_COMMAND = (os.environ['FIXTURE_HERMES'],)\n"
                 "@contextlib.contextmanager\n"
                 "def broker():\n"
                 " with open(os.environ['FIXTURE_ROOT'] + '/events', 'a') as f: f.write('start\\n')\n"

@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 
 ROOT = pathlib.Path("/usr/local/libexec/hermes-agent")
+MANAGED_DIR = pathlib.Path("/usr/local/lib/hermes-agent/delegation")
+DELEGATION_HOME = pathlib.Path("/var/lib/hermes-agent/profiles/delegation")
 STATE = ROOT / ".codex-hermes-delegation-mcp-state.json"
 HOME = pathlib.Path("/var/lib/codex-hermes-delegate")
 USER = "codex-hermes-delegate"
@@ -33,6 +35,12 @@ ARTIFACTS = {
         0o755, b"Supervise one fixed credential broker per delegation turn"
     ),
     ROOT / "hermes-home-assistant-mcp-broker": (0o755, b"# Managed by Ansible. Called only"),
+    MANAGED_DIR / "config.yaml": (
+        0o640, b"# Managed by Ansible. Hermes delegation configuration"
+    ),
+    MANAGED_DIR / ".env": (0o640, b""),
+}
+LEGACY_ARTIFACTS = {
     pathlib.Path("/usr/local/lib/hermes-agent/.hermes-delegation-config.yaml"): (
         0o640, b"# Managed by Ansible. Hermes delegation configuration"
     ),
@@ -151,6 +159,19 @@ def main():
         raise RuntimeError("unexpected authorized keys")
     for path, (mode, marker) in ARTIFACTS.items():
         authenticate(path, mode, marker, grp.getgrnam("hermes-agent").gr_gid if mode == 0o640 else 0)
+    hermes_group = grp.getgrnam("hermes-agent").gr_gid
+    managed_info = MANAGED_DIR.lstat()
+    if (not stat.S_ISDIR(managed_info.st_mode) or managed_info.st_uid != 0
+            or managed_info.st_gid != hermes_group
+            or stat.S_IMODE(managed_info.st_mode) != 0o750
+            or os.path.ismount(MANAGED_DIR)
+            or set(MANAGED_DIR.iterdir()) != {MANAGED_DIR / "config.yaml", MANAGED_DIR / ".env"}):
+        raise RuntimeError("unexpected delegation managed scope")
+    installed_legacy_artifacts = []
+    for path, (mode, marker) in LEGACY_ARTIFACTS.items():
+        if path.exists() or path.is_symlink():
+            authenticate(path, mode, marker, hermes_group)
+            installed_legacy_artifacts.append(path)
     authenticate_ssh_context()
     if f"Match User {USER}" not in SSH.read_text() or f"ForceCommand /usr/bin/sudo -n {WRAPPER}" not in SSH.read_text():
         raise RuntimeError("unexpected SSH policy")
@@ -213,6 +234,9 @@ def main():
         run("/usr/sbin/groupdel", USER)
     for path in ARTIFACTS:
         path.unlink()
+    MANAGED_DIR.rmdir()
+    for path in installed_legacy_artifacts:
+        path.unlink()
     if broker_sudoers.exists():
         broker_sudoers.unlink()
     run("/usr/sbin/sshd", "-t")
@@ -223,7 +247,7 @@ def main():
     run("/usr/sbin/sshd", "-t")
     run("/usr/bin/systemctl", "reload", "ssh")
     STATE.unlink()
-    print("Delegation endpoint removed")
+    print(f"Delegation endpoint removed; persistent state retained at {DELEGATION_HOME}")
 
 
 if __name__ == "__main__":

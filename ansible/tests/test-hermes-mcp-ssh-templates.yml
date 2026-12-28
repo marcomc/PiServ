@@ -136,7 +136,7 @@
             '--property=EnvironmentFile=/var/lib/hermes-agent/home-assistant-mcp.env'
             in (hermes_mcp_ssh_rendered_templates.results[0].content | b64decode)
           - >-
-            "'/usr/local/bin/hermes;echo mcp-wrapper-injected' mcp serve"
+            "'/usr/local/bin/hermes;echo mcp-wrapper-injected' mcp-serve"
             in (hermes_mcp_ssh_rendered_templates.results[0].content | b64decode)
           - >-
             'BindReadOnlyPaths=/etc/hermes-agent/config.yaml:/var/lib/hermes-agent/config.yaml'

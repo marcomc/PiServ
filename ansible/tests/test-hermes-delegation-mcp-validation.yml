@@ -10,8 +10,13 @@
     hermes_agent_binary_path: /usr/local/bin/hermes
     piserv_hermes_delegation_mcp_adapter_path: >-
       /usr/local/libexec/hermes-agent/hermes-delegation-mcp.py
+    piserv_hermes_delegation_mcp_managed_dir: >-
+      /usr/local/lib/hermes-agent/delegation
     piserv_hermes_delegation_mcp_config_path: >-
-      /usr/local/lib/hermes-agent/.hermes-delegation-config.yaml
+      {{ piserv_hermes_delegation_mcp_managed_dir }}/config.yaml
+    piserv_hermes_delegation_mcp_environment_path: >-
+      {{ piserv_hermes_delegation_mcp_managed_dir }}/.env
+    piserv_hermes_delegation_mcp_home: /var/lib/hermes-agent/profiles/delegation
     hermes_agent_runtime_venv: >-
       /var/lib/hermes-agent/installs/0123456789abcdef/environments/0123456789abcdef0123456789abcdef/venv
     piserv_hermes_delegation_mcp_python_path: >-
@@ -292,6 +297,24 @@
             msg: Delegation config must stay in the managed Hermes root.
       rescue:
         - name: Assert unsafe config path failed in the intended validation task
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require bounded Hermes delegation MCP adapter settings'
+
+    - name: Reject a delegation managed scope outside the fixed root
+      block:
+        - name: Validate unsafe Hermes delegation managed scope
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
+          vars:
+            piserv_hermes_delegation_mcp_managed_dir: /tmp/delegation
+
+        - name: Fail if an unsafe delegation managed scope was accepted
+          ansible.builtin.fail:
+            msg: Delegation policy must stay in the fixed root-owned scope.
+      rescue:
+        - name: Assert unsafe managed scope failed in the intended task
           ansible.builtin.assert:
             that:
               - >-

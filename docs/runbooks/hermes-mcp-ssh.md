@@ -4,7 +4,8 @@
 
 Expose the PiServ Hermes messaging MCP bridge only through an authenticated SSH
 stdio session from Codex. The server has no network listener: each Codex MCP
-session starts `hermes mcp serve` and it exits when the SSH connection closes.
+session starts the installed `hermes mcp-serve` plugin command and it exits
+when the SSH connection closes.
 
 This bridge lists and operates messaging conversations. It does not run Hermes
 as a delegated agent. Register the separate
@@ -22,7 +23,7 @@ codex-hermes-mcp on PiServ
   ▼
 root-owned wrapper and one-command sudoers rule
   ▼
-hermes-agent: hermes mcp serve
+hermes-agent: hermes mcp-serve
 ```
 
 `codex-hermes-mcp` is password-locked and has no shell capability. An

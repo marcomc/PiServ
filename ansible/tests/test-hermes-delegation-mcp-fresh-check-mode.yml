@@ -15,8 +15,13 @@
     hermes_agent_runtime_venv: /usr/local/lib/hermes-agent/venv
     piserv_hermes_delegation_mcp_python_path: >-
       /usr/local/lib/hermes-agent/venv/bin/python
+    piserv_hermes_delegation_mcp_managed_dir: >-
+      /usr/local/lib/hermes-agent/delegation
     piserv_hermes_delegation_mcp_config_path: >-
-      /usr/local/lib/hermes-agent/.hermes-delegation-config.yaml
+      {{ piserv_hermes_delegation_mcp_managed_dir }}/config.yaml
+    piserv_hermes_delegation_mcp_environment_path: >-
+      {{ piserv_hermes_delegation_mcp_managed_dir }}/.env
+    piserv_hermes_delegation_mcp_home: /var/lib/hermes-agent/profiles/delegation
     piserv_hermes_delegation_mcp_broker_path: >-
       /usr/local/libexec/hermes-agent/hermes-home-assistant-mcp-broker.py
     piserv_hermes_delegation_mcp_broker_client_path: >-
@@ -78,7 +83,10 @@
               piserv_hermes_delegation_mcp_broker_client_path,
               piserv_hermes_delegation_mcp_broker_sudoers_path,
               piserv_hermes_delegation_mcp_broker_wrapper_path,
-              piserv_hermes_delegation_mcp_config_path
+              piserv_hermes_delegation_mcp_config_path,
+              piserv_hermes_delegation_mcp_environment_path,
+              piserv_hermes_delegation_mcp_home,
+              piserv_hermes_delegation_mcp_managed_dir
             ] | sort
           - piserv_hermes_delegation_mcp_config_publication.skipped | default(false)
           - piserv_hermes_delegation_mcp_adapter_publication.skipped | default(false)
@@ -122,7 +130,10 @@
               piserv_hermes_delegation_mcp_broker_client_path,
               piserv_hermes_delegation_mcp_broker_sudoers_path,
               piserv_hermes_delegation_mcp_broker_wrapper_path,
-              piserv_hermes_delegation_mcp_config_path
+              piserv_hermes_delegation_mcp_config_path,
+              piserv_hermes_delegation_mcp_environment_path,
+              piserv_hermes_delegation_mcp_home,
+              piserv_hermes_delegation_mcp_managed_dir
             ] | sort
           - piserv_hermes_delegation_mcp_config_publication.skipped | default(false)
           - piserv_hermes_delegation_mcp_adapter_publication.skipped | default(false)

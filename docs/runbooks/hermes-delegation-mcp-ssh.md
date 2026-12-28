@@ -19,9 +19,12 @@ root-owned wrapper and one-command sudoers rule
   | transient systemd sandbox as hermes-agent (no HASS token)
   v
 hermes-agent: delegation MCP adapter
-  | argv, no shell
+  | isolated HERMES_HOME and root-managed policy
   v
-hermes chat --query PROMPT --quiet --source tool
+dedicated sessions-only gateway
+  | role-selected Python, argv, no shell
+  v
+hermes_cli.main chat --query PROMPT --quiet --source tool
   | private per-session Unix socket
   v
 root-supervised Home Assistant MCP broker
@@ -30,8 +33,14 @@ root-supervised Home Assistant MCP broker
 configured Home Assistant `/api/mcp` target
 ```
 
-Hermes uses `/var/lib/hermes-agent` for its configured provider, persistent
-state, memory, skills, and MCP integrations. The adapter does not filter Home
+Delegated turns use `/var/lib/hermes-agent/profiles/delegation` for their
+gateway lock, state database, sessions, memory, skills, logs, plugins, and
+inference audit. The named-profile layout retains Hermes's supported
+root-`auth.json` fallback, so configured OAuth fallback routes share the
+ordinary profile's single rotating credential authority without copying token
+material. The ordinary Hermes gateway continues to use
+`/var/lib/hermes-agent` and is never attached to or stopped by delegation. The
+adapter does not filter Home
 Assistant tools or add confirmations. Home Assistant's exposed entities and
 credentials remain the accepted read/write capability boundary. Acceptance
 tests use reads only unless an operator explicitly authorizes a write.
@@ -44,18 +53,30 @@ callbacks. The dashboard and `hermes-piserv` conversations bridge retain their
 separate managed policies. The delegated turn also receives the explicitly
 configured `home-assistant-assist` MCP toolset.
 
-The wrapper binds a delegation-only config over Hermes's runtime `config.yaml`.
-Ansible derives it from the authenticated managed config, preserves provider,
-state, and non-credential MCP settings, removes the seven required native
-toolsets from the global deny-list, disables memory and skill write staging,
-and omits dashboard credentials. It replaces the configured Home Assistant MCP
-server with an unprivileged socket client. The broker client, privileged
-supervisor, privileged broker, and root-side syntax checks use
+The wrapper sets `HERMES_MANAGED_DIR` to the root-controlled
+`/usr/local/lib/hermes-agent/delegation`. Ansible derives its `config.yaml`
+from the authenticated managed config, copies only the managed provider
+credential into its `.env`, removes the seven required native toolsets from
+the global deny-list, disables memory and skill write staging, and omits
+dashboard credentials. The named profile's local `config.yaml` contains only
+Hermes's native `gateway.standalone: true` setting, while `profile.yaml` marks
+the infrastructure-only profile invisible to the integrated WebUI picker;
+Hermes CLI inventory still lists the profile. Both files are exact,
+authenticated service-owned controls: Ansible creates only absent files and
+refuses unknown content. An existing service-owned shared `profiles/` parent
+keeps its non-writable mode; delegation-owned directories remain `0700`. Any
+local `.env` or `auth.json` makes the adapter fail closed because
+it could shadow the managed provider environment or shared root credential
+authority. The managed provenance plugin is
+rendered from the same role templates into the delegation profile. The
+configuration replaces the Home Assistant MCP server with an unprivileged
+socket client and explicitly forwards its per-turn socket variable. The broker
+client, privileged supervisor, privileged broker, and root-side syntax checks use
 `/usr/bin/python3 -I -B`. The adapter uses the role-selected Hermes dependency
-environment only inside the transient service after systemd applies the
-`hermes-agent` identity. This supports Hermes PM environments and the legacy
-role-selected environment without allowing root to execute through a
-service-replaceable runtime path.
+environment through `python -B -m hermes_cli.main` only inside the transient
+service after systemd applies the `hermes-agent` identity. This avoids generic
+launcher discovery in the isolated profile and never lets root execute through
+a service-replaceable runtime path.
 
 The root SSH wrapper starts an endpoint-local supervisor. The
 adapter requests a fresh broker for each turn through a peer-authenticated
@@ -70,9 +91,10 @@ confirms the broker has stopped before acknowledging turn cleanup. The wrapper
 stops the adapter and supervisor on exit. The broker exits when its client
 disconnects, including during a blocked upstream request. A subsequent turn
 receives a new broker.
-Each turn also runs under a Linux subreaper that stops and reaps descendants
-that create new sessions. If cleanup cannot be confirmed, the adapter exits
-and systemd stops its control group.
+One cross-process lock serializes all turns that use the delegation home. Each
+turn also runs under a Linux subreaper that stops and reaps the dedicated
+gateway and any other descendants that create new sessions. If cleanup cannot
+be confirmed, the adapter exits and systemd stops its control group.
 The stdio transport answers the unsupported `server/discover` probe with
 JSON-RPC `-32601`, allowing current Codex clients to fall back to
 `initialize`. The supported Hermes runtime's native `MCPServer` transport
@@ -86,7 +108,7 @@ The broker uses a private Unix socket and has no network listener. The SSH accou
 cannot obtain a shell, PTY, forwarding, arbitrary remote command, or general
 sudo access. Its wrapper reuses the hardened conversations-MCP transient
 systemd sandbox, including `ProtectSystem=strict`, `NoNewPrivileges`, private
-temporary storage, root-owned read-only config/policy binds, and an
+temporary storage, a root-managed policy scope, a read-only workspace policy bind, and an
 `InaccessiblePaths` bind over the managed Home Assistant token file.
 `ProtectSystem=strict` limits terminal and file writes to the explicitly
 writable Hermes home even though recoverable Hermes approval prompts are
@@ -228,7 +250,7 @@ manual-key file contents.
 ## Configure SSH
 
 Add a distinct host alias; do not reuse `piserv-hermes-mcp` because its remote
-user is permanently bound to `hermes mcp serve`:
+user is permanently bound to the `hermes mcp-serve` plugin command:
 
 ```sshconfig
 Host piserv-hermes-delegate
@@ -323,6 +345,7 @@ row requires explicit operator authorization before it runs.
 
 | Check | Procedure | Required evidence |
 | --- | --- | --- |
+| Ordinary gateway coexistence | Record the ordinary gateway identity, run two delegated reads, and inspect both state stores. | The ordinary gateway remains healthy and unchanged; delegated `source=tool` sessions and provenance records exist only under `/var/lib/hermes-agent/profiles/delegation`; every per-turn broker and delegation gateway exits. |
 | Exact target state | Read the approved target and sibling directly through Home Assistant, delegate the authorized reversible target transition, then read both again and restore the target. | Target reaches only the requested state; the sibling is unchanged; restoration succeeds. |
 | Configured target forwarding | Run the playbook catalog assertion and the raw MCP harness against `piserv-hermes-delegate`. | The catalog lists only `home-assistant-assist`; the delegation response identifies the approved target from the configured Home Assistant endpoint. |
 | Source-scoped tool call | Prompt `delegate_task` to use only `home-assistant-assist` for the approved read or authorized transition. Confirm the broker's fixed-target request in the Home Assistant MCP audit/log and retain the redacted method and entity identifier. | One broker-mediated request reaches the configured `/api/mcp` target; no terminal or unrelated MCP source is accepted as proof. |
@@ -383,9 +406,11 @@ ssh "admin@${PISERV_IP:-PiServ.local}"   'sudo -n python3 -' < scripts/teardown-
 After reviewing the preflight, explicitly execute the removal with
 `sudo -n python3 - --execute` in the same SSH command. The script installs
 and verifies a temporary SSH deny policy before removing the account, keys,
-sudo rules, wrapper, adapter, configuration and broker files. It compares the
-conversation endpoint's effective SSH policy before and after the drain and
-removal. On failure it
+sudo rules, wrapper, adapter, root-managed configuration and broker files. It
+compares the conversation endpoint's effective SSH policy before and after the
+drain and removal. The persistent delegation state at
+`/var/lib/hermes-agent/profiles/delegation` is retained intentionally for an explicit
+backup or disposal decision. On failure it
 leaves the deny policy and lifecycle record for administrator inspection.
 Remove the local Codex registration and set
 `piserv_hermes_delegation_mcp_ssh_manage: false` after successful removal.
