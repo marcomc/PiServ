@@ -414,6 +414,59 @@ class DesktopHttpsTests(unittest.TestCase):
             env = dict(os.environ, DESKTOP_FIXTURE=str(fixture))
             try:
                 foreign = {"apps": {"http": {"servers": {"desktop": {}, "other": {}}}}}
+                # Run the real ownership task file with WebUI enabled. The
+                # active admin response must also match a recognized route.
+                source_play = yaml.safe_load(PLAYBOOK.read_text(encoding="utf-8"))[0]
+                ownership_play = [{
+                    "name": "Check active Caddy ownership for WebUI migration",
+                    "hosts": "localhost", "gather_facts": False,
+                    "vars": source_play["vars"] | {
+                        "piserv_hermes_desktop_hostname": HOSTNAME,
+                        "piserv_hermes_desktop_bind": self.address,
+                        "piserv_hermes_webui_lan_hostname": webui_name,
+                    },
+                    "tasks": [
+                        {"name": "Run the actual Caddy ownership preflight",
+                         "ansible.builtin.import_tasks": str(
+                             PLAYBOOK.parents[1] / "tasks/hermes-desktop-ownership.yml")},
+                        {"name": "Require an owned configuration pending migration",
+                         "ansible.builtin.assert": {"that": [
+                             "piserv_hermes_desktop_managed",
+                             "not piserv_hermes_desktop_current",
+                         ]}},
+                    ],
+                }]
+                ownership_file = fixture / "ownership.yml"
+                ownership_file.write_text(yaml.safe_dump(ownership_play), encoding="utf-8")
+                UNIT_STATE.write_text("caddy.service")
+                for port, loaded, foreign_disk, valid in (
+                    (9120, desired, False, True),
+                    (9119, previous, False, True),
+                    (9120, foreign, False, False),
+                    (9120, desired, True, False),
+                ):
+                    with self.subTest(migration_port=port, loaded=loaded, foreign_disk=foreign_disk):
+                        self.create_config(port)
+                        if foreign_disk:
+                            with (CADDY / "Caddyfile").open("a", encoding="utf-8") as config_file:
+                                config_file.write("# unrelated configuration\n")
+                        before = (CADDY / "Caddyfile").read_bytes()
+                        (fixture / "state.json").write_text(
+                            json.dumps({"config": loaded, "served": "current"}), encoding="utf-8"
+                        )
+                        result = subprocess.run(
+                            ["ansible-playbook", str(ownership_file), "-i", "localhost,", "-c", "local",
+                             "--check", "-e", "ansible_become=false"],
+                            env=env, text=True, capture_output=True, check=False,
+                        )
+                        self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
+                        if not valid:
+                            expected = ("The active Caddy configuration differs" if not foreign_disk
+                                        else "Refusing an active Caddy")
+                            self.assertIn(expected, result.stdout)
+                        self.assertEqual((CADDY / "Caddyfile").read_bytes(), before)
+                UNIT_STATE.unlink()
+                self.create_config()
                 for active in (False, True):
                     if active:
                         UNIT_STATE.write_text("caddy.service")
