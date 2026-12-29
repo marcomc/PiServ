@@ -1,0 +1,49 @@
+---
+- name: Inspect Gateway unit ownership
+  ansible.builtin.stat:
+    path: /etc/systemd/system/hermes-gateway.service
+    follow: false
+  register: hermes_agent_gateway_unit
+
+- name: Require a private administrator-controlled Gateway unit
+  when: hermes_agent_gateway_unit.stat.exists
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_gateway_unit.stat.isreg and hermes_agent_gateway_unit.stat.nlink == 1
+      - hermes_agent_gateway_unit.stat.uid == 0 and hermes_agent_gateway_unit.stat.gid == 0
+      - hermes_agent_gateway_unit.stat.mode == '0644'
+
+- name: Read existing Gateway unit
+  when: hermes_agent_gateway_unit.stat.exists
+  ansible.builtin.slurp:
+    src: /etc/systemd/system/hermes-gateway.service
+  register: hermes_agent_gateway_existing
+  no_log: true
+
+- name: Reject a foreign Gateway unit
+  when: hermes_agent_gateway_unit.stat.exists
+  ansible.builtin.assert:
+    that: >-
+      (hermes_agent_gateway_existing.content | b64decode).startswith('# Managed by marcomc.hermes_agent\n')
+    fail_msg: Refusing to replace an unmanaged Gateway service.
+
+- name: Inspect the effective Gateway unit and drop-ins
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - hermes-gateway.service
+      - --property=FragmentPath,DropInPaths,LoadState,ActiveState
+  check_mode: false
+  changed_when: false
+  register: hermes_agent_gateway_service_state
+
+- name: Reject foreign Gateway fragments and overrides
+  ansible.builtin.assert:
+    that:
+      - "'DropInPaths=' in hermes_agent_gateway_service_state.stdout_lines"
+      - >-
+        'LoadState=not-found' in hermes_agent_gateway_service_state.stdout_lines or
+        (hermes_agent_gateway_unit.stat.exists and
+         'FragmentPath=/etc/systemd/system/hermes-gateway.service' in hermes_agent_gateway_service_state.stdout_lines)
+    fail_msg: Review and remove any foreign Gateway unit or temporary override before convergence.

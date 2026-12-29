@@ -85,22 +85,7 @@
 
     - name: Detect interrupted WebUI environment or policy updates
       when: not ansible_check_mode and hermes_webui_service_started
-      ansible.builtin.command:
-        argv:
-          - /usr/bin/python3
-          - -c
-          - "{{ lookup('ansible.builtin.file', 'inspect-service.py') }}"
-          - "{{ hermes_webui_service_name }}"
-          - "{{ hermes_webui_repo_root }}"
-          - "{{ hermes_webui_bind_port | string }}"
-          - "{{ hermes_webui_runtime_user }}"
-          - environment
-          - "{{ hermes_webui_hermes_home }}"
-          - "{{ hermes_webui_managed_config }}"
-          - "{{ hermes_webui_workspace_policy }}"
-      register: hermes_webui_live_environment
-      changed_when: hermes_webui_live_environment.stdout == 'stale'
-      notify: Restart hermes-webui
+      ansible.builtin.import_tasks: inspect-environment.yml
 
     - name: Apply pending WebUI handler before verification
       ansible.builtin.meta: flush_handlers

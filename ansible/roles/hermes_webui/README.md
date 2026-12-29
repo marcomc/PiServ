@@ -81,6 +81,12 @@ The environment also records the pinned revision. A normal deployment
 recovers after a source, mount or credential update interrupted before
 the restart.
 
+For an already active managed service, run `tasks_from: preflight.yml`
+before changing shared policy. Then use `tasks_from: refresh-policy.yml`
+with the same mount sources and `hermes_webui_policy_restarted` set to
+whether the caller already restarted the service. This checks both mounts
+and listener ownership without redeploying credentials or application code.
+
 `hermes_webui_state: absent` removes the managed unit and preserves the
 checkout, credentials and shared state. Withdraw any separately managed
 proxy before stopping the service. Back up these files and the Agent state

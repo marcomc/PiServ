@@ -68,7 +68,7 @@
       - systemctl
       - show
       - "{{ hermes_webui_service_name }}"
-      - --property=FragmentPath,DropInPaths,LoadState
+      - --property=FragmentPath,DropInPaths,LoadState,ActiveState
   check_mode: false
   changed_when: false
   register: hermes_webui_service_state

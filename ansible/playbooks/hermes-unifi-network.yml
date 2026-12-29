@@ -50,6 +50,9 @@
     - name: Authenticate existing Hermes service units before activation
       ansible.builtin.import_tasks: ../tasks/hermes-unifi-units-preflight.yml
 
+    - name: Identify managed Hermes services before UniFi changes
+      ansible.builtin.import_tasks: ../tasks/hermes-unifi-services.yml
+
     - name: Validate existing Hermes configuration before installation
       ansible.builtin.import_tasks: ../tasks/hermes-unifi-config-preflight.yml
 

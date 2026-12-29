@@ -1,23 +1,6 @@
 ---
-- name: Ensure the managed process owns the loopback socket before sending credentials
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/python3
-      - -c
-      - "{{ lookup('ansible.builtin.file', 'inspect-service.py') }}"
-      - "{{ hermes_webui_service_name }}"
-      - "{{ hermes_webui_repo_root }}"
-      - "{{ hermes_webui_bind_port | string }}"
-      - "{{ hermes_webui_runtime_user }}"
-      - listener
-      - "{{ hermes_webui_hermes_home }}"
-      - "{{ hermes_webui_managed_config }}"
-      - "{{ hermes_webui_workspace_policy }}"
-  register: hermes_webui_socket
-  changed_when: false
-  retries: 30
-  delay: 2
-  until: hermes_webui_socket.rc == 0 and hermes_webui_socket.stdout == 'current'
+- name: Check the managed listener before sending credentials
+  ansible.builtin.import_tasks: verify-listener.yml
 
 - name: Wait for the loopback health endpoint
   ansible.builtin.uri:

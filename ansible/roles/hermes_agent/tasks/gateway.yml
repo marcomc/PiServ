@@ -49,6 +49,7 @@
       vars:
         hermes_agent_policy_unit: hermes-gateway.service
         hermes_agent_policy_handler: Restart Hermes Gateway
+        hermes_agent_policy_restart_required: "{{ hermes_agent_gateway_refresh_required | default(false) }}"
         hermes_agent_policy_python: "{{ hermes_agent_runtime_venv }}/bin/python"
         hermes_agent_policy_unifi: "{{ 'enabled' if hermes_agent_gateway_uses_unifi else 'disabled' }}"
 

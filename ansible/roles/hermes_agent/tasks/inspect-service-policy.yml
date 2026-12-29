@@ -14,7 +14,9 @@
       {{ ([{'source': hermes_agent_managed_config_path, 'destination': hermes_agent_home ~ '/config.yaml'}]
           + hermes_agent_dashboard_bind_read_only_paths) | to_json }}
   register: hermes_agent_policy_process
-  changed_when: not hermes_agent_policy_verifying and hermes_agent_policy_process.stdout == 'stale'
+  changed_when: >-
+    not hermes_agent_policy_verifying and
+    (hermes_agent_policy_process.stdout == 'stale' or hermes_agent_policy_restart_required | default(false) | bool)
   until: >-
     hermes_agent_policy_process.rc == 0 and
     (hermes_agent_policy_process.stdout == 'current' if hermes_agent_policy_verifying

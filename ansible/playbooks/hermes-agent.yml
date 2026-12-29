@@ -55,6 +55,10 @@
       vars:
         network_listener_bind_address: "{{ piserv_hermes_agent_dashboard_host }}"
 
+    - name: Identify managed Hermes services before UniFi changes
+      ansible.builtin.import_tasks: ../tasks/hermes-unifi-services.yml
+      when: piserv_hermes_agent_manage_unifi_network_mcp | bool
+
     - name: Authenticate and create the Hermes policy parent chain
       ansible.builtin.include_tasks: ../tasks/hermes-policy-parent-chain.yml
       vars:
@@ -198,14 +202,8 @@
         - name: Determine whether the UniFi runtime changed
           ansible.builtin.import_tasks: ../tasks/hermes-unifi-restart.yml
 
-        - name: Restart Hermes services using the updated UniFi runtime
-          ansible.builtin.systemd_service:
-            name: "{{ item }}"
-            state: restarted
-          loop:
-            - hermes-gateway.service
-            - hermes-agent-dashboard.service
-          when: hermes_unifi_restart_required | bool
+        - name: Reconcile the installed UniFi consumers
+          ansible.builtin.import_tasks: ../tasks/hermes-unifi-agent-refresh.yml
 
         - name: Record the successfully activated UniFi runtime generation
           ansible.builtin.import_tasks: ../tasks/hermes-unifi-runtime-generation-commit.yml

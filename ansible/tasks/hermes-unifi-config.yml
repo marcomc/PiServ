@@ -76,24 +76,9 @@
       ansible.builtin.import_tasks: hermes-unifi-restart.yml
 
     - name: Restart Hermes services after integration changes
-      ansible.builtin.systemd_service:
-        name: "{{ item }}"
-        state: restarted
-      loop:
-        - hermes-gateway.service
-        - hermes-agent-dashboard.service
-      when: hermes_unifi_restart_required | bool
-
-    - name: Require both Hermes services to be active
-      ansible.builtin.command:
-        argv:
-          - systemctl
-          - is-active
-          - "{{ item }}"
-      loop:
-        - hermes-gateway.service
-        - hermes-agent-dashboard.service
-      changed_when: false
+      ansible.builtin.import_tasks: hermes-unifi-refresh.yml
+      vars:
+        hermes_unifi_refresh_required: "{{ hermes_unifi_restart_required }}"
 
     - name: Validate the configured UniFi Hermes client
       ansible.builtin.import_tasks: ../roles/hermes_agent/tasks/validate-unifi-client.yml
@@ -191,12 +176,9 @@
       diff: false
 
     - name: Restart Hermes with its original configuration
-      ansible.builtin.systemd_service:
-        name: "{{ item }}"
-        state: restarted
-      loop:
-        - hermes-gateway.service
-        - hermes-agent-dashboard.service
+      ansible.builtin.import_tasks: hermes-unifi-refresh.yml
+      vars:
+        hermes_unifi_refresh_required: true
 
     - name: Report the unsuccessful activation
       ansible.builtin.fail:

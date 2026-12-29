@@ -1,0 +1,30 @@
+---
+- name: Authenticate the optional Gateway before refreshing the Agent
+  ansible.builtin.include_role:
+    name: hermes_agent
+    tasks_from: inspect-gateway-unit.yml
+
+- name: Authenticate the optional WebUI unit and effective fragment
+  ansible.builtin.include_role:
+    name: hermes_webui
+    tasks_from: preflight.yml
+
+- name: Require stable service states before changing shared policy
+  ansible.builtin.assert:
+    that:
+      - >-
+        'ActiveState=inactive' in hermes_agent_gateway_service_state.stdout_lines or
+        ('ActiveState=active' in hermes_agent_gateway_service_state.stdout_lines and
+         'LoadState=loaded' in hermes_agent_gateway_service_state.stdout_lines and hermes_agent_gateway_unit.stat.exists)
+      - >-
+        'ActiveState=inactive' in hermes_webui_service_state.stdout_lines or
+        ('ActiveState=active' in hermes_webui_service_state.stdout_lines and
+         'LoadState=loaded' in hermes_webui_service_state.stdout_lines and hermes_webui_unit.stat.exists)
+    fail_msg: Resolve the failed or transitioning Hermes service before updating Hermes.
+
+- name: Remember active consumers for both activation and rollback
+  ansible.builtin.set_fact:
+    hermes_unifi_services: >-
+      {{ ['hermes-agent-dashboard.service'] +
+         (['hermes-gateway.service'] if 'ActiveState=active' in hermes_agent_gateway_service_state.stdout_lines else []) +
+         (['hermes-webui.service'] if 'ActiveState=active' in hermes_webui_service_state.stdout_lines else []) }}

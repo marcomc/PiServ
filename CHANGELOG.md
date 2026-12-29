@@ -107,6 +107,9 @@
 - Preserve UniFi access for scheduled jobs when the installed Agent policy
   enables it. Verify credential visibility and readability before reporting
   Gateway readiness and restore isolation when UniFi is disabled.
+- Refresh the running WebUI alongside the Gateway and dashboard during
+  UniFi activation and rollback. Verify that both read-only policy mounts
+  use the current files, including after interrupted updates.
 - Recover interrupted Agent upgrades by comparing the running services with
   the installed Hermes revision and Python environment. Prevent standalone
   deployments from accepting an unfinished installation or dependencies

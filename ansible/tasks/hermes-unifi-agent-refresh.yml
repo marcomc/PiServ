@@ -1,0 +1,17 @@
+---
+- name: Refresh the dashboard and active WebUI after Agent deployment
+  ansible.builtin.import_tasks: hermes-unifi-refresh.yml
+  vars:
+    hermes_unifi_refresh_required: "{{ hermes_unifi_restart_required }}"
+    hermes_unifi_refresh_services: "{{ hermes_unifi_services | reject('equalto', 'hermes-gateway.service') | list }}"
+
+- name: Reconcile the active Gateway against the newly installed Agent policy
+  ansible.builtin.include_role:
+    name: hermes_agent
+    tasks_from: gateway.yml
+  vars:
+    hermes_agent_gateway_refresh_required: "{{ hermes_unifi_restart_required }}"
+    hermes_agent_dashboard_bind_read_only_paths:
+      - source: /etc/hermes-agent/policies/smart-home-AGENTS.md
+        destination: /var/lib/hermes-agent/workspace/AGENTS.md
+  when: "'hermes-gateway.service' in hermes_unifi_services"

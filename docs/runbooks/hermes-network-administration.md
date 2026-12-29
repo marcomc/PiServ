@@ -60,14 +60,18 @@ descriptions are not proof of support on the current console.
    `piserv_unifi_network_mcp_password` through a protected Ansible vars source.
    The provisioning tasks publish root-owned files for the runtime group.
 4. Run the scoped playbook with `--check`, then apply it after authorization.
-   It preserves other Hermes settings and restarts the existing services only
-   when configuration or policy changes. The full Hermes playbook also
-   installs the role when enabled.
-   Changes to the MCP package, launcher or credentials also restart the managed
-   Hermes services. Restart any separately started interactive Hermes sessions
-   to replace their existing MCP children.
+   Configuration, policy, package, launcher or credential changes refresh
+   the Gateway, dashboard and any active managed WebUI. An absent or stopped
+   WebUI stays that way. Resolve foreign units and overrides before retrying.
+   The playbook checks the WebUI listener and both read-only mounts against
+   the published files. Rerunning repairs an interrupted WebUI restart.
+   The scoped playbook requires an active Gateway and dashboard. The full
+   Agent playbook reconciles an active Gateway with the installed policy
+   and leaves initial startup to the separate Gateway playbook.
+   Restart separately started interactive sessions to replace their MCP children.
    If activation fails, the scoped workflow restores the previous credentials
-   and Hermes configuration. An MCP package or launcher upgrade may remain;
+   and Hermes configuration, then refreshes the same set of consumers.
+   An MCP package or launcher upgrade may remain after rollback. Always
    inspect it before retrying.
 5. Check the live inventory, unconfirmed deletion preview and Hermes MCP
    discovery. Verify a real write only for an approved target with independent
@@ -109,6 +113,12 @@ test discovery. Verify an intended noncritical entity in both HA and HomeClaw
 using the existing acceptance procedure after approval.
 
 ## Validation
+
+To test activation and rollback without a controller, follow the
+[isolated WebUI fixture instructions](hermes-webui.md#local-regression-checks)
+in a fresh container. Replace both Python test commands with
+`HERMES_UNIFI_FIXTURE=1 /usr/bin/python3 ansible/tests/test-hermes-unifi-webui.py -v`.
+The fixture uses real systemd mounts and synthetic Hermes services.
 
 Run `ansible-playbook ansible/tests/test-unifi-network-mcp.yml -i localhost,`
 for offline rendering and launcher policy checks. The role also tests live

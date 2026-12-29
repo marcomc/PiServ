@@ -927,6 +927,38 @@ if (install / 'venv/rebuild').exists():
         policy["platform_toolsets"]["cli"].append("unifi-network")
         for path in (MANAGED, CONFIG):
             path.write_text(yaml.safe_dump(policy))
+        # Use the same post-install tasks as the full Agent playbook.
+        with tempfile.TemporaryDirectory() as temporary:
+            play = Path(temporary) / "refresh.yml"
+            play.write_text(f"""---
+- name: Refresh an existing Gateway after Agent activation
+  hosts: piserv
+  gather_facts: false
+  tasks:
+    - name: Identify active services
+      ansible.builtin.import_tasks: {ROOT}/ansible/tasks/hermes-unifi-services.yml
+    - name: Refresh installed services
+      ansible.builtin.import_tasks: {ROOT}/ansible/tasks/hermes-unifi-agent-refresh.yml
+""")
+            dashboard = Path("/tmp/hermes-agent-dashboard.service")
+            dashboard_unit = unit.with_name(dashboard.name)
+            self.assertFalse(dashboard_unit.exists())
+            dashboard_unit.write_text("[Service]\nExecStart=/bin/sleep infinity\n")
+            dashboard.touch()
+            try:
+                self.play(play, {"hermes_unifi_restart_required": True})
+                self.assertNotIn(mask, unit.read_text())
+                self.assertIn(
+                    "changed=0",
+                    self.play(play, {"hermes_unifi_restart_required": False}),
+                )
+                pid = Path("/tmp/gateway.pid")
+                before = pid.read_text()
+                self.play(play, {"hermes_unifi_restart_required": True})
+                self.assertNotEqual(before, pid.read_text())
+            finally:
+                dashboard.unlink(missing_ok=True)
+                dashboard_unit.unlink()
         self.play("hermes-gateway")
         self.assertNotIn(mask, unit.read_text())
         self.assertIn("changed=0", self.play("hermes-gateway"))
