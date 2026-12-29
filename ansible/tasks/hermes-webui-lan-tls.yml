@@ -1,0 +1,130 @@
+---
+- name: Inspect the LAN WebUI TLS directory without following links
+  ansible.builtin.stat:
+    path: /etc/caddy/hermes-webui
+    follow: false
+  register: piserv_webui_tls_directory
+
+- name: Require an existing directory to be root controlled
+  ansible.builtin.assert:
+    that:
+      - piserv_webui_tls_directory.stat.isdir | default(false)
+      - piserv_webui_tls_directory.stat.uid == 0
+      - piserv_webui_tls_directory.stat.mode == '0750'
+    fail_msg: The WebUI TLS directory must be a root-controlled directory with mode 0750.
+  when: piserv_webui_tls_directory.stat.exists
+
+- name: Create the private WebUI certificate directory
+  ansible.builtin.file:
+    path: /etc/caddy/hermes-webui
+    state: directory
+    owner: root
+    group: caddy
+    mode: '0750'
+
+- name: Inspect LAN WebUI TLS files without following links
+  ansible.builtin.stat:
+    path: "/etc/caddy/hermes-webui/{{ item }}"
+    follow: false
+    get_checksum: false
+  loop: [cert.pem, key.pem]
+  register: piserv_webui_tls_files
+
+- name: Reject incomplete or untrusted TLS material
+  ansible.builtin.assert:
+    that:
+      - piserv_webui_tls_files.results[0].stat.exists == piserv_webui_tls_files.results[1].stat.exists
+      - >-
+        piserv_webui_tls_files.results | selectattr('stat.exists') |
+        rejectattr('stat.isreg') | list | length == 0
+      - >-
+        piserv_webui_tls_files.results | selectattr('stat.exists') |
+        selectattr('stat.uid', 'ne', 0) | list | length == 0
+      - >-
+        piserv_webui_tls_files.results | selectattr('stat.exists') |
+        selectattr('stat.nlink', 'ne', 1) | list | length == 0
+      - >-
+        piserv_webui_tls_files.results | selectattr('stat.exists') |
+        rejectattr('stat.mode', 'in', ['0600', '0640']) | list | length == 0
+    fail_msg: WebUI TLS files must both be absent or both be exclusive root-owned regular files.
+
+- name: Preserve the certificate of an existing WebUI route
+  ansible.builtin.assert:
+    that:
+      - not (piserv_hermes_desktop_current | default(false)) or piserv_webui_tls_files.results[0].stat.exists
+    fail_msg: The active WebUI route is missing its managed certificate. Restore it before retrying.
+
+- name: Create the dedicated WebUI certificate
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/openssl
+      - req
+      - -x509
+      - -newkey
+      - rsa:3072
+      - -noenc
+      - -days
+      - '365'
+      - -subj
+      - "/CN={{ piserv_hermes_webui_lan_hostname }}"
+      - -addext
+      - "subjectAltName=DNS:{{ piserv_hermes_webui_lan_hostname }}"
+      - -addext
+      - basicConstraints=critical,CA:FALSE
+      - -addext
+      - extendedKeyUsage=serverAuth
+      - -keyout
+      - /etc/caddy/hermes-webui/key.pem
+      - -out
+      - /etc/caddy/hermes-webui/cert.pem
+  when: not piserv_webui_tls_files.results[0].stat.exists
+  changed_when: true
+
+- name: Set private WebUI certificate permissions
+  ansible.builtin.file:
+    path: "/etc/caddy/hermes-webui/{{ item }}"
+    state: file
+    owner: root
+    group: caddy
+    mode: '0640'
+  loop: [cert.pem, key.pem]
+
+- name: Verify the WebUI certificate and hostname
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/openssl
+      - verify
+      - -purpose
+      - sslserver
+      - -verify_hostname
+      - "{{ piserv_hermes_webui_lan_hostname }}"
+      - -CAfile
+      - /etc/caddy/hermes-webui/cert.pem
+      - /etc/caddy/hermes-webui/cert.pem
+  changed_when: false
+  check_mode: false
+
+- name: Require at least one day of WebUI certificate validity
+  ansible.builtin.command:
+    argv: [/usr/bin/openssl, x509, -in, /etc/caddy/hermes-webui/cert.pem, -noout, -checkend, '86400']
+  changed_when: false
+  check_mode: false
+
+- name: Read the WebUI certificate public key
+  ansible.builtin.command:
+    argv: [/usr/bin/openssl, x509, -in, /etc/caddy/hermes-webui/cert.pem, -pubkey, -noout]
+  register: piserv_webui_certificate_key
+  changed_when: false
+  check_mode: false
+
+- name: Read the WebUI private key public component
+  ansible.builtin.command:
+    argv: [/usr/bin/openssl, pkey, -in, /etc/caddy/hermes-webui/key.pem, -pubout, -passin, 'pass:']
+  register: piserv_webui_private_key
+  changed_when: false
+  check_mode: false
+
+- name: Require matching WebUI certificate and key
+  ansible.builtin.assert:
+    that:
+      - piserv_webui_certificate_key.stdout == piserv_webui_private_key.stdout

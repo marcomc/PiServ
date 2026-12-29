@@ -45,17 +45,19 @@
   no_log: true
   when: piserv_hermes_desktop_caddyfile.stat.exists
 
-- name: Define the previous dedicated Desktop configuration
+- name: Define the exact legacy Desktop-only configuration
   ansible.builtin.set_fact:
     piserv_hermes_desktop_previous_caddy_config: >-
-      {{ piserv_hermes_desktop_caddy_config | replace('reverse_proxy 127.0.0.1:9120', 'reverse_proxy 127.0.0.1:9119') }}
+      {{ piserv_hermes_desktop_only_caddy_config |
+         replace('reverse_proxy 127.0.0.1:9120', 'reverse_proxy 127.0.0.1:9119') }}
 
 - name: Identify the current and previous dedicated Desktop configurations
   ansible.builtin.set_fact:
     piserv_hermes_desktop_managed: >-
       {{ piserv_hermes_desktop_caddyfile.stat.exists and
          (piserv_hermes_desktop_existing_caddyfile.content | b64decode)
-         in [piserv_hermes_desktop_caddy_config, piserv_hermes_desktop_previous_caddy_config] }}
+         in [piserv_hermes_desktop_caddy_config, piserv_hermes_desktop_previous_caddy_config,
+             piserv_hermes_desktop_webui_caddy_config, piserv_hermes_desktop_only_caddy_config] }}
     piserv_hermes_desktop_current: >-
       {{ piserv_hermes_desktop_caddyfile.stat.exists and
          (piserv_hermes_desktop_existing_caddyfile.content | b64decode) == piserv_hermes_desktop_caddy_config }}

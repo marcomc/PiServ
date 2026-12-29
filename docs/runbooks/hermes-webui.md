@@ -185,11 +185,62 @@ on the Mac. The private key stays on the server. Plan renewal before the
 365-day certificate expires. If the app rejects the LAN certificate, keep
 using Desktop's Tailnet HTTPS endpoint.
 
-To retire LAN access, withdraw the dedicated Caddy route first. Stop and
-disable `hermes-agent-dashboard-lan.service`, verify ownership and remove
-only that unit file from `/etc/systemd/system`, then run `systemctl
-daemon-reload`. Clear `piserv_hermes_desktop_hostname` only after removal.
-The role rejects implicit retirement while the secondary unit exists.
+The managed Caddy configuration keeps the Desktop LAN route when the WebUI
+route is withdrawn. Before removing the Desktop listener, review the active
+Caddy routes and decide how to retire the Desktop route. The playbook does not
+provide a Desktop-only withdrawal operation. The Agent role rejects implicit
+retirement while the secondary unit exists.
+
+## WebUI LAN HTTPS
+
+The optional LAN route uses the same WebUI password and history as Hermex.
+It requires a dedicated Caddyfile containing only the managed Hermes routes.
+The WebUI stays on loopback. The playbook verifies the service process,
+socket and policy mounts before checking that anonymous sessions return 401.
+The Tailscale route remains independent.
+
+Choose a distinct private `home.arpa` name and resolve it to the same
+private IPv4 address as the Desktop name on PiServ and on the client.
+Set the following in a private operator variable file, replacing the
+examples with the verified names. Supply the existing dashboard public origin
+in the ignored Agent vars file if that legacy Tailnet endpoint is in use.
+
+```yaml
+piserv_hermes_desktop_hostname: desktop.example.home.arpa
+piserv_hermes_webui_lan_hostname: webui.example.home.arpa
+```
+
+Run the Agent and WebUI playbooks first. Then apply the dedicated Caddy
+configuration with the private file and the verified SSH hostname.
+
+```sh
+ansible-playbook ansible/playbooks/hermes-desktop-https.yml --limit piserv01 \
+  -e "ansible_host=$PISERV_HOST" -e "@$HERMES_LAN_VARS"
+```
+
+Verify DNS and HTTPS from the intended client. Compare the public certificate
+fingerprint over trusted SSH with `/etc/caddy/hermes-webui/cert.pem` before
+trusting the self-signed certificate. Keep the key on PiServ. Restrict
+firewall access to the intended LAN clients.
+
+Before expiry, back up the certificate and key privately and replace them
+with a matching server certificate for the same DNS name. Rerun the playbook
+to validate the pair and reload Caddy if the served certificate is stale.
+Verify the new fingerprint before updating client trust. The playbook does
+not automatically renew an existing certificate.
+
+To withdraw only WebUI LAN access, keep both original names in the private
+file and pass the following additional override for one run.
+
+```sh
+ansible-playbook ansible/playbooks/hermes-desktop-https.yml --limit piserv01 \
+  -e "ansible_host=$PISERV_HOST" -e "@$HERMES_LAN_VARS" \
+  -e '{"piserv_hermes_webui_lan_enabled":false}'
+```
+
+Confirm the WebUI LAN route is gone and Desktop and Hermex still work.
+The certificate and key remain on the host. Retain the disabled setting in
+the private file until access is intentionally restored.
 
 ## Operator verification
 
