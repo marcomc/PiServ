@@ -1,0 +1,20 @@
+---
+- name: Require a distinct authenticated LAN dashboard with a dedicated loopback port
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_manage_dashboard | bool
+      - hermes_agent_dashboard_manage_basic_auth | bool
+      - hermes_agent_dashboard_host == '127.0.0.1'
+      - hermes_agent_dashboard_port | int != 9120
+      - hermes_agent_dashboard_service_name != 'hermes-agent-dashboard-lan.service'
+      - hermes_agent_backup_service_name != 'hermes-agent-dashboard-lan.service'
+      - hermes_agent_backup_stage_service_name != 'hermes-agent-dashboard-lan.service'
+      - hermes_agent_dashboard_secondary_url is string
+      - hermes_agent_dashboard_secondary_url != ''
+      - hermes_agent_dashboard_secondary_url != hermes_agent_dashboard_public_url
+      - "':' not in hermes_agent_dashboard_secondary_url | replace('https://', '')"
+
+- name: Validate the secondary HTTPS origin
+  ansible.builtin.include_tasks: validate-dashboard-origin.yml
+  vars:
+    hermes_agent_dashboard_public_url: "{{ hermes_agent_dashboard_secondary_url }}"

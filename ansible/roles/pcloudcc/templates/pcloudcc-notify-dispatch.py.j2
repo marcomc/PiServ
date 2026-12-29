@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Run the authentication monitor for the selected pCloud client."""
+import os
+from pathlib import Path
+
+version = Path({{ pcloudcc_switch_state_file | to_json }}).read_text().strip()
+if version not in ("2", "3"):
+    raise SystemExit("Invalid pCloud client selection")
+helper = "/usr/local/libexec/pcloudcc/notify-v" + version
+os.execv(helper, [helper])

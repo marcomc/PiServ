@@ -55,6 +55,23 @@ def _supports_zero_argument_instance_call(method: ast.FunctionDef) -> bool:
     )
 
 
+def _runtime_block(tree: ast.Module) -> ast.Try:
+    """Locate only the module entry point, never a nested or unrelated cleanup."""
+    main_test = ast.parse('__name__ == "__main__"', mode="eval").body
+    guards = [
+        node for node in tree.body
+        if isinstance(node, ast.If) and ast.dump(node.test) == ast.dump(main_test)
+    ]
+    blocks = [node for node in tree.body if isinstance(node, ast.Try)]
+    if guards:
+        if len(guards) != 1 or guards[0].orelse or blocks:
+            raise UnsupportedSourceError("ambiguous task manager entry point")
+        blocks = [node for node in guards[0].body if isinstance(node, ast.Try)]
+    if len(blocks) != 1:
+        raise UnsupportedSourceError("expected exactly one runtime block")
+    return blocks[0]
+
+
 def _validate_candidate(source: str) -> None:
     tree = ast.parse(source)
     managers = [
@@ -114,7 +131,13 @@ def _validate_candidate(source: str) -> None:
         len(stop_methods) == 1 and _supports_zero_argument_instance_call(stop_methods[0])
     )
 
-    handler_body = handler.body
+    handler_body = handler.body[1:] if ast.get_docstring(handler) is not None else handler.body
+    # The vendor logs the signal before cleanup. Accept only that diagnostic.
+    diagnostic = ast.parse('print("Received signal:", signum)').body[0]
+    if handler_body and ast.dump(handler_body[0]) == ast.dump(diagnostic):
+        if not valid_handler_signature or handler_arguments.args[1].arg != "signum":
+            raise UnsupportedSourceError("unexpected signal parameter")
+        handler_body = handler_body[1:]
     valid_handler = (
         len(handler_body) == 2
         and isinstance(handler_body[0], ast.Expr)
@@ -136,27 +159,7 @@ def _validate_candidate(source: str) -> None:
         and not handler_body[1].exc.keywords
         and handler_body[1].cause is None
     )
-    runtime_blocks = [node for node in tree.body if isinstance(node, ast.Try)]
-    guarded_cleanup = [
-        block
-        for block in runtime_blocks
-        if len(block.finalbody) == 1
-        and isinstance(block.finalbody[0], ast.If)
-        and isinstance(block.finalbody[0].test, ast.Attribute)
-        and isinstance(block.finalbody[0].test.value, ast.Name)
-        and block.finalbody[0].test.value.id == "manager"
-        and block.finalbody[0].test.attr == "monitoring"
-        and len(block.finalbody[0].body) == 1
-        and isinstance(block.finalbody[0].body[0], ast.Expr)
-        and isinstance(block.finalbody[0].body[0].value, ast.Call)
-        and isinstance(block.finalbody[0].body[0].value.func, ast.Attribute)
-        and isinstance(block.finalbody[0].body[0].value.func.value, ast.Name)
-        and block.finalbody[0].body[0].value.func.value.id == "manager"
-        and block.finalbody[0].body[0].value.func.attr == "stop_monitoring"
-        and not block.finalbody[0].body[0].value.args
-        and not block.finalbody[0].body[0].value.keywords
-        and not block.finalbody[0].orelse
-    ]
+    cleanup = _runtime_block(tree).finalbody
     if (
         not valid_handler_signature
         or not valid_handler
@@ -164,7 +167,8 @@ def _validate_candidate(source: str) -> None:
         or len(sigterm_registrations) != 1
         or len(intended_sigterm_registrations) != 1
         or not valid_stop_method
-        or len(guarded_cleanup) != 1
+        or len(cleanup) != 1
+        or not _is_guarded_manager_stop_monitoring(cleanup[0])
         or re.search(r"\batexit\b", source)
     ):
         raise UnsupportedSourceError("unsupported SIGTERM cleanup structure")
@@ -278,10 +282,7 @@ def _is_guarded_manager_stop_monitoring(node: ast.AST) -> bool:
 
 def _replace_runtime_final_cleanup(source: str) -> str:
     tree = ast.parse(source)
-    blocks = [node for node in tree.body if isinstance(node, ast.Try) and node.end_lineno is not None]
-    if len(blocks) != 1:
-        raise UnsupportedSourceError("expected exactly one top-level runtime block")
-    block = blocks[0]
+    block = _runtime_block(tree)
     if len(block.finalbody) != 1:
         return source
     cleanup = block.finalbody[0]
@@ -293,10 +294,11 @@ def _replace_runtime_final_cleanup(source: str) -> str:
     cleanup_source = "".join(lines[cleanup.lineno - 1 : cleanup.end_lineno])
     match = re.fullmatch(r"([ \t]*)manager\.stop_monitoring\(\)[ \t]*\r?\n?", cleanup_source)
     if match is None:
-        raise UnsupportedSourceError("unsupported top-level final cleanup")
+        raise UnsupportedSourceError("unsupported runtime final cleanup")
     indent = match.group(1)
     lines[cleanup.lineno - 1 : cleanup.end_lineno] = [
-        f"{indent}if manager.monitoring:\n{indent}    manager.stop_monitoring()\n"
+        f"{indent}if manager.monitoring:\n{indent}    manager.stop_monitoring()"
+        + ("\n" if cleanup_source.endswith("\n") else "")
     ]
     return "".join(lines)
 

@@ -1,0 +1,143 @@
+---
+- name: Verify delegation MCP catalog parsing
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    native_catalog: |
+      Built-in toolsets (cli):
+        yes enabled  memory  Memory
+        no disabled  browser  Browser
+    integration_catalog: |
+      MCP servers:
+        home-assistant-assist  all tools enabled
+    release_native_catalog: |
+      Built-in toolsets (cli):
+        no disabled  a2a  Agent-to-agent
+        no disabled  browser  Browser
+        no disabled  clarify  Clarify
+        no disabled  code_execution  Code execution
+        no disabled  computer_use  Computer use
+        no disabled  connections  Connections
+        no disabled  cronjob  Cron jobs
+        yes enabled  delegation  Delegation
+        yes enabled  file  Files
+        no disabled  image_gen  Image generation
+        no disabled  kanban  Kanban
+        yes enabled  memory  Memory
+        yes enabled  session_search  Session search
+        yes enabled  skills  Skills
+        no disabled  stt  Speech to text
+        yes enabled  terminal  Terminal
+        yes enabled  todo  Todo
+        no disabled  tts  Text to speech
+        no disabled  video  Video
+        no disabled  video_gen  Video generation
+        no disabled  vision  Vision
+        no disabled  web  Web
+        no disabled  x_search  X search
+    release_delegation_enabled_toolsets:
+      - delegation
+      - file
+      - memory
+      - session_search
+      - skills
+      - terminal
+      - todo
+    release_delegation_disabled_toolsets:
+      - a2a
+      - browser
+      - clarify
+      - code_execution
+      - computer_use
+      - connections
+      - cronjob
+      - image_gen
+      - kanban
+      - stt
+      - tts
+      - video
+      - video_gen
+      - vision
+      - web
+      - x_search
+  tasks:
+    - name: Accept the complete release delegation native catalog
+      ansible.builtin.include_role:
+        name: hermes_agent
+        tasks_from: validate-tool-catalog-result.yml
+      vars:
+        hermes_agent_tool_catalog_output:
+          stdout: "{{ release_native_catalog ~ integration_catalog }}"
+        hermes_agent_enabled_toolsets: >-
+          {{ release_delegation_enabled_toolsets }}
+        hermes_agent_disabled_toolsets: >-
+          {{ release_delegation_disabled_toolsets }}
+
+    - name: Require all 23 release-native toolsets in the fixture
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_tool_catalog_rows | length == 23
+
+    - name: Accept a native-only catalog without an MCP section
+      ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-catalog.yml
+      vars:
+        piserv_hermes_delegation_mcp_tool_catalog_output:
+          stdout: "{{ native_catalog }}"
+        piserv_hermes_delegation_mcp_integration_toolsets: []
+
+    - name: Require an empty parsed catalog for native-only output
+      ansible.builtin.assert:
+        that:
+          - piserv_hermes_delegation_mcp_mcp_catalog == ''
+          - piserv_hermes_delegation_mcp_mcp_catalog_rows | length == 0
+
+    - name: Accept the configured MCP server
+      ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-catalog.yml
+      vars:
+        piserv_hermes_delegation_mcp_tool_catalog_output:
+          stdout: "{{ native_catalog ~ integration_catalog }}"
+        piserv_hermes_delegation_mcp_integration_toolsets:
+          - home-assistant-assist
+
+    - name: Reject a missing required MCP section
+      block:
+        - name: Validate a missing required integration
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-catalog.yml
+          vars:
+            piserv_hermes_delegation_mcp_tool_catalog_output:
+              stdout: "{{ native_catalog }}"
+            piserv_hermes_delegation_mcp_integration_toolsets:
+              - home-assistant-assist
+
+        - name: Fail if the missing integration was accepted
+          ansible.builtin.fail:
+            msg: The configured MCP server must be present.
+      rescue:
+        - name: Require failure in the catalog assertion
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require the effective delegation MCP server catalog'
+
+    - name: Reject an unexpected or malformed MCP row
+      block:
+        - name: Validate malformed MCP catalog output
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-catalog.yml
+          vars:
+            piserv_hermes_delegation_mcp_tool_catalog_output:
+              stdout: "{{ native_catalog ~ integration_catalog ~ '  malformed\n' }}"
+            piserv_hermes_delegation_mcp_integration_toolsets:
+              - home-assistant-assist
+
+        - name: Fail if the malformed row was accepted
+          ansible.builtin.fail:
+            msg: Every nonempty MCP row must be recognized.
+      rescue:
+        - name: Require malformed output to fail in the catalog assertion
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require the effective delegation MCP server catalog'

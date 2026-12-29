@@ -1,0 +1,13 @@
+---
+- name: Assess fixture Tailscale preferences
+  ansible.builtin.include_tasks: ../tasks/network/assess-tailscale-preferences.yml
+  vars:
+    piserv_tailscale_preferences:
+      stdout: "{{ preference_case.state | to_json }}"
+    piserv_tailscale_netfilter_mode:
+      stdout: "{{ preference_case.mode }}"
+
+- name: Verify the expected pending state
+  ansible.builtin.assert:
+    that:
+      - piserv_tailscale_preferences_change_pending | bool == preference_case.pending

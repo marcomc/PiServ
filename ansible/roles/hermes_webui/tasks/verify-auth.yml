@@ -1,0 +1,93 @@
+---
+- name: Check the managed listener before sending credentials
+  ansible.builtin.import_tasks: verify-listener.yml
+
+- name: Wait for the loopback health endpoint
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ hermes_webui_bind_port }}/health"
+    use_proxy: false
+    use_netrc: false
+    follow_redirects: none
+    timeout: 3
+  register: hermes_webui_health
+  retries: 30
+  delay: 2
+  until: hermes_webui_health.status == 200 and (hermes_webui_health.json | default({})).status | default('') == 'ok'
+
+- name: Require anonymous sessions to be rejected
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ hermes_webui_bind_port }}/api/sessions"
+    status_code: 401
+    follow_redirects: none
+    use_netrc: false
+    use_proxy: false
+    timeout: 10
+  no_log: true
+
+- name: Read back the credential selected by the host
+  ansible.builtin.slurp:
+    src: "{{ hermes_webui_repo_root }}/.hermes-webui-password"
+  register: hermes_webui_committed_password
+  no_log: true
+
+- name: Authenticate with the persisted WebUI credential
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ hermes_webui_bind_port }}/api/auth/login"
+    method: POST
+    body_format: json
+    body:
+      password: "{{ hermes_webui_committed_password.content | b64decode | trim }}"
+    status_code: 200
+    follow_redirects: none
+    use_netrc: false
+    use_proxy: false
+    timeout: 10
+  register: hermes_webui_auth
+  no_log: true
+
+- name: Verify the authenticated session and revoke the probe cookie
+  no_log: true
+  block:
+    - name: Require a session cookie after login
+      ansible.builtin.assert:
+        that:
+          - hermes_webui_auth.json.ok | default(false) is sameas true
+          - hermes_webui_auth.cookies_string | default('') | length > 0
+
+    - name: Read the authenticated WebUI session listing
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ hermes_webui_bind_port }}/api/sessions"
+        headers:
+          Cookie: "{{ hermes_webui_auth.cookies_string }}"
+        status_code: 200
+        follow_redirects: none
+        use_netrc: false
+        use_proxy: false
+        timeout: 10
+      register: hermes_webui_sessions
+
+    - name: Require the authenticated session-list response shape
+      ansible.builtin.assert:
+        that:
+          - hermes_webui_sessions.json.sessions is defined
+          - hermes_webui_sessions.json.sessions is sequence
+          - hermes_webui_sessions.json.sessions is not string
+          - hermes_webui_sessions.json.sessions is not mapping
+
+  always:
+    - name: Log out the temporary WebUI session
+      when: hermes_webui_auth.cookies_string | default('') | length > 0
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ hermes_webui_bind_port }}/api/auth/logout"
+        method: POST
+        body_format: json
+        body: {}
+        headers:
+          Cookie: "{{ hermes_webui_auth.cookies_string }}"
+        status_code: 200
+        follow_redirects: none
+        use_netrc: false
+        use_proxy: false
+        timeout: 10
+      register: hermes_webui_logout
+      failed_when: hermes_webui_logout.status != 200 or hermes_webui_logout.json.ok | default(false) is not sameas true

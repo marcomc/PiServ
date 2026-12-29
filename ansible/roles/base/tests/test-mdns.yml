@@ -1,0 +1,69 @@
+---
+- name: Test Avahi interface configuration on a temporary fixture
+  hosts: localhost
+  gather_facts: false
+  vars:
+    ansible_become: false
+    base_mdns_interface: enp1s0.20
+    base_mdns_config_path: "{{ base_test_mdns_fixture.path }}/avahi.conf"
+  tasks:
+    - name: Create temporary fixture directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: base_test_mdns_fixture
+
+    - name: Exercise configuration and clean up
+      block:
+        - name: Write existing Avahi settings
+          ansible.builtin.copy:
+            dest: "{{ base_mdns_config_path }}"
+            mode: '0644'
+            content: |
+              [server]
+              allow-interfaces=wlan0,eth0
+              deny-interfaces=enp1s0.20
+              [wide-area]
+              enable-wide-area=yes
+              [publish]
+              publish-domain=yes
+
+        - name: Apply interface policy
+          ansible.builtin.import_tasks: ../tasks/mdns-config.yml
+
+        - name: Read configured fixture
+          ansible.builtin.slurp:
+            src: "{{ base_mdns_config_path }}"
+          register: base_test_mdns_configured
+
+        - name: Assert selected interface and preserved settings
+          ansible.builtin.assert:
+            that:
+              - "'allow-interfaces=enp1s0.20' in (base_test_mdns_configured.content | b64decode)"
+              - "'deny-interfaces=' not in (base_test_mdns_configured.content | b64decode)"
+              - "'enable-wide-area=yes' in (base_test_mdns_configured.content | b64decode)"
+              - "'publish-domain=yes' in (base_test_mdns_configured.content | b64decode)"
+
+        - name: Apply interface policy again
+          ansible.builtin.import_tasks: ../tasks/mdns-config.yml
+
+        - name: Assert configuration converged
+          ansible.builtin.assert:
+            that:
+              - not base_mdns_allow_config.changed
+              - not base_mdns_deny_config.changed
+
+        - name: Check invalid interface inputs
+          ansible.builtin.include_tasks: assert-invalid-mdns.yml
+          loop:
+            - ''
+            - eth0,wlan0
+            - '*'
+            - lo
+            - "eth0\n"
+          loop_control:
+            loop_var: invalid_mdns_interface
+      always:
+        - name: Remove temporary fixture
+          ansible.builtin.file:
+            path: "{{ base_test_mdns_fixture.path }}"
+            state: absent

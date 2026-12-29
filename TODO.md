@@ -2,6 +2,24 @@
 
 ## Current
 
+- [ ] **Prepare the standalone Hermes WebUI role for Galaxy publication**
+  - Extract the reusable role and add standalone CI for the supported Debian
+    releases before publishing. Keep host policy and Serve in this repository.
+
+- [ ] **Configure RaiPlaySound CLI favourites file on PiServ**
+  - Upstream: [RaiPlaySound CLI](https://github.com/marcomc/raiplaysound-cli)
+    tracks configurable favourites-file support in its `TODO.md`.
+  - Prerequisite and order:
+    1. Wait until the configurable plain-text favourites-file feature is
+       officially published in a released version of `raiplaysound-cli`.
+    2. Only after that release is available, pin and install that released
+       version in PiServ's Ansible configuration.
+    3. Configure the favourites-file path under the pCloud podcast library;
+       do not deploy or configure this path before the upstream release.
+  - Acceptance:
+    - Verify the configured file is readable through the healthy pCloud mount.
+    - Verify the later scheduled or manual sync consumes the file's favourites.
+
 - [ ] **Validate automatic total-internet-outage recovery**
   - Assessment: PiServ's watchdog is configured to recover its locally
     configured NetworkManager profile and to request a cold reboot after 15
@@ -38,17 +56,23 @@
 - [ ] Validate the managed shutdown email notification path and confirm that a planned
   `sudo systemctl reboot` sends a message with the command, requesting user,
   and UTC request time before the network is stopped.
-- [ ] Reinstate Hermes Agent role CI in the dedicated standalone role repository,
-  and keep the role local workflow intentionally disabled in PiServ until that
-  repository owns the long-term CI matrix.
+- [ ] Reinstate the full Hermes Agent role CI matrix in the dedicated standalone
+  role repository before publication.
 - [ ] Add a CI target that executes the dedicated `wifi_watchdog` test harness
   (`ansible/roles/wifi_watchdog/tests/test-watchdog.sh`) so it is enforced during
   merges and does not regress in isolation.
-- [ ] Extend Hermes/cleanup regression coverage to assert side-effect boundaries
-  (for example, daemon-reload and override teardown in the mock harness) before
-  collapsing them back to no-op coverage.
 
 ## Propositions
+
+- [ ] **Evaluate rclone for pCloud storage**
+  - Assess OAuth setup, FUSE behavior, VFS cache and write durability in an
+    isolated mount. Preserve the existing pcloudcc database, cache and queue
+    until a migration plan is validated.
+- [ ] **Complete the pCloud console client v3 rollout**
+  - V3 preview is the role default and provides the shared mount on PiServ.
+    Plan legacy queue reconciliation separately. Preserve the legacy database
+    and cache.
+  - Revisit the release channel when upstream publishes stable v3.
 
 - [ ] **Automate ASM246X USB 3 link recovery before mount**
   - Priority: **High**

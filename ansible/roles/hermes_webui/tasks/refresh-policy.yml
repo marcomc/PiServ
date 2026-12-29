@@ -1,0 +1,12 @@
+---
+- name: Recover missed restarts after interrupted policy publication
+  when: not hermes_webui_policy_restarted | bool
+  block:
+    - name: Detect stale WebUI settings
+      ansible.builtin.import_tasks: inspect-environment.yml
+
+    - name: Apply pending policy changes before verification
+      ansible.builtin.meta: flush_handlers
+
+- name: Verify the running WebUI consumes both current policies
+  ansible.builtin.import_tasks: verify-listener.yml

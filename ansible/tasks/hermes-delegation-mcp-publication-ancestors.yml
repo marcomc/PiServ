@@ -1,0 +1,150 @@
+---
+- name: Inspect every delegation publication ancestor before mutation
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+    follow: false
+  loop:
+    - path: /
+      required: true
+      owner: root
+      group: root
+      mode_pattern: '^0?[0-7][0145][0145]$'
+    - path: /usr
+      required: true
+      owner: root
+      group: root
+      mode_pattern: '^0?[0-7][0145][0145]$'
+    - path: /usr/bin
+      required: true
+      owner: root
+      group: root
+      mode_pattern: '^0?[0-7][0145][0145]$'
+    - path: /usr/local
+      required: true
+      owner: root
+      group: root
+      mode_pattern: '^0?[0-7][0145][0145]$'
+    - path: /usr/local/lib
+      required: true
+      owner: root
+      group: root
+      mode_pattern: '^0?[0-7][0145][0145]$'
+    - path: "{{ piserv_hermes_delegation_mcp_managed_dir | dirname }}"
+      required: true
+      owner: root
+      group: root
+      mode_pattern: '^0755$'
+    - path: "{{ piserv_hermes_delegation_mcp_managed_dir }}"
+      required: false
+      owner: root
+      group: "{{ hermes_agent_group }}"
+      mode_pattern: '^0750$'
+    - path: /usr/local/libexec
+      required: false
+      owner: root
+      group: root
+      mode_pattern: '^0755$'
+    - path: "{{ piserv_hermes_delegation_mcp_adapter_path | dirname }}"
+      required: false
+      owner: root
+      group: root
+      mode_pattern: '^0755$'
+    - path: /etc
+      required: true
+      owner: root
+      group: root
+      mode_pattern: '^0?[0-7][0145][0145]$'
+    - path: "{{ piserv_hermes_delegation_mcp_broker_sudoers_path | dirname }}"
+      required: true
+      owner: root
+      group: root
+      mode_pattern: '^0?[0-7][0145][0145]$'
+    - path: /var
+      required: true
+      owner: root
+      group: root
+      mode_pattern: '^0?[0-7][0145][0145]$'
+    - path: /var/lib
+      required: true
+      owner: root
+      group: root
+      mode_pattern: '^0?[0-7][0145][0145]$'
+    - path: "{{ hermes_agent_home }}"
+      required: true
+      owner: "{{ hermes_agent_user }}"
+      group: "{{ hermes_agent_group }}"
+      mode_pattern: '^0700$'
+    - path: "{{ hermes_agent_home }}/profiles"
+      required: false
+      owner: "{{ hermes_agent_user }}"
+      group: "{{ hermes_agent_group }}"
+      mode_pattern: '^07[0145][0145]$'
+  register: piserv_hermes_delegation_mcp_publication_ancestor_states
+  changed_when: false
+  check_mode: false
+
+- name: Authenticate every delegation publication ancestor before mutation
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists or not item.item.required
+      - not item.stat.exists or item.stat.isdir
+      - not item.stat.exists or not item.stat.islnk
+      - not item.stat.exists or item.stat.pw_name == item.item.owner
+      - not item.stat.exists or item.stat.gr_name == item.item.group
+      - >-
+        not item.stat.exists or
+        item.stat.mode is match(item.item.mode_pattern)
+    fail_msg: >-
+      {{ item.item.path }} must be absent for managed creation or an exact
+      canonical directory with the required ownership and non-writable mode
+      before privileged delegation artifacts are published.
+  loop: "{{ piserv_hermes_delegation_mcp_publication_ancestor_states.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+
+- name: Authenticate the delegation ancestor canonicalization executable
+  ansible.builtin.stat:
+    path: /usr/bin/realpath
+    follow: false
+  register: piserv_hermes_delegation_mcp_realpath_state
+  changed_when: false
+  check_mode: false
+
+- name: Require the trusted delegation ancestor canonicalization executable
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_delegation_mcp_realpath_state.stat.exists
+      - piserv_hermes_delegation_mcp_realpath_state.stat.isreg
+      - not piserv_hermes_delegation_mcp_realpath_state.stat.islnk
+      - piserv_hermes_delegation_mcp_realpath_state.stat.pw_name == 'root'
+      - piserv_hermes_delegation_mcp_realpath_state.stat.gr_name == 'root'
+      - piserv_hermes_delegation_mcp_realpath_state.stat.mode == '0755'
+    fail_msg: >-
+      /usr/bin/realpath must be a root-owned regular executable before it is
+      used to authenticate delegation publication ancestors.
+
+- name: Canonicalize every existing delegation publication ancestor
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/realpath
+      - "{{ item.item.path }}"
+  loop: "{{ piserv_hermes_delegation_mcp_publication_ancestor_states.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+  register: piserv_hermes_delegation_mcp_publication_ancestor_canonical_states
+  changed_when: false
+  check_mode: false
+  when: item.stat.exists
+
+- name: Require exact canonical delegation publication ancestors
+  ansible.builtin.assert:
+    that:
+      - item.stdout == item.item.item.path
+    fail_msg: >-
+      {{ item.item.item.path }} canonicalizes to {{ item.stdout }}. Refusing to
+      publish a privileged delegation artifact through another path.
+  loop: >-
+    {{ piserv_hermes_delegation_mcp_publication_ancestor_canonical_states.results }}
+  loop_control:
+    label: "{{ item.item.item.path }}"
+  when: not (item.skipped | default(false))

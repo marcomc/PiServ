@@ -1,0 +1,129 @@
+---
+- name: Verify coexisting hardened Hermes MCP SSH Match policies
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    hermes_mcp_ssh_messaging_path: >-
+      /etc/ssh/sshd_config.d/60-codex-hermes-mcp.conf
+    piserv_hermes_mcp_ssh_trusted_preceding_match_configs:
+      - path: /etc/ssh/sshd_config.d/60-codex-hermes-mcp.conf
+        user: codex-hermes-mcp
+        authorized_keys_path: /var/lib/codex-hermes-mcp/.ssh/authorized_keys
+        wrapper_path: /usr/local/libexec/hermes-agent/codex-mcp-ssh
+  tasks:
+    - name: Render the actual messaging endpoint policy
+      ansible.builtin.set_fact:
+        hermes_mcp_ssh_messaging_policy: >-
+          {{ lookup('ansible.builtin.template', '../playbooks/templates/hermes-mcp-ssh-sshd.conf.j2') }}
+      vars:
+        piserv_hermes_mcp_ssh_user: codex-hermes-mcp
+        piserv_hermes_mcp_ssh_authorized_keys_path: /var/lib/codex-hermes-mcp/.ssh/authorized_keys
+        piserv_hermes_mcp_ssh_wrapper_path: /usr/local/libexec/hermes-agent/codex-mcp-ssh
+
+    - name: Model the authenticated messaging policy read before delegation
+      ansible.builtin.set_fact:
+        piserv_hermes_mcp_ssh_preceding_sshd_config:
+          results:
+            - item: "{{ hermes_mcp_ssh_messaging_path }}"
+              content: "{{ hermes_mcp_ssh_messaging_policy | b64encode }}"
+
+    - name: Accept the exact managed messaging policy before delegation
+      ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-trusted-preceding.yml
+
+    - name: Verify the unpublished messaging policy is deferred only in check mode
+      when: ansible_check_mode
+      block:
+        - name: Model an unpublished messaging policy
+          ansible.builtin.set_fact:
+            piserv_hermes_mcp_ssh_preceding_sshd_config:
+              results: []
+            piserv_hermes_mcp_ssh_predicted_preceding_config_paths:
+              - "{{ hermes_mcp_ssh_messaging_path }}"
+
+        - name: Defer authentication of the predicted missing policy
+          ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-trusted-preceding.yml
+
+        - name: Require an unpredicted missing policy to fail
+          block:
+            - name: Clear predicted policies
+              ansible.builtin.set_fact:
+                piserv_hermes_mcp_ssh_predicted_preceding_config_paths: []
+
+            - name: Authenticate the unpredicted missing policy
+              ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-trusted-preceding.yml
+
+            - name: Fail if the missing policy was accepted
+              ansible.builtin.fail:
+                msg: An unpredicted missing policy must fail authentication.
+          rescue:
+            - name: Require the intended authentication failure
+              ansible.builtin.assert:
+                that:
+                  - >-
+                    ansible_failed_task.name ==
+                    'Require exact trusted preceding Hermes MCP SSH Match policies'
+
+        - name: Mark the existing policy as predicted to change
+          ansible.builtin.set_fact:
+            piserv_hermes_mcp_ssh_predicted_preceding_config_paths:
+              - "{{ hermes_mcp_ssh_messaging_path }}"
+
+    - name: Reject a changed directive even when the Match boundaries are intact
+      block:
+        - name: Model a sibling missing its user RC restriction
+          ansible.builtin.set_fact:
+            piserv_hermes_mcp_ssh_preceding_sshd_config:
+              results:
+                - item: "{{ hermes_mcp_ssh_messaging_path }}"
+                  content: >-
+                    {{ hermes_mcp_ssh_messaging_policy | replace('PermitUserRC no', '') | b64encode }}
+
+        - name: Authenticate all directives of the existing policy
+          ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-trusted-preceding.yml
+
+        - name: Fail if a partial predecessor policy was trusted
+          ansible.builtin.fail:
+            msg: The preceding endpoint must have its complete managed policy.
+      rescue:
+        - name: Require rejection by the trusted predecessor check
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require exact trusted preceding Hermes MCP SSH Match policies'
+
+    - name: Reject a preceding managed policy without Match all reset
+      block:
+        - name: Model a messaging policy missing its Match reset
+          ansible.builtin.set_fact:
+            piserv_hermes_mcp_ssh_preceding_sshd_config:
+              results:
+                - item: "{{ hermes_mcp_ssh_messaging_path }}"
+                  content: >-
+                    {{ (hermes_mcp_ssh_messaging_policy |
+                    regex_replace('(?m)^Match all$', 'Match User accidental')) |
+                    b64encode }}
+
+        - name: Validate the incomplete preceding messaging policy
+          ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-trusted-preceding.yml
+
+        - name: Fail if the incomplete preceding policy was accepted
+          ansible.builtin.fail:
+            msg: A sibling Match policy must end with Match all.
+      rescue:
+        - name: Assert the intended sibling policy validation failed
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require exact trusted preceding Hermes MCP SSH Match policies'
+
+    - name: Model a standalone delegation endpoint with messaging disabled
+      ansible.builtin.set_fact:
+        piserv_hermes_mcp_ssh_trusted_preceding_match_configs: []
+        piserv_hermes_mcp_ssh_preceding_sshd_config:
+          results: []
+
+    - name: Accept standalone delegation without a disabled messaging policy
+      ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-trusted-preceding.yml

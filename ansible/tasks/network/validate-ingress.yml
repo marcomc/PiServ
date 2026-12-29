@@ -1,0 +1,35 @@
+---
+- name: Read UFW policy before exposing the listener
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - status
+      - verbose
+  register: piserv_network_ufw_status
+  changed_when: false
+  check_mode: false
+  become: true
+
+- name: Require default deny and Tailscale ingress
+  ansible.builtin.assert:
+    that:
+      - "'Status: active' in piserv_network_ufw_status.stdout"
+      - "'Default: deny (incoming)' in piserv_network_ufw_status.stdout"
+      - >-
+        piserv_network_ufw_status.stdout is regex(
+          '(?m)^Anywhere\\s+on\\s+tailscale0\\s+ALLOW IN\\s+Anywhere'
+          ~ '\\s+# PiServ Tailscale ingress$'
+        )
+    fail_msg: Apply the PiServ firewall policy before exposing this listener.
+
+- name: Require each trusted IPv4 ingress rule
+  ansible.builtin.assert:
+    that:
+      - >-
+        piserv_network_ufw_status.stdout is regex(
+          '(?m)^Anywhere\\s+ALLOW IN\\s+'
+          ~ (item | regex_escape)
+          ~ '\\s+# PiServ trusted IPv4 ingress$'
+        )
+    fail_msg: Apply the PiServ trusted IPv4 ingress policy before exposing this listener.
+  loop: "{{ piserv_firewall_trusted_ipv4_cidrs | default([]) }}"

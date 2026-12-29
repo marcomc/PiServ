@@ -1,0 +1,20 @@
+---
+- name: Reject invalid network policy
+  block:
+    - name: Run policy derivation with invalid inputs
+      ansible.builtin.include_tasks: network-policy-host-fixture.yml
+      vars:
+        network_interface_records: "{{ network_fixture }}"
+        piserv_firewall_trusted_networks_mode: "{{ policy_case.mode }}"
+        piserv_firewall_excluded_cidrs: "{{ policy_case.excluded }}"
+        piserv_firewall_additional_trusted_cidrs: "{{ policy_case.additional }}"
+        piserv_firewall_manual_trusted_cidrs: "{{ policy_case.manual }}"
+
+    - name: Fail if invalid policy was accepted
+      ansible.builtin.fail:
+        msg: Network validation unexpectedly succeeded.
+  rescue:
+    - name: Verify the intended policy validation rejected the input
+      ansible.builtin.assert:
+        that:
+          - ansible_failed_task.name == policy_case.expected_task

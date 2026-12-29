@@ -89,6 +89,12 @@ omitted, the daily sync command still runs and skips the email summary.
 matching keys from `raiplaysound_cli_config_defaults`; omitted keys keep their
 role defaults.
 
+For CLI 2.6.0 and later, `EMAIL_FORMAT` selects `grouped` (the default
+compact HTML layout), `timeline` (HTML grouped by episode date), or `text`
+(plain text only). Set it in `raiplaysound_cli_config` to override the
+default. Create-only mode preserves an existing config file, including its
+current email format.
+
 Config management modes:
 
 | Mode | Variables | Behavior |
@@ -104,6 +110,7 @@ site-specific mount or storage health check.
 
 ```sh
 ANSIBLE_ROLES_PATH=.. ansible-playbook --syntax-check tests/test.yml
+ansible-playbook -i localhost, -c local tests/test-email-format.yml
 ansible-lint .
 python3 tests/test_release_resolution.py
 python3 tests/test_install_transition.py

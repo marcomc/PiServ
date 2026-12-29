@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Notify on pcloudcc token failures, rearming after an observed recovery."""
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shlex
+import socket
+import subprocess
+import tempfile
+
+USER = {{ pcloudcc_runtime_user | to_json }}
+SERVICE = {{ pcloudcc_user_service_name | to_json }}
+MOUNT = {{ pcloudcc_mount_root | to_json }}
+RECIPIENT = {{ pcloudcc_auth_notification_recipient | to_json }}
+STATE = Path("/var/lib/pcloudcc-auth-notify/alerted")
+STATUS = re.compile(r"^Down: .*?, status is ([A-Z_]+)\s*$")
+HEALTHY = {"READY", "UPLOADING", "DOWNLOADING", "DOWNLOADINGANDUPLOADING"}
+HEALTHY_PATTERN = "(READY|UPLOADING|DOWNLOADING|DOWNLOADINGANDUPLOADING)"
+DECISIVE_PATTERN = "(READY|UPLOADING|DOWNLOADING|DOWNLOADINGANDUPLOADING|BAD_LOGIN_TOKEN)"
+
+
+def latest_status(records):
+    """Read newest-first journal records, ignoring unrelated output."""
+    for record in records:
+        match = STATUS.search(record.get("MESSAGE", ""))
+        if match:
+            return match.group(1), record["__CURSOR"]
+    return None
+
+
+def query_status(uid, pattern, after=None):
+    command = [
+        "/usr/bin/journalctl", "--no-pager", "--output=json",
+        # --lines=1 implies reverse traversal with --grep. Scan forward after a cursor.
+        "--lines=+1" if after else "--lines=1",
+        f"--grep=^Down: .*, status is {pattern}$",
+        f"_UID={uid}", f"_SYSTEMD_USER_UNIT={SERVICE}",
+    ]
+    if after:
+        command.append(f"--after-cursor={after}")
+    result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+    # JSON output may be empty when --grep finds no entries.
+    if (result.returncode == 1 and result.stdout.strip() in ("", "-- No entries --")
+            and not result.stderr):
+        return None
+    result.check_returncode()
+    return latest_status(json.loads(line) for line in result.stdout.splitlines())
+
+
+def notify():
+    host = socket.gethostname()
+    payload = "\n".join([
+        f"To: {RECIPIENT}",
+        f"Subject: [{host}] pCloud login required",
+        "",
+        "pcloudcc reported BAD_LOGIN_TOKEN. The mount may be unavailable.",
+        f"Connect as {USER} and run",
+        "",
+        shlex.join([{{ pcloudcc_login_command | to_json }}]),
+        "",
+        "The helper prompts for the password and any required two-factor code.",
+        "",
+        "Preserve ~/.pcloud and its cache. Do not unlink or reset the client.",
+        "",
+    ])
+    subprocess.run(
+        ["/usr/sbin/sendmail", "-t"],
+        input=payload, text=True, check=True, timeout=30,
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    )
+
+
+def main():
+    uid = pwd.getpwnam(USER).pw_uid
+    status = query_status(uid, DECISIVE_PATTERN)
+    if status is None:
+        return 0
+    if status[0] in HEALTHY:
+        STATE.unlink(missing_ok=True)
+    elif status[0] == "BAD_LOGIN_TOKEN":
+        if STATE.exists():
+            cursor = STATE.read_text(encoding="utf-8").strip()
+            if not cursor:
+                raise ValueError("Empty pcloudcc notification cursor")
+            if query_status(uid, HEALTHY_PATTERN, after=cursor) is None:
+                return 0
+            # The client may have recovered again while querying the journal.
+            status = query_status(uid, DECISIVE_PATTERN)
+            if status is None or status[0] != "BAD_LOGIN_TOKEN":
+                if status and status[0] in HEALTHY:
+                    STATE.unlink(missing_ok=True)
+                return 0
+        notify()
+        # Persist only after successful delivery. Failed delivery is retried.
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=STATE.parent, delete=False
+        ) as handle:
+            handle.write(status[1])
+            temporary = handle.name
+        os.replace(temporary, STATE)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

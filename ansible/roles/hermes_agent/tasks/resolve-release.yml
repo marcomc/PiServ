@@ -1,0 +1,88 @@
+---
+- name: Validate explicitly pinned Hermes release inputs
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_repo_version is match('^[a-f0-9]{40}$')
+      - hermes_agent_version is match('^[0-9]+[.][0-9]+[.][0-9]+$')
+      - hermes_agent_installer_checksum is match('^sha256:[a-f0-9]{64}$')
+  when: hermes_agent_repo_version != 'latest'
+
+- name: Resolve the latest stable Hermes release redirect
+  ansible.builtin.uri:
+    url: https://github.com/NousResearch/hermes-agent/releases/latest
+    follow_redirects: none
+    status_code: 302
+  delegate_to: localhost
+  become: false
+  register: hermes_agent_latest_release
+  changed_when: false
+  check_mode: false
+  when: hermes_agent_repo_version == 'latest'
+
+- name: Validate the stable Hermes release redirect
+  ansible.builtin.assert:
+    that:
+      - >-
+        hermes_agent_latest_release.location is
+        match('^https://github[.]com/NousResearch/hermes-agent/releases/tag/v[0-9]+[.][0-9]+[.][0-9]+$')
+  when: hermes_agent_repo_version == 'latest'
+
+- name: Resolve the release tag to an immutable commit
+  ansible.builtin.command:
+    argv:
+      - git
+      - ls-remote
+      - https://github.com/NousResearch/hermes-agent.git
+      - "refs/tags/{{ hermes_agent_latest_release.location | basename }}"
+      - "refs/tags/{{ hermes_agent_latest_release.location | basename }}^{}"
+  delegate_to: localhost
+  become: false
+  register: hermes_agent_release_commit
+  changed_when: false
+  check_mode: false
+  when: hermes_agent_repo_version == 'latest'
+
+- name: Validate the resolved Hermes commit
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_release_commit.stdout_lines | length in [1, 2]
+      - >-
+        (hermes_agent_release_commit.stdout_lines | last | split | first)
+        is match('^[a-f0-9]{40}$')
+      - >-
+        (hermes_agent_release_commit.stdout_lines | last | split | last) ==
+        'refs/tags/' ~ (hermes_agent_latest_release.location | basename) ~
+        ('^{}' if hermes_agent_release_commit.stdout_lines | length == 2 else '')
+  when: hermes_agent_repo_version == 'latest'
+
+- name: Resolve the installer checksum from the same commit
+  ansible.builtin.uri:
+    url: >-
+      https://raw.githubusercontent.com/NousResearch/hermes-agent/{{
+      hermes_agent_release_commit.stdout_lines | last | split | first }}/scripts/install.sh
+    return_content: true
+  delegate_to: localhost
+  become: false
+  register: hermes_agent_release_installer
+  changed_when: false
+  check_mode: false
+  when: hermes_agent_repo_version == 'latest'
+
+- name: Validate the resolved installer content
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_release_installer.content | length > 0
+  when: hermes_agent_repo_version == 'latest'
+
+- name: Freeze resolved Hermes release inputs for this run
+  ansible.builtin.set_fact:
+    hermes_agent_resolved_repo_version: >-
+      {{ hermes_agent_release_commit.stdout_lines | last | split | first }}
+    hermes_agent_resolved_version: >-
+      {{ hermes_agent_latest_release.location | basename | regex_replace('^v', '') }}
+    hermes_agent_resolved_installer_url: >-
+      https://raw.githubusercontent.com/NousResearch/hermes-agent/{{
+      hermes_agent_release_commit.stdout_lines | last | split | first }}/scripts/install.sh
+    hermes_agent_resolved_installer_checksum: >-
+      sha256:{{ hermes_agent_release_installer.content | hash('sha256') }}
+  when: hermes_agent_repo_version == 'latest'

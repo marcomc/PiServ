@@ -68,6 +68,23 @@
         hermes_agent_tool_catalog_output:
           stdout: "{{ valid_catalog ~ mcp_catalog }}"
 
+    - name: Accept the catalog when the project enables cronjob
+      ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/validate-tool-catalog-result.yml
+      vars:
+        hermes_agent_enabled_toolsets:
+          - memory
+          - skills
+          - cronjob
+        hermes_agent_disabled_toolsets: >-
+          {{ ['bfl', 'browser', 'clarify', 'code_execution', 'computer_use',
+              'context_engine', 'delegation', 'file', 'homeassistant',
+              'image_gen', 'session_search', 'spotify', 'stt', 'terminal',
+              'todo', 'tts', 'video', 'video_gen', 'vision', 'web',
+              'x_search', 'yuanbao'] }}
+        hermes_agent_tool_catalog_output:
+          stdout: >-
+            {{ valid_catalog | replace('no disabled  cronjob', 'yes enabled  cronjob') }}
+
     - name: Reject incomplete or ambiguous Hermes tool catalogs
       ansible.builtin.include_tasks: reject-hermes-tool-catalog.yml
       loop:

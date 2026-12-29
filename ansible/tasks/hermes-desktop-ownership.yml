@@ -1,0 +1,182 @@
+---
+- name: Inspect Caddy directories without following links
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    get_checksum: false
+  loop:
+    - /etc/caddy
+    - "{{ piserv_hermes_desktop_tls_dir }}"
+  register: piserv_hermes_desktop_directories
+
+- name: Require existing Caddy directories to be private root-controlled directories
+  ansible.builtin.assert:
+    that:
+      - item.stat.isdir | default(false)
+      - item.stat.uid == 0
+      - item.stat.mode is match('^0[0-7][0145][0145]$')
+    fail_msg: Refusing a linked or writable-by-others Caddy directory.
+  loop: "{{ piserv_hermes_desktop_directories.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stat.exists
+
+- name: Inspect the Caddy configuration
+  ansible.builtin.stat:
+    path: /etc/caddy/Caddyfile
+    follow: false
+    checksum_algorithm: md5  # Debian records conffile digests in this format.
+  register: piserv_hermes_desktop_caddyfile
+
+- name: Require a root-owned exclusive Caddy configuration
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_desktop_caddyfile.stat.isreg | default(false)
+      - piserv_hermes_desktop_caddyfile.stat.nlink == 1
+      - piserv_hermes_desktop_caddyfile.stat.uid == 0
+      - piserv_hermes_desktop_caddyfile.stat.mode is match('^0[0-7][0145][0145]$')
+    fail_msg: Refusing a linked, non-regular or non-root-controlled Caddy configuration.
+  when: piserv_hermes_desktop_caddyfile.stat.exists
+
+- name: Read the existing Caddy configuration
+  ansible.builtin.slurp:
+    src: /etc/caddy/Caddyfile
+  register: piserv_hermes_desktop_existing_caddyfile
+  no_log: true
+  when: piserv_hermes_desktop_caddyfile.stat.exists
+
+- name: Define the previous dedicated Desktop configuration
+  ansible.builtin.set_fact:
+    piserv_hermes_desktop_previous_caddy_config: >-
+      {{ piserv_hermes_desktop_caddy_config | replace('reverse_proxy 127.0.0.1:9120', 'reverse_proxy 127.0.0.1:9119') }}
+
+- name: Identify the current and previous dedicated Desktop configurations
+  ansible.builtin.set_fact:
+    piserv_hermes_desktop_managed: >-
+      {{ piserv_hermes_desktop_caddyfile.stat.exists and
+         (piserv_hermes_desktop_existing_caddyfile.content | b64decode)
+         in [piserv_hermes_desktop_caddy_config, piserv_hermes_desktop_previous_caddy_config] }}
+    piserv_hermes_desktop_current: >-
+      {{ piserv_hermes_desktop_caddyfile.stat.exists and
+         (piserv_hermes_desktop_existing_caddyfile.content | b64decode) == piserv_hermes_desktop_caddy_config }}
+
+- name: Identify the Caddy services and their effective unit files
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - "{{ item }}"
+      - --property=LoadState,ActiveState,FragmentPath,DropInPaths,User
+  loop:
+    - caddy.service
+    - caddy-api.service
+  register: piserv_hermes_desktop_units
+  changed_when: false
+  check_mode: false
+
+- name: Require an absent or dedicated packaged Caddy service
+  vars:
+    unit: "{{ piserv_hermes_desktop_units.results[0].stdout_lines }}"
+    alternate: "{{ piserv_hermes_desktop_units.results[1].stdout_lines }}"
+  ansible.builtin.assert:
+    that:
+      - "'ActiveState=inactive' in alternate"
+      - "'ActiveState=active' in unit or 'ActiveState=inactive' in unit"
+      - "'DropInPaths=' in unit"
+      - >-
+        ('LoadState=not-found' in unit and 'ActiveState=inactive' in unit) or
+        ('LoadState=loaded' in unit and 'User=caddy' in unit and
+         ('FragmentPath=/usr/lib/systemd/system/caddy.service' in unit or
+          'FragmentPath=/lib/systemd/system/caddy.service' in unit))
+      - "'ActiveState=inactive' in unit or piserv_hermes_desktop_managed"
+    fail_msg: Refusing an active Caddy without a managed Caddyfile or a conflicting Caddy unit.
+
+# A fresh install and an interrupted install can both leave Debian's stock file.
+- name: Authenticate the inactive package default before replacing it
+  when: piserv_hermes_desktop_caddyfile.stat.exists and not piserv_hermes_desktop_managed
+  block:
+    - name: Read the Caddy package status and conffile checksums
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/dpkg-query
+          - -W
+          - '-f=${db:Status-Status}\n${Conffiles}'
+          - caddy
+        expand_argument_vars: false
+      register: piserv_hermes_desktop_package
+      check_mode: false
+      changed_when: false
+      failed_when: false
+
+    - name: Refuse to replace an unrelated Caddy configuration
+      ansible.builtin.assert:
+        that:
+          - "'LoadState=loaded' in piserv_hermes_desktop_units.results[0].stdout_lines"
+          - "'ActiveState=inactive' in piserv_hermes_desktop_units.results[0].stdout_lines"
+          - piserv_hermes_desktop_package.rc == 0
+          - piserv_hermes_desktop_package.stdout_lines | first == 'installed'
+          - >-
+            ('/etc/caddy/Caddyfile ' ~ piserv_hermes_desktop_caddyfile.stat.checksum)
+            in (piserv_hermes_desktop_package.stdout_lines | map('trim') | list)
+        fail_msg: Require a dedicated Desktop configuration or an inactive, unmodified Debian package default.
+
+- name: Inspect the Desktop certificate and key without following links
+  ansible.builtin.stat:
+    path: "{{ piserv_hermes_desktop_tls_dir }}/{{ item }}"
+    follow: false
+    get_checksum: false
+  loop:
+    - cert.pem
+    - key.pem
+  register: piserv_hermes_desktop_tls_files
+
+- name: Reject incomplete Desktop TLS material
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_desktop_tls_files.results[0].stat.exists == piserv_hermes_desktop_tls_files.results[1].stat.exists
+    fail_msg: The Desktop certificate and key must both exist or both be absent.
+
+- name: Require TLS material for an existing Desktop configuration
+  ansible.builtin.assert:
+    that:
+      - not piserv_hermes_desktop_managed or piserv_hermes_desktop_tls_files.results[0].stat.exists
+    fail_msg: Refusing to replace missing TLS material for an existing Desktop configuration.
+
+- name: Require exclusive root-owned Desktop TLS files
+  ansible.builtin.assert:
+    that:
+      - item.stat.isreg | default(false)
+      - item.stat.nlink == 1
+      - item.stat.uid == 0
+      - item.stat.mode is match('^0[0-7][0145][0145]$')
+      - item.item != 'key.pem' or item.stat.mode in ['0600', '0640']
+    fail_msg: Refusing linked, non-regular or insecure Desktop TLS files.
+  loop: "{{ piserv_hermes_desktop_tls_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stat.exists
+
+- name: Validate existing Desktop TLS material before mutation
+  ansible.builtin.import_tasks: hermes-desktop-validate-tls.yml
+  when: piserv_hermes_desktop_tls_files.results[0].stat.exists
+
+- name: Check ownership of active routes before writing the Desktop configuration
+  when: "'ActiveState=active' in piserv_hermes_desktop_units.results[0].stdout_lines"
+  ansible.builtin.include_tasks: hermes-desktop-active.yml
+
+- name: Require unused Desktop and admin sockets before starting an inactive Caddy
+  when: "'ActiveState=inactive' in piserv_hermes_desktop_units.results[0].stdout_lines"
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import socket, sys
+        for address in (("127.0.0.1", 2019), (sys.argv[1], 443)):
+            with socket.socket() as sock:
+                sock.settimeout(3)
+                if sock.connect_ex(address) == 0:
+                    raise SystemExit("A listener is active outside the managed Caddy service")
+      - "{{ piserv_hermes_desktop_bind }}"
+  check_mode: false
+  changed_when: false

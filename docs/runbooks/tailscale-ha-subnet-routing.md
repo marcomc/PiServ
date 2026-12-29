@@ -19,10 +19,10 @@ non-Tailscale LAN devices by their normal IPv4 addresses.
 
 ## Policy
 
-PiServ advertises the current IPv4 prefix of its default route. Every router in
-the HA group must advertise the exact same prefix. PiServ enables IPv4
-forwarding, keeps Tailscale source NAT enabled, and rejects imported subnet
-routes.
+PiServ advertises the networks discovered on its selected interfaces plus
+`piserv_tailscale_gateway_ipv4_cidrs`. Every router in an HA group must
+advertise the exact same prefix for that route. PiServ enables IPv4 forwarding,
+keeps Tailscale source NAT enabled, and rejects imported subnet routes.
 
 The Tailscale control plane chooses the active router and fails over to another
 member when the active router becomes unavailable. PiServ does not manage route
@@ -30,11 +30,18 @@ approval, tailnet grants, or peer-router configuration.
 
 ## Apply
 
-Install pinned dependencies and apply both policies:
+Activate the controller Python environment containing `ansible-playbook`, then
+copy `ansible/vars/tailscale-network.yml.example` to the ignored
+`ansible/vars/tailscale-network.yml` and set
+`piserv_tailscale_gateway_ipv4_cidrs` to the gateway-reachable networks. Use
+an explicit empty list when there are none. The placeholder fails before
+changing advertised routes, preventing accidental withdrawal. Then install
+pinned dependencies and apply both policies:
 
 ```sh
 ansible-galaxy role install -r ansible/requirements.yml --roles-path .ansible/roles --force
 ansible-galaxy collection install -r ansible/requirements.yml --force
+python -m pip install -r ansible/controller-requirements.txt
 ansible-playbook ansible/playbooks/tailscale.yml
 ansible-playbook ansible/playbooks/firewall.yml
 ```
@@ -42,9 +49,11 @@ ansible-playbook ansible/playbooks/firewall.yml
 Expected result:
 
 - `net.ipv4.ip_forward` is `1`.
-- PiServ advertises the IPv4 prefix of its current default route.
+- PiServ advertises the discovered interface networks and configured gateway
+  networks.
 - `RouteAll` is `false` and `NoSNAT` is `false`.
-- UFW permits forwarded traffic from `tailscale0` only to the local IPv4 LAN.
+- Tailscale netfilter mode `on`, approved routes, and Tailnet grants govern
+  forwarded Tailnet traffic.
 
 ## Approve Route
 
@@ -100,11 +109,16 @@ sudo tailscale set --accept-routes=false
 ansible-playbook ansible/playbooks/tailscale.yml
 ```
 
-If PiServ no longer advertises the local LAN, reapply the Tailscale playbook.
-Do not manually add broad UFW forwarding rules; restore the managed firewall
-policy instead.
+If PiServ no longer advertises the intended networks, verify the discovery
+interfaces and gateway list, then reapply the Tailscale playbook.
 
 ## Observed PiServ State
+
+On 2026-12-18, all three subnet routers were online and advertised four
+networks. One route was approved on each router; the others awaited approval.
+Route approval and Tailnet grants are administrative controls; review them
+when changing access.
+End-to-end tests for every route and the controlled HA failover remain pending.
 
 Before the HA policy was applied on 2026-07-13:
 
@@ -125,5 +139,5 @@ LAN and Tailscale administration: passed
 advertised route activation: pending Tailscale admin-console approval
 ```
 
-Follow-up action: approve PiServ's advertised route and perform the controlled
-failover test from a remote tailnet client.
+Follow-up action: review the pending routes and perform the controlled failover
+test from a remote tailnet client when authorized.

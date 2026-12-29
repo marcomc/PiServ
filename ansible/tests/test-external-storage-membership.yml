@@ -1,0 +1,129 @@
+---
+- name: Test external storage membership reconciliation in isolation
+  hosts: localhost
+  gather_facts: false
+  vars:
+    piserv_external_storage_group: external-data
+    piserv_external_storage_service_users:
+      - configured-service
+    piserv_external_storage_group_result:
+      changed: false
+  tasks:
+    - name: Create isolated membership fixture directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: piserv-storage-membership-
+      register: fixture
+
+    - name: Exercise storage membership ownership
+      block:
+        - name: Install isolated getent and gpasswd fixtures
+          ansible.builtin.copy:
+            dest: "{{ fixture.path }}/{{ item }}"
+            mode: "0700"
+            content: |
+              #!/usr/bin/env python3
+              import json
+              import os
+              import sys
+              from pathlib import Path
+
+              state = Path(os.environ["STORAGE_FIXTURE_STATE"])
+              members = json.loads(state.read_text())
+              if Path(sys.argv[0]).name == "getent":
+                  assert sys.argv[1:] == ["group", os.environ["STORAGE_FIXTURE_GROUP"]]
+                  print(f"{sys.argv[2]}:x:1234:{','.join(members)}")
+              else:
+                  assert sys.argv[1] == "--delete"
+                  assert sys.argv[3] == os.environ["STORAGE_FIXTURE_GROUP"]
+                  members.remove(sys.argv[2])
+                  state.write_text(json.dumps(members))
+          loop:
+            - getent
+            - gpasswd
+
+        - name: Exercise the actual reconciliation tasks
+          environment:
+            PATH: "{{ fixture.path }}:{{ lookup('env', 'PATH') }}"
+            STORAGE_FIXTURE_STATE: "{{ fixture.path }}/members.json"
+            STORAGE_FIXTURE_GROUP: "{{ piserv_external_storage_group }}"
+          block:
+            - name: Seed existing role-owned and configured grants plus a stale user
+              ansible.builtin.copy:
+                dest: "{{ fixture.path }}/members.json"
+                content: '["admin", "hermes-agent", "configured-service", "stale"]'
+                mode: "0600"
+
+            - name: Reconcile existing grants
+              ansible.builtin.include_tasks: ../tasks/external-storage-membership.yml
+
+            - name: Read reconciled membership
+              ansible.builtin.slurp:
+                src: "{{ fixture.path }}/members.json"
+              register: reconciled
+
+            - name: Verify only the stale grant was removed
+              ansible.builtin.assert:
+                that:
+                  - >-
+                    (reconciled.content | b64decode | from_json)
+                    == ['admin', 'hermes-agent', 'configured-service']
+
+            - name: Reconcile a second time
+              ansible.builtin.include_tasks: ../tasks/external-storage-membership.yml
+
+            - name: Verify second convergence has no removals
+              ansible.builtin.assert:
+                that:
+                  - piserv_external_storage_stale_users.results | length == 0
+
+            - name: Seed a fresh group without Hermes
+              ansible.builtin.copy:
+                dest: "{{ fixture.path }}/members.json"
+                content: '["admin", "configured-service"]'
+                mode: "0600"
+
+            - name: Reconcile without a Hermes account or grant
+              ansible.builtin.include_tasks: ../tasks/external-storage-membership.yml
+
+            - name: Read fresh membership
+              ansible.builtin.slurp:
+                src: "{{ fixture.path }}/members.json"
+              register: fresh
+
+            - name: Verify storage did not grant Hermes access
+              ansible.builtin.assert:
+                that:
+                  - >-
+                    (fresh.content | b64decode | from_json)
+                    == ['admin', 'configured-service']
+
+            - name: Exercise a different storage group
+              vars:
+                piserv_external_storage_group: other-data
+              block:
+                - name: Seed a Hermes membership in an unrelated group
+                  ansible.builtin.copy:
+                    dest: "{{ fixture.path }}/members.json"
+                    content: '["admin", "hermes-agent", "configured-service"]'
+                    mode: "0600"
+
+                - name: Reconcile the unrelated group
+                  ansible.builtin.include_tasks: ../tasks/external-storage-membership.yml
+
+                - name: Read unrelated group membership
+                  ansible.builtin.slurp:
+                    src: "{{ fixture.path }}/members.json"
+                  register: unrelated
+
+                - name: Verify the exception is limited to external-data
+                  ansible.builtin.assert:
+                    that:
+                      - >-
+                        (unrelated.content | b64decode | from_json)
+                        == ['admin', 'configured-service']
+      always:
+        - name: Remove isolated membership fixtures
+          ansible.builtin.file:
+            path: "{{ fixture.path }}"
+            state: absent

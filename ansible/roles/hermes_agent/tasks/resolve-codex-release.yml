@@ -1,0 +1,64 @@
+---
+- name: Validate explicitly pinned Codex release inputs
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_codex_version is match('^[0-9]+[.][0-9]+[.][0-9]+$')
+      - hermes_agent_codex_archive_checksum is match('^sha256:[a-f0-9]{64}$')
+  when: hermes_agent_codex_version != 'latest'
+
+- name: Resolve the latest stable Codex release
+  ansible.builtin.uri:
+    url: https://github.com/openai/codex/releases/latest
+    follow_redirects: none
+    status_code: 302
+  delegate_to: localhost
+  become: false
+  register: hermes_agent_codex_release
+  changed_when: false
+  check_mode: false
+  when: hermes_agent_codex_version == 'latest'
+
+- name: Validate the Codex release redirect
+  ansible.builtin.assert:
+    that:
+      - >-
+        hermes_agent_codex_release.location is
+        match('^https://github[.]com/openai/codex/releases/tag/rust-v[0-9]+[.][0-9]+[.][0-9]+$')
+  when: hermes_agent_codex_version == 'latest'
+
+- name: Read the immutable Codex release asset metadata
+  ansible.builtin.uri:
+    url: >-
+      https://github.com/openai/codex/releases/expanded_assets/{{ hermes_agent_codex_release.location | basename }}
+    return_content: true
+  delegate_to: localhost
+  become: false
+  register: hermes_agent_codex_assets
+  changed_when: false
+  check_mode: false
+  when: hermes_agent_codex_version == 'latest'
+
+- name: Identify the ARM64 Codex archive digest
+  ansible.builtin.set_fact:
+    hermes_agent_codex_digests: >-
+      {{ hermes_agent_codex_assets.content | regex_findall(
+         'aria-label="Copy to clipboard digest for ' ~
+         (hermes_agent_codex_archive_binary_name | regex_escape) ~
+         '[.]tar[.]gz"[^>]*value="(sha256:[a-f0-9]{64})"') }}
+  when: hermes_agent_codex_version == 'latest'
+
+- name: Require one authenticated Codex archive digest
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_codex_digests | length == 1
+      - >-
+        '/openai/codex/releases/download/' ~ (hermes_agent_codex_release.location | basename) ~
+        '/' ~ hermes_agent_codex_archive_binary_name ~ '.tar.gz' in hermes_agent_codex_assets.content
+  when: hermes_agent_codex_version == 'latest'
+
+- name: Freeze the resolved Codex release inputs
+  ansible.builtin.set_fact:
+    hermes_agent_resolved_codex_version: >-
+      {{ hermes_agent_codex_release.location | basename | regex_replace('^rust-v', '') }}
+    hermes_agent_resolved_codex_checksum: "{{ hermes_agent_codex_digests[0] }}"
+  when: hermes_agent_codex_version == 'latest'

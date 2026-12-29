@@ -1,0 +1,26 @@
+---
+- name: Compare the running service with its installed policy
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'inspect-policy-mounts.py') }}"
+      - "{{ hermes_agent_policy_unit }}"
+      - "{{ hermes_agent_user }}"
+      - "{{ hermes_agent_runtime_generation }}"
+      - "{{ hermes_agent_policy_python | default('') }}"
+      - "{{ hermes_agent_policy_unifi | default('') }}"
+    stdin: >-
+      {{ ([{'source': hermes_agent_managed_config_path, 'destination': hermes_agent_home ~ '/config.yaml'}]
+          + hermes_agent_dashboard_bind_read_only_paths) | to_json }}
+  register: hermes_agent_policy_process
+  changed_when: >-
+    not hermes_agent_policy_verifying and
+    (hermes_agent_policy_process.stdout == 'stale' or hermes_agent_policy_restart_required | default(false) | bool)
+  until: >-
+    hermes_agent_policy_process.rc == 0 and
+    (hermes_agent_policy_process.stdout == 'current' if hermes_agent_policy_verifying
+     else hermes_agent_policy_process.stdout in ['inactive', 'current', 'stale'])
+  retries: 10
+  delay: 2
+  notify: "{{ hermes_agent_policy_handler }}"

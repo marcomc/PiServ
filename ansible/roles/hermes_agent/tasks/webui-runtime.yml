@@ -1,0 +1,16 @@
+---
+- name: Select the installed runtime for the WebUI
+  ansible.builtin.include_tasks: resolve-installed-runtime.yml
+
+- name: Explain fresh-host WebUI preview
+  when: ansible_check_mode and not hermes_agent_installed_python.stat.exists
+  ansible.builtin.debug:
+    msg: WebUI preview is pending Hermes Agent installation. Shared policy, runtime and authentication cannot yet be verified.
+
+- name: Validate shared service policy without changing Agent settings
+  when: hermes_agent_installed_python.stat.exists
+  ansible.builtin.include_tasks: validate-service-policy.yml
+
+- name: Prepare the WebUI workspace mount point as the Agent user
+  when: hermes_agent_installed_python.stat.exists
+  ansible.builtin.include_tasks: prepare-workspace-target.yml

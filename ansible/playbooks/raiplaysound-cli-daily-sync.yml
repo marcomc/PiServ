@@ -27,16 +27,15 @@
   roles:
     - role: raiplaysound_cli
       vars:
-        raiplaysound_cli_release: latest
+        raiplaysound_cli_release: v2.7.0
+        raiplaysound_cli_expected_version: "2.7.0"
         raiplaysound_cli_config_path: "/home/{{ raiplaysound_cli_runtime_user }}/.config/raiplaysound-cli/piserv-daily-sync.conf"
         raiplaysound_cli_config_mode: create
         raiplaysound_cli_manage_user_timer: true
         raiplaysound_cli_service_wants:
           - network-online.target
-          - pcloudcc.service
         raiplaysound_cli_service_after:
           - network-online.target
-          - pcloudcc.service
         raiplaysound_cli_service_requires_mounts_for:
           - /mnt/pcloud
         raiplaysound_cli_service_exec_start_pre:
@@ -44,7 +43,7 @@
             {{ raiplaysound_cli_piserv_health_script }}
             --mount-root /mnt/pcloud
             --target-subpath "My Music/Podcasts/raiplaypodcast"
-            --service-name pcloudcc.service
+            --either-client
         raiplaysound_cli_config:
           TARGET_BASE: /mnt/pcloud/My Music/Podcasts/raiplaypodcast
           RSS_BASE_URL: http://podcast.piguard.home.arpa/raiplaypodcast
@@ -54,3 +53,4 @@
           EMAIL_FROM_NAME: PiServ RaiPlaySound
           EMAIL_SUBJECT_PREFIX: "[PiServ raiplaysound-cli]"
           MSMTP_BIN: /usr/local/bin/msmtp-system
+          EMAIL_FORMAT: grouped

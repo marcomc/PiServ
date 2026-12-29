@@ -1,0 +1,537 @@
+"""Create and verify a private Hermes state archive."""
+
+import argparse
+import datetime
+import fcntl
+import hashlib
+import json
+import os
+import re
+import stat
+import secrets
+import shutil
+import sqlite3
+import tempfile
+import time
+import zipfile
+from pathlib import Path, PurePosixPath
+from urllib.parse import quote
+
+
+MANIFEST = ".hermes-backup-manifest.json"
+ARCHIVE = re.compile(r"hermes-backup-\d{8}T\d{12}Z\.zip")
+# Keep user data while excluding regenerable runtime trees and database sidecars.
+EXCLUDED_DIRS = {
+    "hermes-agent", "__pycache__", ".git", "node_modules", "backups",
+    "state-snapshots", "checkpoints", "browser-profiles", "browser-profile",
+    ".venv", "venv", "site-packages", ".cache", ".tox", ".nox",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache",
+}
+ROOT_RUNTIME = {"installs", "node", "tools", "browser_profiles"}
+KEPT_CACHE = {"images", "audio", "videos", "documents", "screenshots", "citations"}
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+CHUNK = 1024 * 1024
+PRIVATE_FILES = (
+    "spawn-ledger.json.corrupt",
+    "plugins/.install-metadata.json",
+    "plugin-data/hermes-mobile-push/preview_key",
+    "plugin-data/hermes-mobile-push/preview_key.lock",
+)
+RECEIPTS = "logs/update_receipts"
+
+
+def private_record(name):
+    """Recognize only installer records at a home or profile root."""
+    parts = name.split("/")
+    if len(parts) >= 3 and parts[0] == "profiles":
+        if parts[1] in ("", ".", ".."):
+            return False
+        parts = parts[2:]
+    relative = "/".join(parts)
+    return relative in PRIVATE_FILES or (
+        len(parts) == 3 and parts[:2] == RECEIPTS.split("/")
+        and parts[2].endswith(".json")
+    )
+
+
+def private_candidates(root):
+    """Enumerate fixed record locations without following profile links."""
+    prefixes = [""]
+    try:
+        profiles = open_directory(root, ["profiles"])
+    except FileNotFoundError:
+        profiles = None
+    if profiles is not None:
+        try:
+            for name in os.listdir(profiles):
+                info = os.stat(name, dir_fd=profiles, follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode):
+                    prefixes.append("profiles/" + name + "/")
+        finally:
+            os.close(profiles)
+    for prefix in prefixes:
+        yield from (prefix + name for name in PRIVATE_FILES)
+        try:
+            receipts = open_directory(root, (prefix + RECEIPTS).split("/"))
+        except FileNotFoundError:
+            continue
+        try:
+            for name in os.listdir(receipts):
+                if name.endswith(".json"):
+                    yield prefix + RECEIPTS + "/" + name
+        finally:
+            os.close(receipts)
+
+
+def private_stage(home):
+    """Derive a root-controlled, per-home staging directory under /run."""
+    digest = hashlib.sha256(os.fsencode(home)).hexdigest()[:16]
+    return Path("/run") / ("hermes-backup-private-" + digest)
+
+
+def open_directory(root, parts):
+    """Walk directories without following links from a pinned descriptor."""
+    fd = os.dup(root)
+    try:
+        for part in parts:
+            child = os.open(part, DIR_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def stage_private(home, stage):
+    """Copy only installer records the runtime cannot read, without changing them."""
+    if os.geteuid() != 0 or not home.is_absolute() or home.resolve() != home:
+        raise ValueError("Staging requires root and a canonical home")
+    info = stage.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or (
+        stat.S_IMODE(info.st_mode) != 0o750 or info.st_gid != os.getegid()
+    ) or any(stage.iterdir()):
+        raise ValueError("Require an empty systemd-owned private staging directory")
+    try:
+        root = os.open(home, DIR_FLAGS)
+        try:
+            records = {}
+            for name in sorted(private_candidates(root)):
+                parts = name.split("/")
+                try:
+                    parent = open_directory(root, parts[:-1])
+                except FileNotFoundError:
+                    continue
+                try:
+                    try:
+                        info = os.stat(parts[-1], dir_fd=parent, follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if info.st_uid != 0 or not stat.S_ISREG(info.st_mode):
+                        continue
+                    if stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1:
+                        raise ValueError(f"Unexpected private record permissions: {name}")
+                    fd = os.open(parts[-1], FILE_FLAGS, dir_fd=parent)
+                    with os.fdopen(fd, "rb") as source:
+                        before = os.fstat(source.fileno())
+                        if identity(before) != identity(info) or (
+                            before.st_uid != 0 or before.st_nlink != 1
+                            or stat.S_IMODE(before.st_mode) != 0o600
+                        ):
+                            raise ValueError(f"Private record changed: {name}")
+                        target = stage / name
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        for directory in target.parents:
+                            if directory == stage:
+                                break
+                            os.chmod(directory, 0o750)
+                        with target.open("xb") as output:
+                            shutil.copyfileobj(source, output, CHUNK)
+                        os.chmod(target, 0o640)
+                        after = os.fstat(source.fileno())
+                        if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                            after.st_size, after.st_mtime_ns, after.st_ctime_ns
+                        ):
+                            raise ValueError(f"Private record changed: {name}")
+                        checked_stat(parent, parts[-1], before)
+                        records[name] = metadata(before, "file")
+                finally:
+                    os.close(parent)
+            manifest = stage / MANIFEST
+            manifest.write_text(json.dumps(records, sort_keys=True), encoding="utf-8")
+            os.chmod(manifest, 0o640)
+        finally:
+            os.close(root)
+    except BaseException:
+        # systemd removes RuntimeDirectory when this unit fails or stops.
+        raise
+
+
+def excluded(name):
+    """Exclude reproducible trees and transient database sidecars."""
+    parts = name.split("/")
+    if any(part in EXCLUDED_DIRS - {"hermes-agent"} for part in parts):
+        return True
+    root = parts[2:] if len(parts) > 2 and parts[0] == "profiles" else parts
+    return (
+        bool(root) and root[0] in ROOT_RUNTIME
+        or parts[0] == "hermes-agent"
+        or root[:2] == ["runtime", "provider-plugins"]
+        or len(root) > 1 and root[0] == "cache" and root[1] not in KEPT_CACHE
+        or parts[-1] in {".backup.lock", "gateway.pid", "cron.pid"}
+        or name.endswith((".pyc", ".pyo", ".db-wal", ".db-shm", ".db-journal"))
+    )
+
+
+def identity(info):
+    """Identify a filesystem object without following links."""
+    return info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode)
+
+
+def metadata(info, kind):
+    """Record the ownership and permissions that ZIP extraction omits."""
+    return {
+        "kind": kind, "uid": info.st_uid, "gid": info.st_gid,
+        "mode": stat.S_IMODE(info.st_mode), "mtime_ns": info.st_mtime_ns,
+    }
+
+
+def checked_stat(parent, name, expected):
+    """Reject replacement of a source entry while it is being archived."""
+    actual = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    if identity(actual) != identity(expected):
+        raise ValueError(f"Source entry changed: {name}")
+
+
+def snapshot_database(home, relative, output):
+    """Take a bounded SQLite online snapshot, including committed WAL data."""
+    path = home / relative
+    sidecars = [Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")]
+    standalone = not any(sidecar.exists() for sidecar in sidecars)
+    before = path.stat()
+    uri = "file:" + quote(str(path), safe="/") + "?mode=ro"
+    if standalone:
+        # A dormant WAL-mode database cannot create its sidecars on a read-only
+        # mount. Immutable reads are safe only while the file remains unchanged.
+        uri += "&immutable=1"
+    deadline = time.monotonic() + 60
+
+    def progress(_status, _remaining, _total):
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"SQLite snapshot timed out: {relative}")
+
+    try:
+        with sqlite3.connect(uri, uri=True, timeout=5) as source:
+            with sqlite3.connect(output) as target:
+                # Keep the same read snapshot across batches. Reopening the WAL
+                # view on a read-only mount can restart every batch at page one.
+                source.execute("BEGIN")
+                source.execute("SELECT COUNT(*) FROM sqlite_schema").fetchone()
+                source.backup(target, pages=128, progress=progress, sleep=0.1)
+                source.rollback()
+                if target.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                    raise ValueError(f"SQLite integrity check failed: {relative}")
+    except sqlite3.Error as exc:
+        raise ValueError(f"SQLite snapshot failed: {relative}") from exc
+    if standalone:
+        after = path.stat()
+        if identity(before) != identity(after) or (
+            before.st_size, before.st_mtime_ns, before.st_ctime_ns
+        ) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns) or any(
+            sidecar.exists() for sidecar in sidecars
+        ):
+            raise ValueError(f"SQLite source changed during snapshot: {relative}")
+
+
+def write_entry(archive, parent, name, relative, entries, stage, private, home, output):
+    """Archive an entry using directory descriptors and no-follow opens."""
+    if excluded(relative):
+        return
+    if relative == MANIFEST:
+        raise ValueError("Source conflicts with reserved manifest name")
+    info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    if stat.S_ISSOCK(info.st_mode):
+        return  # Live Unix sockets cannot be restored.
+    if stat.S_ISDIR(info.st_mode):
+        fd = os.open(name, DIR_FLAGS, dir_fd=parent)
+        try:
+            if identity(os.fstat(fd)) != identity(info):
+                raise ValueError(f"Source directory changed: {relative}")
+            entries[relative] = metadata(info, "directory")
+            for child in sorted(os.listdir(fd)):
+                write_entry(
+                    archive, fd, child, relative + "/" + child, entries,
+                    stage, private, home, output,
+                )
+        finally:
+            os.close(fd)
+    elif stat.S_ISREG(info.st_mode):
+        if info.st_uid == 0 and info.st_nlink != 1:
+            raise ValueError(f"Refusing a multiply linked root file: {relative}")
+        if relative in private:
+            if metadata(info, "file") != private[relative]:
+                raise ValueError(f"Staged private record changed: {relative}")
+            fd = os.open(stage / relative, FILE_FLAGS)
+        else:
+            fd = os.open(name, FILE_FLAGS, dir_fd=parent)
+        with os.fdopen(fd, "rb") as source:
+            before = os.fstat(source.fileno())
+            if relative not in private and identity(before) != identity(info):
+                raise ValueError(f"Source file changed: {relative}")
+            record = private.get(relative, metadata(before, "file"))
+            digest = hashlib.sha256()
+            if relative.endswith(".db") and relative not in private:
+                with tempfile.TemporaryDirectory(prefix=".sqlite-", dir=output) as temp:
+                    snapshot = Path(temp) / "snapshot.db"
+                    snapshot_database(home, relative, snapshot)
+                    with snapshot.open("rb") as database:
+                        size = copy_payload(archive, relative, database, digest)
+                entries[relative] = dict(record, size=size, sha256=digest.hexdigest())
+                checked_stat(parent, name, info)
+                return
+            size = copy_payload(archive, relative, source, digest)
+            after = os.fstat(source.fileno())
+            if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                after.st_size, after.st_mtime_ns, after.st_ctime_ns
+            ):
+                raise ValueError(f"Source file changed while reading: {relative}")
+            record = dict(record, size=size, sha256=digest.hexdigest())
+            entries[relative] = record
+    elif stat.S_ISLNK(info.st_mode):
+        target = os.fsencode(os.readlink(name, dir_fd=parent))
+        archive.writestr(relative, target)
+        record = metadata(info, "symlink")
+        record.update(size=len(target), sha256=hashlib.sha256(target).hexdigest())
+        entries[relative] = record
+    else:
+        raise ValueError(f"Unsupported source entry: {relative}")
+    checked_stat(parent, name, info)
+
+
+def copy_payload(archive, name, source, digest):
+    """Stream a payload while recording its actual size and digest."""
+    size = 0
+    with archive.open(name, "w", force_zip64=True) as target:
+        while chunk := source.read(CHUNK):
+            target.write(chunk)
+            digest.update(chunk)
+            size += len(chunk)
+    return size
+
+
+def valid_name(name):
+    """Accept only canonical relative ZIP member names."""
+    path = PurePosixPath(name)
+    return (
+        isinstance(name, str) and name not in (MANIFEST, "", ".")
+        and not path.is_absolute() and str(path) == name
+        and all(part not in (".", "..") for part in path.parts)
+        and "\\" not in name and "\x00" not in name
+    )
+
+
+def verify_archive(archive):
+    """Verify every archived payload against the complete recorded inventory."""
+    names = archive.namelist()
+    if len(names) != len(set(names)) or names.count(MANIFEST) != 1:
+        raise ValueError("Missing or duplicate archive entries")
+    manifest = json.loads(archive.read(MANIFEST))
+    if manifest.get("version") != 1:
+        raise ValueError("Unsupported backup manifest")
+    entries = manifest["entries"]
+    expected = {MANIFEST}
+    for name, record in entries.items():
+        if not valid_name(name):
+            raise ValueError("Invalid archive path")
+        for parent in PurePosixPath(name).parents:
+            if str(parent) != "." and entries.get(str(parent), {}).get("kind") != "directory":
+                raise ValueError(f"Invalid archive parent: {name}")
+        kind = record["kind"]
+        if kind == "directory":
+            continue
+        if kind not in ("file", "symlink"):
+            raise ValueError(f"Invalid archive entry type: {name}")
+        expected.add(name)
+        digest = hashlib.sha256()
+        size = 0
+        with archive.open(name) as source:
+            while chunk := source.read(CHUNK):
+                digest.update(chunk)
+                size += len(chunk)
+        if size != record["size"] or digest.hexdigest() != record["sha256"]:
+            raise ValueError(f"Archive payload mismatch: {name}")
+    if set(names) != expected:
+        raise ValueError("Archive inventory mismatch")
+    return manifest
+
+
+def private_directory(path):
+    """Require a canonical, private directory owned by the invoking identity."""
+    if not path.is_absolute() or path.resolve() != path:
+        raise ValueError("Directory must be an absolute canonical path")
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or (
+        stat.S_IMODE(info.st_mode) != 0o700
+    ):
+        raise ValueError("Directory must be private and owned by the invoking identity")
+
+
+def prune(directory, keep, days):
+    """Remove only this helper's old archives after successful publication."""
+    cutoff = time.time() - days * 86400
+    for name in os.listdir(directory):
+        if name == keep or not ARCHIVE.fullmatch(name):
+            continue
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        if stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_mtime < cutoff:
+            os.unlink(name, dir_fd=directory)
+
+
+def backup(home, output, days, stage=None):
+    """Create, verify and atomically publish a private backup."""
+    if days < 1:
+        raise ValueError("Retention must be at least one day")
+    if not home.is_absolute() or home.resolve() != home or (
+        home == output or home in output.parents or output in home.parents
+    ):
+        raise ValueError("Source and destination must be canonical, separate paths")
+    private_directory(output)
+    private = {}
+    if stage is not None:
+        info = stage.lstat()
+        if stage != private_stage(home) or not stat.S_ISDIR(info.st_mode) or (
+            info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o750
+        ):
+            raise ValueError("Invalid private staging directory")
+        private = json.loads((stage / MANIFEST).read_text(encoding="utf-8"))
+        for name in private:
+            if not valid_name(name) or not private_record(name):
+                raise ValueError("Unexpected staged record")
+    directory = os.open(output, DIR_FLAGS)
+    source = os.open(home, DIR_FLAGS)
+    temporary = None
+    try:
+        info = os.fstat(directory)
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError("Backup directory changed")
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        root_info = os.fstat(source)
+        temporary = ".partial-" + secrets.token_hex(16)
+        fd = os.open(
+            temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600, dir_fd=directory,
+        )
+        with os.fdopen(fd, "w+b") as staged:
+            entries = {}
+            with zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
+                for name in sorted(os.listdir(source)):
+                    write_entry(
+                        archive, source, name, name, entries, stage, private, home, output,
+                    )
+                if not private.keys() <= entries.keys():
+                    raise ValueError("A staged private record is missing from the source")
+                if entries.get("config.yaml", {}).get("kind") != "file":
+                    raise ValueError("Required config.yaml is missing or is not a regular file")
+                manifest = {"version": 1, "root": metadata(root_info, "directory"), "entries": entries}
+                archive.writestr(MANIFEST, json.dumps(manifest, sort_keys=True))
+            staged.flush()
+            os.fsync(staged.fileno())
+            staged.seek(0)
+            with zipfile.ZipFile(staged) as archive:
+                verify_archive(archive)
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        name = f"hermes-backup-{stamp}.zip"
+        os.link(
+            temporary, name, src_dir_fd=directory, dst_dir_fd=directory,
+            follow_symlinks=False,
+        )
+        os.unlink(temporary, dir_fd=directory)
+        temporary = None
+        os.fsync(directory)
+        prune(directory, name, days)
+        os.fsync(directory)
+        return name, len(entries)
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary, dir_fd=directory)
+            except FileNotFoundError:
+                pass
+        os.close(source)
+        os.close(directory)
+
+
+def apply_metadata(path, record, symlink=False):
+    """Restore ownership before mode and timestamps."""
+    os.chown(path, record["uid"], record["gid"], follow_symlinks=False)
+    if not symlink:
+        os.chmod(path, record["mode"])
+    os.utime(path, ns=(record["mtime_ns"], record["mtime_ns"]), follow_symlinks=False)
+
+
+def restore(archive_path, destination):
+    """Restore into an existing empty private directory for isolated testing."""
+    private_directory(destination)
+    if any(destination.iterdir()):
+        raise ValueError("Restore destination must be empty")
+    with zipfile.ZipFile(archive_path) as archive:
+        manifest = verify_archive(archive)
+        entries = manifest["entries"]
+        ordered = sorted(entries, key=lambda name: (name.count("/"), name))
+        for name in ordered:
+            record = entries[name]
+            path = destination / name
+            if record["kind"] == "directory":
+                path.mkdir(mode=0o700)
+            elif record["kind"] == "file":
+                with archive.open(name) as source, path.open("xb") as output:
+                    while chunk := source.read(CHUNK):
+                        output.write(chunk)
+                apply_metadata(path, record)
+        for name in ordered:
+            if entries[name]["kind"] == "symlink":
+                path = destination / name
+                os.symlink(os.fsdecode(archive.read(name)), path)
+                apply_metadata(path, entries[name], symlink=True)
+        for name in reversed(ordered):
+            if entries[name]["kind"] == "directory":
+                apply_metadata(destination / name, entries[name])
+        apply_metadata(destination, manifest["root"])
+
+
+def main():
+    """Run the scheduled backup or an explicit isolated restore."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    create = commands.add_parser("backup")
+    create.add_argument("home", type=Path)
+    create.add_argument("output", type=Path)
+    create.add_argument("--retention-days", type=int, required=True)
+    create.add_argument("--private-stage", action="store_true")
+    stage = commands.add_parser("stage")
+    stage.add_argument("home", type=Path)
+    stage.add_argument("directory", type=Path)
+    extract = commands.add_parser("restore")
+    extract.add_argument("archive", type=Path)
+    extract.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    if args.command == "backup":
+        if os.geteuid() == 0:
+            raise SystemExit("Run the archive writer as the Hermes runtime identity")
+        name, count = backup(
+            args.home, args.output, args.retention_days,
+            private_stage(args.home) if args.private_stage else None,
+        )
+        print(f"Published {name} with {count} entries")
+    elif args.command == "stage":
+        if args.directory != private_stage(args.home):
+            raise SystemExit("Unexpected staging directory")
+        stage_private(args.home, args.directory)
+    elif args.command == "restore":
+        restore(args.archive, args.destination)
+        print("Isolated restore completed")
+
+
+if __name__ == "__main__":
+    main()

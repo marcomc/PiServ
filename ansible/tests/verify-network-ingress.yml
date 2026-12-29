@@ -1,0 +1,9 @@
+---
+- name: Verify the shared listener firewall preflight
+  hosts: piserv
+  gather_facts: false
+  tasks:
+    - name: Validate trusted ingress for a network listener
+      ansible.builtin.import_tasks: ../tasks/network/listener-preflight.yml
+      vars:
+        network_listener_bind_address: 0.0.0.0

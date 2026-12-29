@@ -8,6 +8,8 @@
     hermes_agent_supported_architectures:
       - "{{ ansible_facts['architecture'] }}"
     hermes_agent_molecule_role_fixture_vars: &role_fixture_vars
+      hermes_agent_version: "{{ hermes_agent_fixture_version.content | b64decode | trim }}"
+      hermes_agent_codex_version: "{{ hermes_agent_fixture_version.content | b64decode | trim }}"
       hermes_agent_repo_version: >-
         {{ hermes_agent_molecule_fixture_revision.content | b64decode | trim }}
       hermes_agent_installer_url: >-
@@ -18,6 +20,11 @@
         file:///usr/local/src/hermes-agent-fixture/codex.tar.gz
       hermes_agent_codex_archive_checksum: >-
         sha256:{{ hermes_agent_molecule_fixture_artifacts.results[1].stat.checksum }}
+  pre_tasks:
+    - name: Read synthetic fixture version
+      ansible.builtin.slurp:
+        src: /usr/local/src/hermes-agent-fixture/version
+      register: hermes_agent_fixture_version
   tasks:
     - name: Pin expected fixture origin across dynamic role inclusions
       ansible.builtin.set_fact:
@@ -256,8 +263,8 @@
           - hermes_agent_molecule_dashboard_state.stdout | trim == 'active'
           - hermes_agent_molecule_backup_timer_state.stdout | trim == 'enabled'
           - hermes_agent_molecule_backup_archives.matched | int == 1
-          - hermes_agent_molecule_installed_hermes_version.stdout | trim == 'Hermes Agent v0.20.0'
-          - hermes_agent_molecule_installed_codex_version.stdout | trim == 'codex-cli 0.145.0'
+          - hermes_agent_molecule_installed_hermes_version.stdout | trim == ('Hermes Agent v' ~ (hermes_agent_fixture_version.content | b64decode | trim))
+          - hermes_agent_molecule_installed_codex_version.stdout | trim == ('codex-cli ' ~ (hermes_agent_fixture_version.content | b64decode | trim))
           - hermes_agent_molecule_dashboard_tui_revision.stdout | trim == (hermes_agent_molecule_fixture_revision.content | b64decode | trim)
           - hermes_agent_molecule_dashboard_tui_bundle.stat.exists
           - hermes_agent_molecule_dashboard_tui_bundle.stat.isreg
@@ -4537,7 +4544,7 @@
       loop:
         - /usr/local/bin/codex
         - /usr/local/bin/codex.hermes-agent-managed.yml
-        - /usr/local/lib/codex/0.145.0
+        - /usr/local/lib/codex/{{ hermes_agent_fixture_version.content | b64decode | trim }}
 
     - name: Create partial interrupted Codex staging fixture
       ansible.builtin.file:
@@ -4573,8 +4580,8 @@
         path: "{{ item }}"
         follow: false
       loop:
-        - /usr/local/lib/codex/0.145.0
-        - /usr/local/lib/codex/0.145.0/codex
+        - /usr/local/lib/codex/{{ hermes_agent_fixture_version.content | b64decode | trim }}
+        - /usr/local/lib/codex/{{ hermes_agent_fixture_version.content | b64decode | trim }}/codex
         - /usr/local/lib/codex/.hermes-codex-interrupted-fixture
       register: hermes_agent_molecule_codex_retry_artifacts
 

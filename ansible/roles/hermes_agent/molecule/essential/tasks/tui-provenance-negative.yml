@@ -1,0 +1,64 @@
+---
+- name: Exercise invalid terminal UI provenance
+  block:
+    - name: Remove a required provenance file
+      ansible.builtin.file:
+        path: >-
+          {{ hermes_agent_dashboard_tui_runtime_manifest_file
+             if hermes_agent_tui_negative_case == 'missing-manifest'
+             else hermes_agent_dashboard_tui_runtime_revision_file }}
+        state: absent
+      when: hermes_agent_tui_negative_case in ['missing-manifest', 'missing-revision']
+
+    - name: Modify the managed bundle
+      ansible.builtin.copy:
+        dest: "{{ hermes_agent_dashboard_tui_runtime_dir }}/dist/entry.js"
+        content: unexpected bundle
+        mode: "0644"
+      when: hermes_agent_tui_negative_case == 'bundle-mismatch'
+
+    - name: Introduce an unexpected runtime symlink
+      ansible.builtin.file:
+        src: index.ts
+        dest: "{{ hermes_agent_dashboard_tui_runtime_dir }}/packages/ink/unexpected-link"
+        state: link
+        force: true
+      when: hermes_agent_tui_negative_case == 'symlink-drift'
+
+    - name: Validate the modified terminal UI runtime
+      ansible.builtin.include_tasks: >-
+        {{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/tasks/configure-dashboard-tui.yml
+
+    - name: Fail if invalid provenance was accepted
+      ansible.builtin.fail:
+        msg: Invalid terminal UI provenance must be rejected.
+  rescue:
+    - name: Require rejection at the provenance gate
+      ansible.builtin.assert:
+        that:
+          - >-
+            ansible_failed_task.name ==
+            'Require absent or recognized Hermes dashboard terminal UI runtime'
+  always:
+    - name: Restore the managed manifest
+      ansible.builtin.copy:
+        dest: "{{ hermes_agent_dashboard_tui_runtime_manifest_file }}"
+        content: "{{ hermes_agent_tui_fixture_manifest.content | b64decode }}"
+        mode: "0644"
+
+    - name: Restore the managed revision
+      ansible.builtin.copy:
+        dest: "{{ hermes_agent_dashboard_tui_runtime_revision_file }}"
+        content: "{{ hermes_agent_effective_repo_version }}\n"
+        mode: "0644"
+
+    - name: Restore the managed bundle
+      ansible.builtin.copy:
+        dest: "{{ hermes_agent_dashboard_tui_runtime_dir }}/dist/entry.js"
+        content: upstream bundle
+        mode: "0644"
+
+    - name: Remove the unexpected symlink
+      ansible.builtin.file:
+        path: "{{ hermes_agent_dashboard_tui_runtime_dir }}/packages/ink/unexpected-link"
+        state: absent

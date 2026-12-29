@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Recover a verified initial pCloud V3 mount at a previous location."""
+from pathlib import Path
+import sqlite3
+import subprocess
+
+HOME = Path({{ pcloudcc_v3_home | to_json }})
+MOUNT = {{ pcloudcc_mount_root | to_json }}
+PREVIOUS = {{ pcloudcc_v3_previous_mount_roots | to_json }}
+
+
+class MountRecoveryUnsettled(RuntimeError):
+    """A previous mount remains after stopping the service."""
+
+
+def identity(path):
+    result = subprocess.run(
+        ["/usr/bin/findmnt", "-rn", "--mountpoint", str(path), "-o", "SOURCE,FSTYPE"],
+        capture_output=True, text=True, check=False, timeout=15,
+    )
+    if result.returncode not in (0, 1):
+        raise RuntimeError("Cannot establish mount identity")
+    return result.stdout.split()
+
+
+def recover(service, transition):
+    roots = [HOME / "pCloudDrive", *map(Path, PREVIOUS)]
+    roots = [root for root in roots if str(root) != MOUNT]
+    for root in roots:
+        fields = identity(root)
+        if len(fields) == 2 and fields[0] == "pCloud.fs" and fields[1].startswith("fuse"):
+            break
+    else:
+        return False
+    transition("stop", service)
+    if any(identity(root) for root in roots):
+        raise MountRecoveryUnsettled("A previous V3 mount remains; inspect the services")
+    db = HOME / ".pcloud-cli/data.db"
+    with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=2) as connection:
+        row = connection.execute("SELECT value FROM setting WHERE id='fsroot'").fetchone()
+    if not row or row[0] != MOUNT:
+        raise RuntimeError("V3 has not saved the requested mount location")
+    transition("start", service)
+    return True

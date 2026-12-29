@@ -11,6 +11,55 @@ argument_specs:
       - Can harden saved pCloud state and manage a user-scoped systemd service.
       - Does not perform pCloud credential login or store the account password.
     options:
+      pcloudcc_major_version:
+        type: int
+        default: 3
+        description: Client generation to install, either 2 or 3.
+      pcloudcc_region:
+        type: str
+        default: eu
+        choices: [eu, us]
+        description: Data region for the legacy pcloudcc v2 client.
+      pcloudcc_release_channel:
+        type: str
+        default: "{{ 'preview' if pcloudcc_major_version | int == 3 else 'stable' }}"
+        choices: [stable, preview]
+        description: Release channel. Version 2 supports stable only.
+      pcloudcc_release_version:
+        type: str
+        default: latest
+        description: Latest, a version constraint, an exact v3 tag, or a full v2 commit SHA.
+      pcloudcc_v3_sha256:
+        type: str
+        default: ""
+        description: Optional SHA-256 override for the selected v3 Debian package.
+      pcloudcc_v3_home:
+        type: path
+        description: Isolated v3 state home directly under /var/lib/pcloud-cli.
+      pcloudcc_v3_queue_reviewed:
+        type: bool
+        default: false
+        description: Confirm review of the legacy queue and selected v3 mount before service management.
+      pcloudcc_switching_enabled:
+        type: bool
+        default: false
+        description: Install both clients and commands for switching a shared mount.
+      pcloudcc_switch_v2_release_version:
+        type: str
+        default: latest
+        description: Version selector for the legacy client when switching is enabled.
+      pcloudcc_switch_state_file:
+        type: path
+        description: Private selection file under the runtime user's state directory.
+      pcloudcc_v3_previous_mount_roots:
+        type: list
+        elements: str
+        default: []
+        description: Previous v3 mount paths to check during initial mount recovery.
+      pcloudcc_login_command:
+        type: path
+        default: /usr/local/bin/pcloudcc-login
+        description: Installed interactive recovery helper.
       pcloudcc_runtime_user:
         type: str
         default: "{{ ansible_user | default(ansible_facts['user_id'] | default('root')) }}"
@@ -27,14 +76,9 @@ argument_specs:
         type: str
         default: "https://github.com/pcloudcom/console-client.git"
         description: Official pCloud console-client Git repository URL.
-      pcloudcc_repo_version:
-        type: str
-        default: "980d2cadf670f1b14642c7dbe015f95bd2306175"
-        description: Branch, tag, or commit to check out from the pCloud repository.
       pcloudcc_version:
         type: str
-        default: "2.0.1"
-        description: pcloudcc client version expected after installation.
+        description: Expected v2 client version, derived from the resolved source by default.
       pcloudcc_repo_update:
         type: bool
         default: false
@@ -68,7 +112,7 @@ argument_specs:
         description: Whether to manage a user-scoped systemd service for pcloudcc.
       pcloudcc_user_service_name:
         type: str
-        default: pcloudcc.service
+        default: "{{ 'pcloud-cli.service' if pcloudcc_major_version | int == 3 else 'pcloudcc.service' }}"
         description: Name of the user-scoped systemd service.
       pcloudcc_user_service_enabled:
         type: bool
@@ -86,6 +130,14 @@ argument_specs:
         type: int
         default: 15
         description: Restart delay for the pcloudcc user service.
+      pcloudcc_auth_notification_enabled:
+        type: bool
+        default: true
+        description: Whether to monitor the user-service journal and email token failures.
+      pcloudcc_auth_notification_recipient:
+        type: str
+        default: root
+        description: Mail recipient passed to the system sendmail transport.
       pcloudcc_build_jobs:
         type: str
         default: "{{ ansible_facts['processor_vcpus'] | default(ansible_facts['processor_nproc'] | default(2)) }}"

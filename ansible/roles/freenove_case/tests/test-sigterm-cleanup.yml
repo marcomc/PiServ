@@ -47,6 +47,8 @@
                       signal.signal(signal.SIGTERM, self.handle_signal)
 
                   def handle_signal(self, signum=None, frame=None):
+                      """Handle signals"""
+                      print("Received signal:", signum)
                       self.stop_all_tasks()
 
                   def stop_monitoring(self):
@@ -55,13 +57,14 @@
                       previous = marker.read_text(encoding="utf-8") if marker.exists() else ""
                       marker.write_text(previous + "cleanup\n", encoding="utf-8")
 
-              manager = TaskManager()
-              Path("{{ freenove_case_test_directory.path }}/ready").write_text("ready", encoding="utf-8")
-              try:
-                  while True:
-                      time.sleep(1)
-              finally:
-                  manager.stop_monitoring()
+              if __name__ == "__main__":
+                  manager = TaskManager()
+                  Path("{{ freenove_case_test_directory.path }}/ready").write_text("ready", encoding="utf-8")
+                  try:
+                      while True:
+                          time.sleep(1)
+                  finally:
+                      manager.stop_monitoring()
 
         - name: Verify disabled mode leaves the source unchanged
           ansible.builtin.include_tasks: ../tasks/sigterm-cleanup.yml

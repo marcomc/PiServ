@@ -1,0 +1,69 @@
+---
+- name: Verify Jackett Docker ingress follows the trusted network policy
+  hosts: localhost
+  gather_facts: false
+  vars:
+    piserv_jackett_port: 9117
+    piserv_jackett_docker_firewall_chain: PISERV-JACKETT-SEARCH
+    firewall_cases:
+      - networks: [192.0.2.0/24, 198.51.100.0/24]
+        rules:
+          - '-A ${chain} -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN'
+          - '-A ${chain} -i tailscale0 -m conntrack --ctstate NEW -j ACCEPT'
+          - '-A ${chain} -s 192.0.2.0/24 -m conntrack --ctstate NEW -j ACCEPT'
+          - '-A ${chain} -s 198.51.100.0/24 -m conntrack --ctstate NEW -j ACCEPT'
+          - '-A ${chain} -j DROP'
+      - networks: [198.51.100.0/24]
+        rules:
+          - '-A ${chain} -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN'
+          - '-A ${chain} -i tailscale0 -m conntrack --ctstate NEW -j ACCEPT'
+          - '-A ${chain} -s 198.51.100.0/24 -m conntrack --ctstate NEW -j ACCEPT'
+          - '-A ${chain} -j DROP'
+      - networks: []
+        rules:
+          - '-A ${chain} -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN'
+          - '-A ${chain} -i tailscale0 -m conntrack --ctstate NEW -j ACCEPT'
+          - '-A ${chain} -j DROP'
+  tasks:
+    - name: Verify the Jackett entry point resolves policy before applying firewall changes
+      vars:
+        jackett_playbook: >-
+          {{ lookup('ansible.builtin.file', playbook_dir ~ '/../playbooks/jackett.yml')
+             | from_yaml | first }}
+      ansible.builtin.assert:
+        that:
+          - jackett_playbook.pre_tasks[0]['ansible.builtin.import_tasks'] == '../tasks/network/resolve-policy.yml'
+          - jackett_playbook.pre_tasks[0].when == "piserv_firewall_trusted_networks_mode == 'auto'"
+          - jackett_playbook.pre_tasks[1]['ansible.builtin.import_tasks'] == '../tasks/network/derive-host-policy.yml'
+          - jackett_playbook.pre_tasks[2]['ansible.builtin.import_tasks'] == '../tasks/firewall/resolve-recovery-policy.yml'
+          - jackett_playbook.pre_tasks[3]['ansible.builtin.import_tasks'] == '../tasks/jackett/firewall.yml'
+
+    - name: Reject overlapping recovery policy before Jackett ingress
+      block:
+        - name: Validate a recovery subnet inside the trusted network
+          ansible.builtin.include_tasks: ../tasks/firewall/resolve-recovery-policy.yml
+          vars:
+            piserv_firewall_trusted_networks_mode: manual
+            piserv_firewall_trusted_ipv4_cidrs: [192.0.2.0/24]
+            piserv_firewall_recovery_cidrs: [192.0.2.128/25]
+        - name: Fail if overlapping Jackett policy was accepted
+          ansible.builtin.fail:
+            msg: Overlapping Jackett policy was accepted.
+      rescue:
+        - name: Verify the recovery separation check rejected the policy
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Reject overlapping trusted and recovery networks'
+
+    - name: Assert the rendered chain contains exactly the expected ordered rules
+      ansible.builtin.assert:
+        that:
+          - >-
+            (lookup('ansible.builtin.template',
+                    playbook_dir ~ '/../templates/jackett/piserv-jackett-docker-firewall.sh.j2')
+             | regex_findall('(?m)^-A .+$')) == item.rules
+      vars:
+        piserv_firewall_trusted_ipv4_cidrs: "{{ item.networks }}"
+      loop: "{{ firewall_cases }}"
+      loop_control:
+        label: "{{ item.networks }}"

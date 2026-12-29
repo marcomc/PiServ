@@ -34,6 +34,7 @@ raiplaysound_cli_config_defaults:
   RSS_BASE_URL: ""  # http://yourpodcast.com/raiplaypodcast
   APPLE_PODCASTS: false
   PLAYLIST: false
+  EMAIL_FORMAT: grouped
 raiplaysound_cli_config: {}
 
 raiplaysound_cli_manage_user_timer: false

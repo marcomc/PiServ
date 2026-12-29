@@ -1,0 +1,37 @@
+---
+- name: Validate mDNS network policy
+  ansible.builtin.import_tasks: mdns-network-policy.yml
+
+- name: Select the live mDNS interface
+  ansible.builtin.set_fact:
+    base_mdns_selected_links: >-
+      {{ base_mdns_links | selectattr('ifname', 'equalto', base_mdns_interface) | list }}
+
+- name: Require an operational mDNS link
+  ansible.builtin.assert:
+    that:
+      - base_mdns_selected_links | length == 1
+      - base_mdns_selected_links[0].operstate == 'UP'
+      - "'UP' in base_mdns_selected_links[0].flags"
+      - "'LOWER_UP' in base_mdns_selected_links[0].flags"
+    fail_msg: The selected mDNS interface must be operational.
+
+- name: Collect global IPv4 addresses from the selected link
+  ansible.builtin.set_fact:
+    base_mdns_global_addresses: >-
+      {{ base_mdns_selected_links[0].addr_info
+         | selectattr('family', 'equalto', 'inet')
+         | selectattr('scope', 'equalto', 'global') | map(attribute='local') | list }}
+    base_mdns_matching_addresses: []
+
+- name: Match live addresses against the intended mDNS networks
+  ansible.builtin.set_fact:
+    base_mdns_matching_addresses: >-
+      {{ base_mdns_matching_addresses + (base_mdns_global_addresses | ansible.utils.ipaddr(item) | list) }}
+  loop: "{{ base_mdns_expected_ipv4_cidrs }}"
+
+- name: Require a global IPv4 address on the intended mDNS network
+  ansible.builtin.assert:
+    that:
+      - base_mdns_matching_addresses | length > 0
+    fail_msg: The selected mDNS interface has no IPv4 address in the expected networks.

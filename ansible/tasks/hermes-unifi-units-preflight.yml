@@ -1,0 +1,93 @@
+---
+- name: Detect the optional second authenticated dashboard
+  ansible.builtin.stat:
+    path: /etc/systemd/system/hermes-agent-dashboard-lan.service
+    follow: false
+  register: hermes_unifi_secondary_unit
+
+- name: Define the managed Hermes service units
+  ansible.builtin.set_fact:
+    hermes_unifi_unit_paths: >-
+      {{ ['/etc/systemd/system/hermes-gateway.service', '/etc/systemd/system/hermes-agent-dashboard.service'] +
+         (['/etc/systemd/system/hermes-agent-dashboard-lan.service'] if hermes_unifi_secondary_unit.stat.exists else []) }}
+    hermes_unifi_unit_mask: InaccessiblePaths=-/etc/unifi-network-mcp
+
+- name: Inspect the managed Hermes service units
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    checksum_algorithm: sha256
+  loop: "{{ hermes_unifi_unit_paths }}"
+  register: hermes_unifi_unit_stats
+  check_mode: false
+
+- name: Require protected regular Hermes service units
+  ansible.builtin.assert:
+    that:
+      - item.stat.isreg | default(false)
+      - item.stat.uid == 0
+      - item.stat.gid == 0
+      - item.stat.mode == '0644'
+      - item.stat.nlink == 1
+  loop: "{{ hermes_unifi_unit_stats.results }}"
+
+- name: Read managed Hermes service units
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop: "{{ hermes_unifi_unit_paths }}"
+  register: hermes_unifi_unit_contents
+  no_log: true
+
+- name: Require managed units with only the supported credential mask
+  ansible.builtin.import_tasks: hermes-unifi-unit-content.yml
+
+- name: Inspect effective Hermes unit fragments and overrides
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - "{{ item | basename }}"
+      - --property=FragmentPath,DropInPaths,ActiveState
+  loop: "{{ hermes_unifi_unit_paths }}"
+  register: hermes_unifi_unit_fragments
+  changed_when: false
+  check_mode: false
+
+- name: Reject foreign Hermes service fragments and overrides
+  ansible.builtin.assert:
+    that:
+      - "'DropInPaths=' in item.stdout_lines"
+      - "'ActiveState=active' in item.stdout_lines"
+      - "('FragmentPath=' ~ item.item) in item.stdout_lines"
+  loop: "{{ hermes_unifi_unit_fragments.results }}"
+
+- name: Inspect the dashboard managed unit record
+  ansible.builtin.stat:
+    path: /etc/systemd/system/.hermes-agent-dashboard-managed.yml
+    follow: false
+  register: hermes_unifi_dashboard_state_stat
+  check_mode: false
+
+- name: Require a protected dashboard managed unit record
+  ansible.builtin.assert:
+    that:
+      - hermes_unifi_dashboard_state_stat.stat.isreg | default(false)
+      - hermes_unifi_dashboard_state_stat.stat.uid == 0
+      - hermes_unifi_dashboard_state_stat.stat.gid == 0
+      - hermes_unifi_dashboard_state_stat.stat.mode == '0600'
+      - hermes_unifi_dashboard_state_stat.stat.nlink == 1
+
+- name: Read the dashboard managed unit record
+  ansible.builtin.slurp:
+    src: /etc/systemd/system/.hermes-agent-dashboard-managed.yml
+  register: hermes_unifi_dashboard_state
+  no_log: true
+
+- name: Require the dashboard record to match the installed unit
+  ansible.builtin.assert:
+    that:
+      - >-
+        (hermes_unifi_dashboard_state.content | b64decode | from_yaml) ==
+        {'name': 'hermes-agent-dashboard.service',
+         'sha256': hermes_unifi_unit_stats.results[1].stat.checksum}
+  no_log: true

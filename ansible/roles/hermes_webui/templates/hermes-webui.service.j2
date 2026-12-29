@@ -1,0 +1,46 @@
+# Managed by marcomc.hermes_webui
+{% for source in hermes_webui_policy_sources.results %}
+# Policy SHA-256: {{ source.stat.checksum }}
+{% endfor %}
+[Unit]
+Description=Hermes WebUI
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ hermes_webui_runtime_user }}
+Group={{ hermes_webui_runtime_group }}
+RuntimeDirectory=hermes-webui
+RuntimeDirectoryMode=0700
+Environment=HERMES_INSTALL_STATE_DIR=/run/hermes-webui/install-state
+{% if hermes_webui_agent_env_file %}
+EnvironmentFile={{ hermes_webui_agent_env_file }}
+{% endif %}
+EnvironmentFile={{ hermes_webui_repo_root }}/.env
+WorkingDirectory={{ hermes_webui_hermes_agent_dir }}
+ExecStart={{ hermes_webui_launcher_python }} -B {{ hermes_webui_repo_root }}/source/server.py
+Restart=on-failure
+RestartSec={{ hermes_webui_systemd_restart_sec }}
+TimeoutStartSec={{ hermes_webui_systemd_timeout_start }}
+TimeoutStopSec={{ hermes_webui_systemd_timeout_stop }}
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ hermes_webui_hermes_home }}
+{% if hermes_webui_managed_config %}
+BindReadOnlyPaths={{ hermes_webui_managed_config }}:{{ hermes_webui_hermes_home }}/config.yaml
+{% endif %}
+{% if hermes_webui_workspace_policy %}
+BindReadOnlyPaths={{ hermes_webui_workspace_policy }}:{{ hermes_webui_hermes_home }}/workspace/AGENTS.md
+{% endif %}
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

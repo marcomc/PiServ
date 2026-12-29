@@ -1,0 +1,4 @@
+---
+# Set to a list of gateway-reachable IPv4 CIDRs, or [] if none are needed.
+# Copy to tailscale-network.yml and replace this placeholder before applying.
+piserv_tailscale_gateway_ipv4_cidrs: null

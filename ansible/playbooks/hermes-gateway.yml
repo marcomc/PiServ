@@ -1,0 +1,14 @@
+---
+- name: Enable Hermes scheduled jobs on PiServ
+  hosts: piserv
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Configure the Hermes Agent Gateway
+      ansible.builtin.include_role:
+        name: hermes_agent
+        tasks_from: gateway.yml
+      vars:
+        hermes_agent_dashboard_bind_read_only_paths:
+          - source: /etc/hermes-agent/policies/smart-home-AGENTS.md
+            destination: /var/lib/hermes-agent/workspace/AGENTS.md

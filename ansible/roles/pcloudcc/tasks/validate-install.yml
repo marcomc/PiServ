@@ -10,9 +10,12 @@
       check_mode: false
 
     - name: Assert pcloudcc prints expected version
+      when: >-
+        not ansible_check_mode or
+        (pcloudcc_installed_revision.content | default('') | b64decode | trim == pcloudcc_resolved_revision)
       ansible.builtin.assert:
         that:
-          - pcloudcc_expected_version_output in pcloudcc_help.stdout
+          - pcloudcc_expected_version_output in pcloudcc_help.stdout.splitlines()
 
     - name: Validate pcloudcc dynamic links
       ansible.builtin.command: ldd /usr/local/bin/pcloudcc

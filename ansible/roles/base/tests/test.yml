@@ -17,6 +17,7 @@
   roles:
     - role: base
       vars:
+        base_manage_mdns: false
         base_manage_ssh: false
         base_manage_vnc: false
         base_manage_glances: false

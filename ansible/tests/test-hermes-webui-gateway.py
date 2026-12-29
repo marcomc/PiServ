@@ -1,0 +1,1089 @@
+"""Run from the repository root in a disposable Debian container as root.
+
+Boot systemd for installer isolation as described in docs/runbooks/hermes-webui.md.
+Install Ansible, python3-yaml, python3-venv, Git, ACL and sudo. The fixture emulates systemd
+and Tailscale, uses a local Git repository, and never contacts a real host.
+"""
+
+import json
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+import urllib.request
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import yaml
+from jinja2 import Environment, StrictUndefined
+
+ROOT = Path.cwd()
+PYTHON = Path("/usr/bin/python3")
+AGENT = Path("/usr/local/lib/hermes-agent")
+HOME = Path("/var/lib/hermes-agent")
+WEB = Path("/usr/local/lib/hermes-webui")
+PASSWORD = WEB / ".hermes-webui-password"
+CONFIG = HOME / "config.yaml"
+WORKSPACE = HOME / "workspace/AGENTS.md"
+POLICY = Path("/etc/hermes-agent/policies/smart-home-AGENTS.md")
+MANAGED = AGENT / ".hermes-config.yaml"
+RECORD = AGENT / ".hermes-venv-managed.yml"
+ROUTE = Path("/tmp/hermes-fixture-route.json")
+HTTPS = "fixture.example.ts.net:443"
+PROXY = {"Proxy": "http://127.0.0.1:8787"}
+FIXTURE_YAML = {
+    "model": {"default": "fixture-model", "provider": "fixture-provider"},
+    "agent": {"disabled_toolsets": ["browser"]},
+    "platform_toolsets": {"cli": ["memory", "cronjob"]},
+}
+
+
+WEB_SERVER = """
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import sys
+import yaml
+
+sys.path.insert(0, os.environ["HERMES_WEBUI_AGENT_DIR"])
+from run_agent import AIAgent
+
+authenticated = Path(os.environ["HOME"]) / "require-auth"
+logouts = Path(os.environ["HOME"]) / "test-logouts"
+
+
+class WebUI(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def respond(self, status, payload, cookie=None):
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+        self.wfile.write(json.dumps(payload).encode())
+
+    def do_GET(self):
+        if self.path == "/health":
+            self.respond(200, {"status": "ok", "generation": "initial"})
+        elif self.path == "/api/sessions":
+            if not authenticated.exists() or (self.headers.get("Cookie") and self.headers.get("Cookie") == "fixture_session=authenticated"):
+                self.respond(200, {"sessions": [{"source_label": "Desktop"}]})
+            else:
+                self.respond(401, {"error": "Login required"})
+        else:
+            self.respond(404, {})
+
+    def do_POST(self):
+        posted = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/api/auth/login" and posted["password"] == os.environ["HERMES_WEBUI_PASSWORD"]:
+            self.respond(200, {"ok": True}, "fixture_session=authenticated; Path=/")
+        elif self.path == "/api/auth/logout" and self.headers.get("Cookie") == "fixture_session=authenticated":
+            with logouts.open("a") as out:
+                print("logout", file=out)
+            self.respond(200, {"ok": True})
+        else:
+            self.respond(401, {"ok": False})
+
+
+ThreadingHTTPServer(("127.0.0.1", int(os.environ["HERMES_WEBUI_PORT"])), WebUI).serve_forever()
+"""
+
+
+class Fixture(unittest.TestCase):
+    def command(self, *args, **kwargs):
+        return subprocess.run(args, text=True, check=True, **kwargs)
+
+    def play(self, name, *settings, check=False, error=None):
+        cmd = [
+            "ansible-playbook",
+            "-i",
+            "piserv,",
+            "-c",
+            "local",
+            name if isinstance(name, Path) else f"ansible/playbooks/{name}.yml",
+            "-e",
+            "ansible_python_interpreter=/usr/bin/python3",
+        ]
+        if check:
+            cmd.append("--check")
+        for value in settings:
+            cmd += ["-e", json.dumps(value)]
+        print(
+            f"Testing {name} {'preview' if check else 'apply'} {error or ''}",
+            flush=True,
+        )
+        result = subprocess.run(
+            cmd,
+            text=True,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=145,
+        )
+        if error is not None:
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn(error, result.stdout.rsplit("TASK [", 1)[-1])
+            self.assertIn("failed=1", result.stdout)
+        else:
+            self.assertEqual(result.returncode, 0, result.stdout)
+        return result.stdout
+
+    def executable(self, path, source):
+        path.write_text("#!/usr/bin/python3\n" + source)
+        path.chmod(0o755)
+
+    def set_route(self, *, handler=PROXY, tcp=None, funnel=False):
+        ROUTE.write_text(
+            json.dumps(
+                {
+                    "TCP": {"443": {"HTTPS": True} if tcp is None else tcp},
+                    "Web": {HTTPS: {"Handlers": {"/": handler}}},
+                    "AllowFunnel": {HTTPS: funnel},
+                }
+            )
+        )
+
+    def test_native_lifecycle(self):
+        self.assertIn("pending Tailscale", self.play("hermes-webui", check=True))
+        self.assertIn("pending Hermes Agent", self.play("hermes-gateway", check=True))
+        self.play("hermes-gateway", error="Install Hermes Agent")
+
+        self.command(
+            "useradd",
+            "--system",
+            "--user-group",
+            "--home-dir",
+            str(HOME),
+            "--create-home",
+            "hermes-agent",
+        )
+        HOME.chmod(0o700)
+        (HOME / "workspace").mkdir(mode=0o700)
+        (HOME / "state.db").write_text("shared-history")
+        (AGENT / "venv/bin").mkdir(parents=True)
+        (AGENT / "venv/bin/python").symlink_to(PYTHON)
+        for path in (MANAGED, CONFIG):
+            path.write_text(yaml.safe_dump(FIXTURE_YAML))
+            path.chmod(0o640 if path == MANAGED else 0o600)
+        self.command("chown", "-R", "hermes-agent:hermes-agent", str(HOME))
+        self.command("chgrp", "hermes-agent", str(MANAGED))
+        (AGENT / "run_agent.py").write_text("class AIAgent: pass\n")
+        policy = Path("/etc/hermes-agent/policies")
+        policy.mkdir(parents=True)
+        (policy / "smart-home-AGENTS.md").touch()
+        cli = AGENT / "hermes_cli"
+        cli.mkdir()
+        (cli / "main.py").write_text("""
+import os
+import sys
+if sys.argv[1:] == ['cron', 'status'] and os.environ.get(
+    'HERMES_INSTALL_STATE_DIR'
+) == '/run/hermes-gateway/install-state':
+    print('Gateway is running - cron jobs will fire automatically')
+elif sys.argv[1:] == ['gateway', 'run']:
+    import signal
+    signal.pause()
+else:
+    sys.exit(1)
+""")
+        self.executable(
+            Path("/usr/local/bin/systemctl"),
+            """
+from pathlib import Path
+import os
+import signal
+import subprocess
+import sys
+def stop():
+    if pid_file.exists():
+        os.kill(int(pid_file.read_text()), signal.SIGTERM)
+        pid_file.unlink()
+args = sys.argv[1:]
+service_name = next((arg for arg in args[1:] if arg.endswith('.service')), '')
+pid_file = Path('/tmp/gateway.pid' if service_name == 'hermes-gateway.service' else '/tmp/webui.pid')
+unit = Path('/etc/systemd/system') / service_name
+if args[0] == 'show':
+    if '--property=MainPID' in args:
+        print(pid_file.read_text() if pid_file.exists() else '0')
+        sys.exit()
+    print('DropInPaths=')
+    print('FragmentPath=' + (str(unit) if unit.exists() else ''))
+    print('LoadState=' + ('loaded' if unit.exists() else 'not-found'))
+    print('ActiveState=' + ('active' if Path('/tmp', service_name).exists() else 'inactive'))
+elif args[0] == 'is-enabled':
+    enabled = Path('/tmp', service_name + '.enabled').exists()
+    print('enabled' if enabled else 'disabled')
+    sys.exit(0 if enabled else 1)
+elif args[0] == 'is-active':
+    sys.exit(0 if Path('/tmp', service_name).exists() else 3)
+elif args[0] == 'list-units':
+    for service in Path('/tmp').glob('*.service'):
+        print(service.name, 'loaded active running fixture')
+elif args[0] == 'list-unit-files':
+    if len(args) > 1 and not args[1].startswith('-'):
+        print(args[1], 'enabled')
+    else:
+        for service in Path('/etc/systemd/system').glob('*.service'):
+            print(service.name, 'enabled')
+elif args[0] in ('start', 'restart'):
+    Path('/tmp', args[-1]).touch()
+    if service_name in ('hermes-webui.service', 'hermes-gateway.service'):
+        stop()
+        env = {}
+        # Reproduce systemd's service-specific mount namespace without touching the parent.
+        os.unshare(os.CLONE_NEWNS)
+        subprocess.run(['mount', '--make-rprivate', '/'], check=True)
+        for line in unit.read_text().splitlines():
+            key, _, value = line.partition('=')
+            if key == 'BindReadOnlyPaths':
+                source, target = value.split(':')
+                subprocess.run(['mount', '--bind', source, target], check=True)
+                subprocess.run(['mount', '-o', 'remount,bind,ro', target], check=True)
+            elif key == 'InaccessiblePaths' and value == '-/etc/unifi-network-mcp':
+                if Path(value[1:]).is_dir():
+                    subprocess.run(['mount', '-t', 'tmpfs', '-o', 'mode=000', 'tmpfs', value[1:]], check=True)
+            elif key == 'EnvironmentFile':
+                env.update(line.split('=', 1) for line in Path(value).read_text().splitlines())
+            elif key == 'Environment':
+                name, assignment = value.split('=', 1)
+                env[name] = assignment
+            elif key == 'ExecStart':
+                argv = value.split()
+        child = subprocess.Popen(argv, cwd='/usr/local/lib/hermes-agent',
+                                 user='hermes-agent', group='hermes-agent', extra_groups=[],
+                                 env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+        pid_file.write_text(str(child.pid))
+elif args[0] == 'stop':
+    if service_name in ('hermes-webui.service', 'hermes-gateway.service'):
+        stop()
+    Path('/tmp', args[-1]).unlink(missing_ok=True)
+elif args[0] in ('enable', 'disable'):
+    marker = Path('/tmp', args[-1] + '.enabled')
+    marker.touch() if args[0] == 'enable' else marker.unlink(missing_ok=True)
+""",
+        )
+        self.executable(
+            Path("/usr/bin/tailscale"),
+            """
+import json
+import sys
+from pathlib import Path
+route = Path('/tmp/hermes-fixture-route.json')
+if sys.argv[1:] == ['status', '--json']:
+    print('{"BackendState":"Running","Self":{"DNSName":"fixture.example.ts.net."}}')
+elif sys.argv[1:] == ['serve', 'status', '--json']:
+    print(route.read_text() if route.exists() else '{}')
+elif sys.argv[1:3] == ['serve', '--bg']:
+    config = json.loads(route.read_text()) if route.exists() else {"TCP": {}, "Web": {}}
+    port = '443' if sys.argv[3] == '8787' else sys.argv[3].split('=')[1]
+    endpoint = 'fixture.example.ts.net:' + port
+    if sys.argv[4:] == ['--set-path=/', 'off']:
+        config["TCP"].pop(port)
+        config["Web"].pop(endpoint)
+    elif sys.argv[3:] in (['8787'], ['--https=8443', 'http://127.0.0.1:9119']):
+        proxy = 'http://127.0.0.1:8787' if port == '443' else sys.argv[4]
+        config["TCP"][port] = {"HTTPS": True}
+        config["Web"][endpoint] = {"Handlers": {"/": {"Proxy":proxy}}}
+    else:
+        sys.exit(2)
+    if config["Web"]:
+        route.write_text(json.dumps(config))
+    else:
+        route.unlink()
+else:
+    sys.exit(2)
+""",
+        )
+        with tempfile.TemporaryDirectory(
+            prefix="hermes-source-", dir="/usr/local/lib"
+        ) as fixture:
+            repo = Path(fixture)
+            repo.chmod(0o755)
+            self.command("git", "init", "-q", "-b", "fixture", fixture)
+            (repo / "server.py").write_text(WEB_SERVER)
+            self.command("chown", "-R", "hermes-agent:hermes-agent", fixture)
+            self.command(
+                "runuser",
+                "-u",
+                "hermes-agent",
+                "--",
+                "git",
+                "-C",
+                fixture,
+                "add",
+                "server.py",
+            )
+            self.command(
+                "runuser",
+                "-u",
+                "hermes-agent",
+                "--",
+                "git",
+                "-C",
+                fixture,
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "Fixture",
+            )
+            self.check_webui(repo)
+
+    def init_agent(self):
+        defaults = ROOT / "ansible/roles/hermes_agent/defaults/main.yml"
+        origin = yaml.safe_load(defaults.read_text())[
+            "hermes_agent_expected_repo_origin"
+        ]
+        self.command("git", "-C", str(AGENT), "init", "-q")
+        self.command("git", "-C", str(AGENT), "remote", "add", "origin", origin)
+        self.command(
+            "git", "-C", str(AGENT), "add", "run_agent.py", "hermes_cli/main.py"
+        )
+        return origin
+
+    def commit_agent(self):
+        self.command(
+            "git",
+            "-C",
+            str(AGENT),
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "Fixture Agent",
+            "--allow-empty",
+        )
+        return self.command(
+            "git", "-C", str(AGENT), "rev-parse", "HEAD", capture_output=True
+        ).stdout.strip()
+
+    def certify_runtime(self, venv):
+        revision = self.commit_agent()
+        digest = self.command(
+            str(PYTHON),
+            "ansible/roles/hermes_agent/files/fingerprint-venv.py",
+            str(venv),
+            capture_output=True,
+        ).stdout.strip()
+        RECORD.write_text(f"schema=1;revision={revision};venv_sha256={digest}")
+        RECORD.chmod(0o600)
+        return revision
+
+    def check_installer_interruption(self, settings):
+        """A failed in-place installation must not advertise its previous success."""
+        origin = self.init_agent()
+        revision = self.commit_agent()
+        with tempfile.TemporaryDirectory(dir="/usr/local/lib") as workdir:
+            installer = Path(workdir) / "installer"
+            play = Path(workdir) / "install.yml"
+            play.write_text("""
+- name: Exercise the real Agent installer with a local release
+  hosts: piserv
+  gather_facts: false
+  tasks:
+    - name: Install and verify the selected revision
+      ansible.builtin.include_role:
+        name: hermes_agent
+        tasks_from: install-hermes.yml
+""")
+            self.executable(
+                installer,
+                """
+from pathlib import Path
+import sys
+install = Path(sys.argv[sys.argv.index('--dir') + 1])
+if (install / '.hermes-venv-managed.yml').exists():
+    raise SystemExit('Installer inherited a stale record')
+if (install / 'venv/rebuild').exists():
+    (install / 'venv/rebuild').unlink()
+    raise SystemExit('Interrupted during installation')
+""",
+            )
+            variables = {
+                "hermes_agent_repo_version": revision,
+                "hermes_agent_installer_url": installer.as_uri(),
+                "hermes_agent_installer_checksum": "sha256:"
+                + sha256(installer.read_bytes()).hexdigest(),
+                "hermes_agent_runtime_user_available": False,
+                "hermes_agent_manage_dashboard": False,
+            }
+            RECORD.mkdir()
+            sentinel = RECORD / "keep"
+            sentinel.touch()
+            self.play(play, variables, error="Reconcile the runtime record")
+            self.assertTrue(sentinel.exists())
+            sentinel.unlink()
+            RECORD.rmdir()
+            self.play(play, variables)
+            valid = RECORD.read_bytes()
+            self.assertTrue(valid.startswith(f"schema=1;revision={revision};".encode()))
+            rebuild = AGENT / "venv/rebuild"
+            rebuild.touch()
+            self.play(play, variables, check=True)
+            self.assertTrue(rebuild.exists())
+            self.assertEqual(RECORD.read_bytes(), valid)
+            for service in ("hermes-webui", "hermes-gateway"):
+                self.play(service, settings, error="Reconcile the runtime record")
+            self.play(play, variables, error="Interrupted during installation")
+            self.assertFalse(rebuild.exists())
+            self.assertFalse(RECORD.exists())
+            for service in ("hermes-webui", "hermes-gateway"):
+                self.play(service, settings, error="Reconcile the runtime record")
+            self.play(play, variables)
+            self.assertEqual(RECORD.read_bytes(), valid)
+            self.assertIn("changed=0", self.play(play, variables))
+            self.check_checkout(settings, origin)
+            self.check_package_runtime(play, variables)
+            RECORD.write_bytes(valid)
+            RECORD.chmod(0o600)
+            self.commit_agent()
+            for service in ("hermes-webui", "hermes-gateway"):
+                self.play(
+                    service, settings, check=True, error="Reconcile the runtime record"
+                )
+            self.certify_runtime(AGENT / "venv")
+
+    def check_checkout(self, settings, origin):
+        """Keep HEAD and the virtual environment fixed while changing source."""
+        git = ("git", "-C", str(AGENT))
+        source = AGENT / "run_agent.py"
+        clean = source.read_bytes()
+        verified = RECORD.read_bytes()
+
+        def reject(reason="Existing Hermes checkout tracked content"):
+            self.play("hermes-gateway", check=True, error=reason)
+            self.play("hermes-webui", settings, error=reason)
+            self.assertEqual(RECORD.read_bytes(), verified)
+            self.assertFalse(PASSWORD.exists())
+
+        config = AGENT / ".git/config"
+        original = config.read_bytes()
+        shutil.chown(config, user="hermes-agent")
+        reject("Restore the root-owned Hermes Git metadata")
+        shutil.chown(config, user="root")
+        config.write_bytes(original + b"[include]\n    path = /dev/null\n")
+        reject("Restore the root-owned Hermes Git metadata")
+        config.write_bytes(original)
+
+        source.write_bytes(clean + b"# changed\n")
+        reject()
+        self.command(*git, "add", source)
+        reject()
+        source.write_bytes(clean)
+        self.command(*git, "add", source)
+        source.chmod(0o600)
+        reject()
+        source.chmod(0o644)
+        shutil.chown(source, user="hermes-agent")
+        reject()
+        shutil.chown(source, user="root")
+        self.command(*git, "update-index", "--assume-unchanged", source)
+        source.write_bytes(clean + b"# hidden edit\n")
+        reject()
+        source.write_bytes(clean)
+        self.command(*git, "update-index", "--no-assume-unchanged", source)
+        self.command(
+            *git, "remote", "set-url", "origin", "https://example.invalid/fixture"
+        )
+        reject("must have the exact configured upstream")
+        self.command(*git, "remote", "set-url", "origin", origin)
+        self.assertEqual(source.read_bytes(), clean)
+
+    def check_package_runtime(self, play, variables):
+        """Neither an unverified selection nor a no-op installer can certify PM."""
+        key = sha256(str(AGENT).encode()).hexdigest()[:16]
+        state = HOME / "installs" / key
+        venv = state / "environments" / ("b" * 32) / "venv"
+        venv.mkdir(parents=True)
+        (venv / "pyvenv.cfg").touch()
+        (venv / "bin").mkdir()
+        (venv / "bin/python").symlink_to(PYTHON)
+        facts = state / "facts.json"
+        facts.write_text(json.dumps({"packages": {"venv": {"environment": str(venv)}}}))
+        revision = self.certify_runtime(venv)
+        verified = RECORD.read_bytes()
+        installed = {**variables, "hermes_agent_repo_version": revision}
+        drift = venv / "unmanaged.pth"
+        drift.touch()
+        for check in (True, False):
+            self.play(play, installed, check=check, error="Restore a verified checkout")
+            self.assertEqual(RECORD.read_bytes(), verified)
+            self.assertTrue(drift.exists())
+        drift.unlink()
+        self.play(
+            play,
+            variables,
+            error="Require the requested checkout before refreshing the environment",
+        )
+        self.assertFalse(RECORD.exists())
+        self.play(play, variables, error="Restore a verified checkout")
+        self.assertFalse(RECORD.exists())
+        shutil.rmtree(state)
+
+    def check_webui(self, repo):
+        revision = self.command(
+            "runuser",
+            "-u",
+            "hermes-agent",
+            "--",
+            "git",
+            "-C",
+            str(repo),
+            "rev-parse",
+            "HEAD",
+            capture_output=True,
+        ).stdout.strip()
+        settings = {
+            "hermes_webui_repo_url": repo.as_uri(),
+            "hermes_webui_repo_version": revision,
+            "hermes_webui_apt_packages": [],
+            "hermes_webui_systemd_restart_sec": 12,
+            "hermes_webui_service_started": False,
+        }
+        self.play(
+            "hermes-webui", settings, check=True, error="Reconcile the runtime record"
+        )
+        RECORD.write_text("x" * 135)
+        RECORD.chmod(0o600)
+        self.play("hermes-gateway", error="Reconcile the runtime record")
+        RECORD.write_text(f"schema=1;revision={'a' * 40};venv_sha256={'d' * 64}")
+        RECORD.chmod(0o644)
+        self.play("hermes-gateway", check=True, error="Reconcile the runtime record")
+        RECORD.unlink()
+        self.check_installer_interruption(settings)
+        self.play("hermes-webui", settings, check=True)
+        self.assertFalse(WORKSPACE.exists())
+        self.assertFalse(PASSWORD.exists())
+        self.set_route(handler={"Proxy": "http://127.0.0.1:9000"})
+        self.play(
+            "hermes-webui",
+            {**settings, "hermes_webui_service_started": True},
+            error="configuration conflicts",
+        )
+        self.set_route(funnel=True)
+        self.play(
+            "hermes-webui",
+            {**settings, "hermes_webui_service_started": True},
+            error="configuration conflicts",
+        )
+        for root in ({}, {"/": PROXY}):
+            self.set_route()
+            config = json.loads(ROUTE.read_text())
+            config["Web"][HTTPS]["Handlers"] = {
+                **root,
+                "/api/": {"Proxy": "http://127.0.0.1:9000"},
+            }
+            ROUTE.write_text(json.dumps(config))
+            self.play(
+                "hermes-webui",
+                {**settings, "hermes_webui_service_started": True},
+                error="configuration conflicts",
+            )
+            self.assertEqual(json.loads(ROUTE.read_text()), config)
+        self.assertFalse(PASSWORD.exists())
+        ROUTE.unlink()
+        self.play("hermes-webui", settings)
+        self.assertEqual(WORKSPACE.owner(), "hermes-agent")
+        self.assertEqual(WORKSPACE.stat().st_mode & 0o777, 0o600)
+        WORKSPACE.write_text("Preserve local workspace contents")
+        WORKSPACE.chmod(0o644)
+        original = PASSWORD.read_text()
+        self.assertGreaterEqual(len(original.strip()), 32)
+        self.assertEqual(PASSWORD.stat().st_uid, 0)
+        self.assertEqual(PASSWORD.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(ROUTE.exists())
+        unit = Path("/etc/systemd/system/hermes-webui.service").read_text()
+        self.assertIn(
+            f"ExecStart={AGENT}/venv/bin/python -B {WEB}/source/server.py", unit
+        )
+        self.assertIn("HERMES_WEBUI_HOST=127.0.0.1", (WEB / ".env").read_text())
+        self.assertIn(f"BindReadOnlyPaths={MANAGED}:{CONFIG}", unit)
+        self.assertNotIn(original.strip(), unit)
+        self.assertIn("RestartSec=12", unit)
+        for override in (
+            {"hermes_webui_systemd_timeout_stop": 0},
+            {"hermes_webui_systemd_timeout_start": 601},
+            {"hermes_webui_systemd_restart_sec": 2.5},
+            {"hermes_webui_systemd_restart_sec": True},
+        ):
+            result = self.play("hermes-webui", settings, override, error="hermes_webui")
+            self.assertRegex(
+                result.rsplit("TASK [", 1)[-1],
+                r"Validating arguments|Require valid WebUI service inputs",
+            )
+        self.assertEqual(PASSWORD.read_text(), original)
+        self.assertIn(
+            f"HERMES_WEBUI_PYTHON={AGENT}/venv/bin/python", (WEB / ".env").read_text()
+        )
+        self.assertIn("changed=0", self.play("hermes-webui", settings, check=True))
+        self.assertIn(
+            "changed=0",
+            self.play(
+                "hermes-webui",
+                settings,
+                {
+                    "piserv_hermes_webui_password": "ignored-operator-value",
+                },
+            ),
+        )
+        self.assertEqual(PASSWORD.read_text(), original)
+        saved = HOME / "saved-password"
+        PASSWORD.rename(saved)
+        self.play(
+            "hermes-webui", settings, error="Unsafe or unrecognized Hermes WebUI path"
+        )
+        self.assertFalse(PASSWORD.exists())
+        PASSWORD.symlink_to(saved)
+        self.play(
+            "hermes-webui",
+            settings,
+            {"piserv_hermes_webui_password_regenerate": True},
+            error="Unsafe or unrecognized Hermes WebUI path",
+        )
+        self.assertEqual(saved.read_text(), original)
+        PASSWORD.unlink()
+        saved.rename(PASSWORD)
+        PASSWORD.write_text("\n")
+        self.play(
+            "hermes-webui",
+            settings,
+            error="Publish WebUI credentials and environment together",
+        )
+        self.assertEqual(PASSWORD.read_text(), "\n")
+        self.play(
+            "hermes-webui",
+            settings,
+            {
+                "piserv_hermes_webui_password_regenerate": True,
+                "piserv_hermes_webui_password": "replacement-fixture-secret",
+            },
+        )
+        self.assertEqual(PASSWORD.read_text(), "replacement-fixture-secret\n")
+        self.assertIn(
+            "HERMES_WEBUI_PASSWORD=replacement-fixture-secret",
+            (WEB / ".env").read_text(),
+        )
+
+        class Desktop(BaseHTTPRequestHandler):
+            auth = False
+
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200 if self.path == "/api/health" else 404)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"auth_required": self.auth}).encode())
+
+        live = {**settings, "hermes_webui_service_started": True}
+        endpoint = "fixture.example.ts.net:8443"
+        with ThreadingHTTPServer(("127.0.0.1", 9119), Desktop) as desktop:
+            worker = threading.Thread(target=desktop.serve_forever)
+            worker.start()
+            try:
+                self.play(
+                    "hermes-webui",
+                    live,
+                    error="Require anonymous sessions to be rejected",
+                )
+                self.assertFalse(ROUTE.exists())
+                self.play("hermes-desktop-tailnet", error="auth_required true")
+                Desktop.auth = "true"
+                self.play("hermes-desktop-tailnet", error="auth_required true")
+                Desktop.auth = True
+                (HOME / "require-auth").touch()
+                self.play("hermes-desktop-tailnet")
+                desktop_config = json.loads(ROUTE.read_text())
+                self.assertEqual(
+                    desktop_config["Web"][endpoint]["Handlers"]["/"]["Proxy"],
+                    "http://127.0.0.1:9119",
+                )
+                self.play("hermes-webui", live)
+                self.assertEqual(
+                    json.loads(ROUTE.read_text())["Web"][HTTPS]["Handlers"]["/"], PROXY
+                )
+                self.assertEqual(
+                    (HOME / "test-logouts").read_text().splitlines(), ["logout"]
+                )
+                self.assertIn("changed=0", self.play("hermes-webui", live))
+                self.assertIn("changed=0", self.play("hermes-desktop-tailnet"))
+                self.assertEqual(
+                    (HOME / "test-logouts").read_text().splitlines(),
+                    ["logout", "logout"],
+                )
+                self.check_interrupted_mount("hermes-webui", live, POLICY, WORKSPACE)
+                self.check_interrupted_runtime("hermes-webui", live, WEB / ".env")
+                revision = self.check_interrupted_update(repo, live)
+                for inputs in (live, settings):
+                    inputs["hermes_webui_repo_version"] = revision
+                # Model an interrupted rotation after both files are committed but before restart.
+                previous_pid = Path("/tmp/webui.pid").read_text()
+                PASSWORD.write_text("next-fixture-value\n")
+                env = WEB / ".env"
+                env.write_text(
+                    env.read_text().replace(
+                        "replacement-fixture-secret", "next-fixture-value"
+                    )
+                )
+                resumed = self.play("hermes-webui", live)
+                self.assertIn(
+                    "RUNNING HANDLER [hermes_webui : Restart hermes-webui]", resumed
+                )
+                self.assertNotEqual(Path("/tmp/webui.pid").read_text(), previous_pid)
+                self.assertIn("changed=0", self.play("hermes-webui", live))
+                self.play("hermes-webui", settings)
+                self.assertEqual(json.loads(ROUTE.read_text()), desktop_config)
+                self.assertFalse(Path("/tmp/hermes-webui.service").exists())
+                self.play(
+                    "hermes-desktop-tailnet",
+                    {"piserv_hermes_desktop_tailnet_enabled": False},
+                )
+                self.assertFalse(ROUTE.exists())
+            finally:
+                desktop.shutdown()
+                worker.join()
+
+        self.check_gateway()
+        self.play("hermes-webui", settings)
+        self.assertIn(
+            f"ExecStart={self.environment}/bin/python -B",
+            Path("/etc/systemd/system/hermes-webui.service").read_text(),
+        )
+        self.assertIn("changed=0", self.play("hermes-webui", settings))
+        self.play("hermes-webui", live)
+        self.assertIn("changed=0", self.play("hermes-webui", live))
+        self.assertEqual(PASSWORD.read_text(), "next-fixture-value\n")
+        service = Path("/etc/systemd/system/hermes-webui.service")
+        managed = service.read_bytes()
+        service.write_text("[Unit]\nDescription=foreign\n")
+        self.play(
+            "hermes-webui",
+            settings,
+            {"piserv_hermes_webui_state": "absent"},
+            error="unmanaged WebUI service",
+        )
+        self.assertIn("foreign", service.read_text())
+        self.assertEqual(
+            json.loads(ROUTE.read_text())["Web"][HTTPS]["Handlers"]["/"], PROXY
+        )
+        service.write_bytes(managed)
+        self.play("hermes-webui", settings, {"piserv_hermes_webui_state": "absent"})
+        self.assertFalse(ROUTE.exists())
+        self.assertFalse(Path("/etc/systemd/system/hermes-webui.service").exists())
+        self.assertEqual((HOME / "state.db").read_text(), "shared-history")
+        self.assertTrue(PASSWORD.exists())
+
+    def check_interrupted_update(self, repo, settings):
+        def git(repository, *args):
+            return self.command(
+                "runuser",
+                "-u",
+                "hermes-agent",
+                "--",
+                "git",
+                "-C",
+                str(repository),
+                *args,
+                capture_output=True,
+            ).stdout.strip()
+
+        def running_generation():
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open("http://127.0.0.1:8787/health", timeout=5) as response:
+                return json.load(response)["generation"]
+
+        previous = settings["hermes_webui_repo_version"]
+        (repo / "server.py").write_text(WEB_SERVER.replace('"initial"', '"updated"'))
+        git(
+            repo,
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qam",
+            "Updated fixture",
+        )
+        revision = git(repo, "rev-parse", "HEAD")
+        checkout = WEB / "source"
+        git(checkout, "fetch", "origin")
+        git(checkout, "checkout", "--detach", revision)
+        self.assertEqual(git(checkout, "rev-parse", "HEAD"), revision)
+        env = WEB / ".env"
+        self.assertIn(f"HERMES_WEBUI_SOURCE_REVISION={previous}", env.read_text())
+        env.write_text(env.read_text().replace(previous, revision))
+        self.assertEqual(running_generation(), "initial")
+        target = {
+            **settings,
+            "hermes_webui_repo_version": revision,
+            "hermes_webui_repo_update": True,
+        }
+        result = self.play("hermes-webui", target)
+        self.assertIn("RUNNING HANDLER [hermes_webui : Restart hermes-webui]", result)
+        self.assertEqual(running_generation(), "updated")
+        self.assertIn("changed=0", self.play("hermes-webui", target))
+        return revision
+
+    def check_interrupted_runtime(self, service, settings, published):
+        def generation():
+            digest = sha256(f"{AGENT}/venv:{RECORD.read_text()}".encode()).hexdigest()
+            return f"HERMES_AGENT_RUNTIME_GENERATION={digest}"
+
+        pid = Path("/tmp") / (service.removeprefix("hermes-") + ".pid")
+        old_pid = pid.read_text()
+        previous = generation()
+        self.assertIn(previous, published.read_text())
+        # Publish a new revision in place. Keep the interpreter and mount inodes.
+        self.certify_runtime(AGENT / "venv")
+        current = generation()
+        self.assertNotEqual(previous, current)
+        updated = published.read_text().replace(previous, current)
+        published.write_text(updated)
+        self.assertIn(
+            previous.encode(),
+            Path(f"/proc/{old_pid}/environ").read_bytes().split(b"\0"),
+        )
+        result = self.play(service, settings)
+        self.assertIn("RUNNING HANDLER", result)
+        self.assertEqual(published.read_text(), updated)
+        self.assertNotEqual(pid.read_text(), old_pid)
+        active = Path(f"/proc/{pid.read_text()}/environ").read_bytes().split(b"\0")
+        self.assertIn(current.encode(), active)
+        self.assertIn("changed=0", self.play(service, settings))
+
+    def check_interrupted_mount(self, service, settings, source, target):
+        pid = Path("/tmp") / (service.removeprefix("hermes-") + ".pid")
+        unit = Path("/etc/systemd/system") / (service + ".service")
+        old_pid = pid.read_text()
+        mounted = Path("/proc") / old_pid / "root" / target.relative_to("/")
+        self.assertTrue(source.samefile(mounted))
+        # Publish both the new source and matching unit, but skip the pending restart.
+        previous = sha256(source.read_bytes()).hexdigest()
+        staged = source.with_suffix(".new")
+        shutil.copy2(source, staged)
+        shutil.chown(staged, group=source.group())
+        staged.write_text(source.read_text() + "# refreshed policy\n")
+        staged.replace(source)
+        if source == MANAGED:
+            CONFIG.write_bytes(source.read_bytes())
+        self.assertFalse(source.samefile(mounted))
+        self.assertIn(previous, unit.read_text())
+        updated = unit.read_text().replace(
+            previous, sha256(source.read_bytes()).hexdigest()
+        )
+        unit.write_text(updated)
+        result = self.play(service, settings)
+        self.assertIn("RUNNING HANDLER", result)
+        self.assertEqual(unit.read_text(), updated)
+        self.assertNotEqual(pid.read_text(), old_pid)
+        self.assertTrue(
+            source.samefile(
+                Path("/proc") / pid.read_text() / "root" / target.relative_to("/")
+            )
+        )
+        self.assertIn("changed=0", self.play(service, settings))
+
+    def check_gateway_unifi(self, unit):
+        mask = "InaccessiblePaths=-/etc/unifi-network-mcp"
+        self.assertIn(mask, unit.read_text())
+        original = MANAGED.read_bytes()
+        directory = Path("/etc/unifi-network-mcp")
+        directory.mkdir(mode=0o750)
+        shutil.chown(directory, group="hermes-agent")
+        for name in ("api-key", "password"):
+            path = directory / name
+            path.write_text("fixture")
+            path.chmod(0o640)
+            shutil.chown(path, group="hermes-agent")
+        role = ROOT / "ansible/roles/unifi_network_mcp"
+        defaults = yaml.safe_load((role / "defaults/main.yml").read_text())
+        launcher = Path("/usr/local/bin/unifi-network-mcp")
+        environment = Environment(undefined=StrictUndefined)
+        environment.filters["to_json"] = json.dumps
+        environment.filters["bool"] = bool
+        template = environment.from_string(
+            (role / "templates/unifi-network-mcp.py.j2").read_text()
+        )
+        defaults.update(unifi_network_mcp_host="fixture.invalid")
+        launcher.write_text(
+            template.render(defaults, unifi_network_mcp_username="fixture")
+        )
+        launcher.chmod(0o755)
+        policy = yaml.safe_load(original)
+        policy["mcp_servers"] = {
+            "unifi-network": {"command": "/usr/local/bin/unifi-network-mcp"}
+        }
+        policy["platform_toolsets"]["cli"].append("unifi-network")
+        for path in (MANAGED, CONFIG):
+            path.write_text(yaml.safe_dump(policy))
+        # Use the same post-install tasks as the full Agent playbook.
+        with tempfile.TemporaryDirectory() as temporary:
+            play = Path(temporary) / "refresh.yml"
+            play.write_text(f"""---
+- name: Refresh an existing Gateway after Agent activation
+  hosts: piserv
+  gather_facts: false
+  tasks:
+    - name: Identify active services
+      ansible.builtin.import_tasks: {ROOT}/ansible/tasks/hermes-unifi-services.yml
+    - name: Refresh installed services
+      ansible.builtin.import_tasks: {ROOT}/ansible/tasks/hermes-unifi-agent-refresh.yml
+""")
+            dashboard = Path("/tmp/hermes-agent-dashboard.service")
+            dashboard_unit = unit.with_name(dashboard.name)
+            self.assertFalse(dashboard_unit.exists())
+            dashboard_unit.write_text("[Service]\nExecStart=/bin/sleep infinity\n")
+            dashboard.touch()
+            try:
+                self.play(play, {"hermes_unifi_restart_required": True})
+                self.assertNotIn(mask, unit.read_text())
+                self.assertIn(
+                    "changed=0",
+                    self.play(play, {"hermes_unifi_restart_required": False}),
+                )
+                pid = Path("/tmp/gateway.pid")
+                before = pid.read_text()
+                self.play(play, {"hermes_unifi_restart_required": True})
+                self.assertNotEqual(before, pid.read_text())
+            finally:
+                dashboard.unlink(missing_ok=True)
+                dashboard_unit.unlink()
+        self.play("hermes-gateway")
+        self.assertNotIn(mask, unit.read_text())
+        self.assertIn("changed=0", self.play("hermes-gateway"))
+        self.assertIn("changed=0", self.play("hermes-gateway", check=True))
+
+        # A previous unit was restarted with the mask, then replaced without a restart.
+        enabled = unit.read_text()
+        unit.write_text(enabled.replace("[Service]", "[Service]\n" + mask))
+        self.command("systemctl", "restart", "hermes-gateway.service")
+        unit.write_text(enabled)
+        self.assertIn("RUNNING HANDLER", self.play("hermes-gateway"))
+        self.assertIn("changed=0", self.play("hermes-gateway"))
+        password = directory / "password"
+        password.chmod(0o600)
+        api_only = {
+            "piserv_unifi_network_mcp_username": "",
+            "piserv_unifi_network_mcp_allow_writes": False,
+        }
+        # Stale inventory must not override a password-backed installed launcher.
+        self.play(
+            "hermes-gateway",
+            api_only,
+            error="Gateway cannot read a required UniFi credential",
+        )
+        launcher.write_text(template.render(defaults))
+        self.assertIn("changed=0", self.play("hermes-gateway"))
+        password.chmod(0o640)
+        for path in (MANAGED, CONFIG):
+            path.write_bytes(original)
+        self.play("hermes-gateway")
+        self.assertIn(mask, unit.read_text())
+        self.assertIn("changed=0", self.play("hermes-gateway"))
+
+    def check_gateway(self):
+        self.assertEqual(WORKSPACE.read_text(), "Preserve local workspace contents")
+        self.assertEqual(WORKSPACE.stat().st_mode & 0o777, 0o644)
+        WORKSPACE.chmod(0o666)
+        self.play("hermes-gateway", error="Unsafe workspace policy mount target")
+        self.assertEqual(WORKSPACE.read_text(), "Preserve local workspace contents")
+        WORKSPACE.unlink()
+        WORKSPACE.symlink_to(CONFIG)
+        self.play("hermes-gateway", error="Unsafe workspace policy mount target")
+        WORKSPACE.unlink()
+        WORKSPACE.hardlink_to(CONFIG)
+        self.play("hermes-gateway", error="Require independent regular service targets")
+        WORKSPACE.unlink()
+        before = MANAGED.read_bytes()
+        CONFIG.rename(CONFIG.with_suffix(".backup"))
+        CONFIG.symlink_to(MANAGED)
+        self.play("hermes-gateway", error="Require independent regular service targets")
+        self.assertEqual(MANAGED.read_bytes(), before)
+        CONFIG.unlink()
+        CONFIG.with_suffix(".backup").rename(CONFIG)
+        CONFIG.write_text("changed: true\n")
+        self.play("hermes-gateway", error="Reconcile Agent configuration drift")
+        for path in (MANAGED, CONFIG):
+            path.write_text(
+                yaml.safe_dump(
+                    {**FIXTURE_YAML, "agent": {"disabled_toolsets": ["cronjob"]}}
+                )
+            )
+        self.play("hermes-gateway", error="Enable cronjob in the Agent playbook")
+        for path in (MANAGED, CONFIG):
+            path.write_bytes(before)
+        unit = Path("/etc/systemd/system/hermes-gateway.service")
+        unit.write_text("not managed\n")
+        self.play("hermes-gateway", error="unmanaged Gateway service")
+        self.assertEqual(unit.read_text(), "not managed\n")
+        unit.unlink()
+        self.play("hermes-gateway", check=True)
+        self.assertFalse(unit.exists())
+        self.assertFalse(WORKSPACE.exists())
+        self.play("hermes-gateway")
+        self.assertEqual(WORKSPACE.owner(), "hermes-agent")
+        self.assertEqual(WORKSPACE.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(Path("/tmp/hermes-agent-dashboard.service").exists())
+        for path in (MANAGED, CONFIG):
+            self.assertEqual(path.read_bytes(), before)
+        self.assertTrue(Path("/tmp/hermes-gateway.service.enabled").exists())
+        self.check_gateway_unifi(unit)
+        self.assertIn("changed=0", self.play("hermes-gateway"))
+        self.assertIn("changed=0", self.play("hermes-gateway", check=True))
+        previous = unit.read_text()
+        updated = {
+            **FIXTURE_YAML,
+            "model": {"default": "updated", "provider": "fixture"},
+        }
+        for path in (MANAGED, CONFIG):
+            path.write_text(yaml.safe_dump(updated))
+        result = self.play("hermes-gateway")
+        self.assertIn("RUNNING HANDLER [hermes_agent : Restart Hermes Gateway]", result)
+        self.assertNotEqual(unit.read_text(), previous)
+        self.assertIn(sha256(MANAGED.read_bytes()).hexdigest(), unit.read_text())
+        self.assertEqual(yaml.safe_load(MANAGED.read_text()), updated)
+        self.check_interrupted_mount("hermes-gateway", {}, MANAGED, CONFIG)
+        self.check_interrupted_runtime("hermes-gateway", {}, unit)
+
+        install_key = sha256(str(AGENT.resolve()).encode()).hexdigest()[:16]
+        state = HOME / "installs" / install_key
+        environment = state / "environments" / ("a" * 32) / "venv"
+        self.environment = environment
+        self.command(str(PYTHON), "-m", "venv", "--without-pip", str(environment))
+        (state / "facts.json").write_text(
+            json.dumps(
+                {
+                    "packages": {"venv": {"environment": str(environment)}},
+                }
+            )
+        )
+        (AGENT / "venv/bin/python").unlink()
+        (environment / "bin/python").rename(environment / "bin/python.bak")
+        self.play("hermes-gateway", check=True, error="repair the incomplete runtime")
+        self.play("hermes-webui", check=True, error="repair the incomplete runtime")
+        (environment / "bin/python.bak").rename(environment / "bin/python")
+        self.certify_runtime(environment)
+        self.play("hermes-gateway")
+        self.assertIn(f"ExecStart={environment}/bin/python ", unit.read_text())
+        self.assertIn("changed=0", self.play("hermes-gateway"))
+
+
+if __name__ == "__main__":
+    if not Path("/.dockerenv").exists() or Path("/usr/bin/tailscale").exists():
+        raise SystemExit("Use a fresh disposable Docker container.")
+    if not (
+        ROOT / "ansible/playbooks/hermes-gateway.yml"
+    ).is_file() or not shutil.which("git"):
+        raise SystemExit("Run from the repository root with Git installed.")
+    unittest.main()

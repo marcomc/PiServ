@@ -1,24 +1,93 @@
 ---
-# NOTE: The local role CI is intentionally disabled while Hermes Agent remains a
-# PiServ-local role. Test execution has been intentionally deferred to the
-# dedicated standalone role repository, which will host the full CI matrix.
-#
-# Re-enable this workflow once the role is published and maintained separately.
-name: Hermes Agent Role (disabled)
+name: Hermes Agent Role
 
 "on":
+  pull_request:
+    paths:
+      - ansible/roles/hermes_agent/**
+      - ansible/playbooks/hermes-agent.yml
+      - ansible/playbooks/files/hermes-*
+      - ansible/playbooks/templates/hermes-*
+      - ansible/tasks/hermes-*
+      - ansible/vars/hermes-agent.yml.example
+      - ansible/vars/external-storage.yml.example
+      - ansible/tasks/external-storage-preflight.yml
+      - ansible/tasks/network/listener-preflight.yml
+      - ansible/group_vars/piserv.yml
+      - .github/workflows/hermes-agent.yml
+      - .ansible-lint*
+      - .yamllint*
+      - ansible.cfg
+  push:
+    branches:
+      - main
+    paths:
+      - ansible/roles/hermes_agent/**
+      - ansible/playbooks/hermes-agent.yml
+      - ansible/playbooks/files/hermes-*
+      - ansible/playbooks/templates/hermes-*
+      - ansible/tasks/hermes-*
+      - ansible/vars/hermes-agent.yml.example
+      - ansible/vars/external-storage.yml.example
+      - ansible/tasks/external-storage-preflight.yml
+      - ansible/tasks/network/listener-preflight.yml
+      - ansible/group_vars/piserv.yml
+      - .github/workflows/hermes-agent.yml
+      - .ansible-lint*
+      - .yamllint*
+      - ansible.cfg
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   lint-and-test:
-    if: false
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: ansible/roles/hermes_agent
     steps:
       - name: Check out source
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Determine whether the essential scenario is affected
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          run_molecule=true
+          if [[ "$EVENT_NAME" != workflow_dispatch && -n "$BASE_SHA" ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            if [[ "$EVENT_NAME" == pull_request ]]; then
+              range="$BASE_SHA...$HEAD_SHA"
+            else
+              range="$BASE_SHA..$HEAD_SHA"
+            fi
+            changed=$(git diff --name-only "$range" -- \
+              ':(top)ansible/roles/hermes_agent/**' \
+              ':(top)ansible/playbooks/hermes-agent.yml' \
+              ':(top)ansible/playbooks/files/hermes-*' ':(top)ansible/playbooks/templates/hermes-*' \
+              ':(top)ansible/tasks/hermes-*' ':(top)ansible/vars/hermes-agent.yml.example' \
+              ':(top)ansible/vars/external-storage.yml.example' \
+              ':(top)ansible/tasks/external-storage-preflight.yml' ':(top)ansible/tasks/network/listener-preflight.yml' \
+              ':(top)ansible/group_vars/piserv.yml' \
+              ':(top).github/workflows/hermes-agent.yml' \
+              ':(top).ansible-lint*' ':(top).yamllint*' ':(top)ansible.cfg' \
+              ':(top,exclude)ansible/roles/hermes_agent/README.md' \
+              ':(top,exclude)ansible/roles/hermes_agent/CHANGELOG.md' \
+              ':(top,exclude)ansible/roles/hermes_agent/docs/**')
+            if [[ -z "$changed" ]]; then
+              run_molecule=false
+            fi
+          fi
+          echo "run_molecule=$run_molecule" >> "$GITHUB_OUTPUT"
+        working-directory: .
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -29,10 +98,14 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
 
       - name: Install Ansible dependencies
-        run: ansible-galaxy collection install -r molecule/default/collections.yml
+        run: ansible-galaxy collection install -r molecule/essential/collections.yml
 
       - name: Lint role
         run: ansible-lint .
 
-      - name: Run Molecule
+      - name: Run unit tests
+        run: sudo env PYTHONDONTWRITEBYTECODE=1 "$(command -v python)" -m unittest discover -s tests -p 'test_*.py'
+
+      - name: Run essential Molecule scenario
+        if: steps.scope.outputs.run_molecule == 'true'
         run: molecule test -s essential

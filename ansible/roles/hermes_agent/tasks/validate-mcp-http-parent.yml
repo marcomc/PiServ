@@ -1,0 +1,24 @@
+---
+- name: Validate the messaging launcher path
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_mcp_http_launcher is match('^/[A-Za-z0-9_./-]+$')
+
+- name: Authenticate messaging launcher parent directories
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import pathlib, stat, sys
+        path = pathlib.Path(sys.argv[1]).parent
+        if not path.is_absolute() or ".." in path.parts:
+            raise SystemExit("Invalid launcher parent")
+        for parent in (*reversed(path.parents), path):
+            info = parent.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 0
+                    or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
+                raise SystemExit(f"Unsafe launcher parent: {parent}")
+      - "{{ hermes_agent_mcp_http_launcher }}"
+  changed_when: false
+  check_mode: false

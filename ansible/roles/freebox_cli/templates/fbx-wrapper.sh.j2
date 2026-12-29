@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+# Managed by freebox_cli role.
+
+exec {{ freebox_cli_binary_path | quote }} "$@"

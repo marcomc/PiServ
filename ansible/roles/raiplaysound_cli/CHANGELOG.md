@@ -4,6 +4,8 @@ All notable changes for the raiplaysound_cli Ansible role are documented here.
 
 ## 0.2.0 - Unreleased
 
+- Add the `EMAIL_FORMAT` config default for CLI 2.6.0 email layouts.
+
 ### Changed
 
 - Resolve `latest` from the GitHub stable-release API and install its tag.

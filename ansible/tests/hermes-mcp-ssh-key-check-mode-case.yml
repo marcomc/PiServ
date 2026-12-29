@@ -1,0 +1,60 @@
+---
+- name: Create the existing home for the missing SSH directory case
+  ansible.builtin.file:
+    path: "{{ piserv_hermes_mcp_ssh_home }}"
+    state: directory
+    mode: "0700"
+  check_mode: false
+  when: fixture_case == 'missing-ssh'
+
+- name: Inspect the fixture home and SSH directory
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - "{{ piserv_hermes_mcp_ssh_home }}"
+    - "{{ piserv_hermes_mcp_ssh_home }}/.ssh"
+  register: piserv_hermes_mcp_ssh_account_path_state
+  check_mode: false
+
+- name: Classify the fixture publication prerequisites
+  ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-check-mode.yml
+
+- name: Require the expected directory prerequisites
+  ansible.builtin.assert:
+    that:
+      - not piserv_hermes_mcp_ssh_account_is_unpublished_check_mode
+      - piserv_hermes_mcp_ssh_home_is_unpublished_check_mode == (fixture_case == 'missing-home')
+      - piserv_hermes_mcp_ssh_key_parent_is_unpublished_check_mode
+
+- name: Exercise the directory publication path
+  ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-user-owned-mutations.yml
+  vars:
+    piserv_hermes_mcp_ssh_user_owned_mutation: ssh-directory
+
+- name: Require directory prediction only when the home exists
+  ansible.builtin.assert:
+    that:
+      - (piserv_hermes_mcp_ssh_directory_mutation is skipped) == (fixture_case == 'missing-home')
+
+- name: Exercise manual key publication
+  ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-user-owned-mutations.yml
+  vars:
+    piserv_hermes_mcp_ssh_user_owned_mutation: manual-key
+    piserv_hermes_mcp_ssh_copy_admin_authorized_keys: false
+
+- name: Require manual key publication to be deferred
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_mcp_ssh_manual_key_mutation is skipped
+
+- name: Exercise automatic key publication
+  ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-user-owned-mutations.yml
+  vars:
+    piserv_hermes_mcp_ssh_user_owned_mutation: automatic-key
+    piserv_hermes_mcp_ssh_copy_admin_authorized_keys: true
+
+- name: Require automatic key publication to be deferred
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_mcp_ssh_automatic_key_mutation is skipped

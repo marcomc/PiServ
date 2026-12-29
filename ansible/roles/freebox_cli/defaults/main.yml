@@ -1,0 +1,17 @@
+---
+freebox_cli_state: present
+freebox_cli_runtime_user: ""
+freebox_cli_runtime_group: ""
+freebox_cli_runtime_home: ""
+freebox_cli_package_name: freebox-cli
+freebox_cli_package_version: latest
+freebox_cli_install_dir: /usr/local/lib/freebox-cli
+freebox_cli_venv_path: "{{ freebox_cli_install_dir }}/venv"
+freebox_cli_binary_path: "{{ freebox_cli_venv_path }}/bin/fbx"
+freebox_cli_managed_state_path: "{{ freebox_cli_install_dir }}/.freebox-cli-managed"
+freebox_cli_wrapper_path: /usr/local/bin/fbx
+freebox_cli_config_dir: "{{ freebox_cli_runtime_home }}/.config/fbx"
+freebox_cli_credentials_path: "{{ freebox_cli_config_dir }}/credentials.json"
+freebox_cli_remove_credentials: false
+freebox_cli_apt_packages:
+  - python3-venv

@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  author: PiServ maintainers
+  description: Install the selected Freebox OS CLI release for a runtime user.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+dependencies: []

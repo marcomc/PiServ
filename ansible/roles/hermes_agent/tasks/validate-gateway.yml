@@ -1,0 +1,20 @@
+---
+- name: Authenticate the installed Gateway unit
+  ansible.builtin.import_tasks: inspect-gateway-unit.yml
+
+- name: Require the Agent cronjob tool before enabling scheduled jobs
+  ansible.builtin.assert:
+    that: hermes_agent_service_cron_enabled
+    fail_msg: Enable cronjob in the Agent playbook and converge the Agent before starting the Gateway.
+
+- name: Derive Gateway UniFi access from the verified installed policy
+  vars:
+    policy: "{{ hermes_agent_service_policy.content | b64decode | from_yaml }}"
+    server: "{{ (policy.mcp_servers | default({})).get('unifi-network', {}) }}"
+  ansible.builtin.set_fact:
+    hermes_agent_gateway_uses_unifi: >-
+      {{ server is mapping and server.command | default('') == '/usr/local/bin/unifi-network-mcp'
+         and (server.enabled | default(true)) is sameas true
+         and 'unifi-network' in policy.platform_toolsets.cli
+         and 'unifi-network' not in policy.agent.disabled_toolsets }}
+  no_log: true

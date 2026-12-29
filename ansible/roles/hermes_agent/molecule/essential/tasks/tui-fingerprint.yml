@@ -1,0 +1,191 @@
+---
+- name: Reset isolated terminal UI fingerprint fixture
+  ansible.builtin.file:
+    path: /var/tmp/hermes-tui-fingerprint-fixture
+    state: absent
+
+- name: Exercise terminal UI fingerprint recovery and drift
+  vars:
+    hermes_agent_tui_fixture_root: /var/tmp/hermes-tui-fingerprint-fixture
+    hermes_agent_install_dir: "{{ hermes_agent_tui_fixture_root }}/checkout"
+    hermes_agent_dashboard_tui_runtime_dir: "{{ hermes_agent_tui_fixture_root }}/runtime"
+    hermes_agent_dashboard_tui_runtime_revision_file: >-
+      {{ hermes_agent_dashboard_tui_runtime_dir }}/.hermes-revision
+    hermes_agent_dashboard_tui_runtime_manifest_file: >-
+      {{ hermes_agent_dashboard_tui_runtime_dir }}/.hermes-managed-state.yml
+    hermes_agent_manage_dashboard: false
+    hermes_agent_manage_dashboard_chat: true
+    hermes_agent_effective_repo_version: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  block:
+    - name: Create terminal UI fixture directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - "{{ hermes_agent_install_dir }}/node_modules"
+        - "{{ hermes_agent_install_dir }}/ui-tui/dist"
+        - "{{ hermes_agent_install_dir }}/ui-tui/packages/ink/node_modules/.bin"
+        - "{{ hermes_agent_install_dir }}/ui-tui/packages/ink/dist"
+        - "{{ hermes_agent_install_dir }}/ui-tui/packages/ink/.hermes-managed-state.yml"
+        - "{{ hermes_agent_dashboard_tui_runtime_dir }}/dist"
+        - "{{ hermes_agent_dashboard_tui_runtime_dir }}/packages/ink"
+
+    - name: Create source, generated files and previously synchronized runtime
+      ansible.builtin.copy:
+        dest: "{{ item.path }}"
+        content: "{{ item.content }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - path: "{{ hermes_agent_install_dir }}/ui-tui/package.json"
+          content: '{"name":"fixture"}'
+        - path: "{{ hermes_agent_install_dir }}/ui-tui/packages/ink/index.ts"
+          content: source
+        - path: "{{ hermes_agent_install_dir }}/ui-tui/packages/ink/node_modules/.bin/tsc"
+          content: generated dependency
+        - path: "{{ hermes_agent_install_dir }}/ui-tui/packages/ink/dist/generated.js"
+          content: generated nested bundle
+        - path: "{{ hermes_agent_install_dir }}/ui-tui/packages/ink/.hermes-revision"
+          content: generated marker
+        - path: "{{ hermes_agent_install_dir }}/ui-tui/packages/ink/.hermes-managed-state.yml/generated"
+          content: generated marker directory
+        - path: "{{ hermes_agent_install_dir }}/ui-tui/dist/entry.js"
+          content: upstream bundle
+        - path: "{{ hermes_agent_dashboard_tui_runtime_dir }}/package.json"
+          content: '{"name":"fixture"}'
+        - path: "{{ hermes_agent_dashboard_tui_runtime_dir }}/packages/ink/index.ts"
+          content: source
+        - path: "{{ hermes_agent_dashboard_tui_runtime_dir }}/dist/entry.js"
+          content: upstream bundle
+        - path: "{{ hermes_agent_dashboard_tui_runtime_revision_file }}"
+          content: "{{ hermes_agent_effective_repo_version }}\n"
+
+    - name: Reproduce the old fingerprint including nested generated files
+      ansible.builtin.command:
+        argv:
+          - /bin/bash
+          - -o
+          - pipefail
+          - -c
+          - >-
+            find . -type f ! -path './node_modules/*' ! -path './dist/*' ! -name
+            '.hermes-revision' ! -name '.hermes-managed-state.yml' -print0 |
+            LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1
+      args:
+        chdir: "{{ hermes_agent_install_dir }}/ui-tui"
+      register: hermes_agent_tui_fixture_old_digest
+      changed_when: false
+
+    - name: Inspect the previously published bundle
+      ansible.builtin.stat:
+        path: "{{ hermes_agent_dashboard_tui_runtime_dir }}/dist/entry.js"
+        checksum_algorithm: sha256
+      register: hermes_agent_tui_fixture_bundle
+
+    - name: Write the incorrect legacy source manifest
+      ansible.builtin.copy:
+        dest: "{{ hermes_agent_dashboard_tui_runtime_manifest_file }}"
+        content: >-
+          {{ {
+            'revision': hermes_agent_effective_repo_version,
+            'source_sha256': hermes_agent_tui_fixture_old_digest.stdout | trim,
+            'entry_sha256': hermes_agent_tui_fixture_bundle.stat.checksum
+          } | to_nice_yaml(indent=2) }}
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Recover the same source runtime with the corrected fingerprint
+      ansible.builtin.include_tasks: >-
+        {{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/tasks/configure-dashboard-tui.yml
+
+    - name: Require recognized recovery and a corrected runtime digest
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_dashboard_tui_runtime_recoverable
+          - hermes_agent_dashboard_tui_sync is changed
+          - >-
+            hermes_agent_dashboard_tui_post_sync_fingerprint.stdout | trim !=
+            hermes_agent_tui_fixture_old_digest.stdout | trim
+          - >-
+            hermes_agent_dashboard_tui_post_sync_fingerprint.stdout | trim ==
+            hermes_agent_dashboard_tui_source_fingerprint.stdout | trim
+
+    - name: Read the recovered terminal UI manifest
+      ansible.builtin.slurp:
+        src: "{{ hermes_agent_dashboard_tui_runtime_manifest_file }}"
+      register: hermes_agent_tui_fixture_manifest
+
+    - name: Require the manifest to contain the actual runtime digest
+      ansible.builtin.assert:
+        that:
+          - >-
+            (hermes_agent_tui_fixture_manifest.content | b64decode | from_yaml).source_sha256 ==
+            hermes_agent_dashboard_tui_post_sync_fingerprint.stdout | trim
+
+    - name: Change excluded nested generated files
+      ansible.builtin.copy:
+        dest: "{{ item }}"
+        content: changed generated content
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - "{{ hermes_agent_install_dir }}/ui-tui/packages/ink/node_modules/.bin/tsc"
+        - "{{ hermes_agent_install_dir }}/ui-tui/packages/ink/dist/generated.js"
+        - "{{ hermes_agent_install_dir }}/ui-tui/packages/ink/.hermes-managed-state.yml/generated"
+        - "{{ hermes_agent_dashboard_tui_runtime_dir }}/packages/ink/.hermes-revision"
+
+    - name: Repeat the terminal UI convergence
+      ansible.builtin.include_tasks: >-
+        {{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/tasks/configure-dashboard-tui.yml
+
+    - name: Require a stable second convergence
+      ansible.builtin.assert:
+        that:
+          - not hermes_agent_dashboard_tui_runtime_stale
+          - hermes_agent_dashboard_tui_sync is skipped
+
+    - name: Reject incomplete or modified runtime provenance
+      ansible.builtin.include_tasks: tui-provenance-negative.yml
+      loop:
+        - missing-manifest
+        - missing-revision
+        - bundle-mismatch
+        - symlink-drift
+      loop_control:
+        loop_var: hermes_agent_tui_negative_case
+
+    - name: Introduce unrecognized runtime source drift
+      ansible.builtin.copy:
+        dest: "{{ hermes_agent_dashboard_tui_runtime_dir }}/packages/ink/index.ts"
+        content: unexpected runtime source
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Reject runtime source drift
+      block:
+        - name: Validate the modified terminal UI runtime
+          ansible.builtin.include_tasks: >-
+            {{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/tasks/configure-dashboard-tui.yml
+
+        - name: Fail if unexpected source drift was accepted
+          ansible.builtin.fail:
+            msg: Unrecognized terminal UI source drift must be rejected.
+      rescue:
+        - name: Require rejection at the provenance gate
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_task.name ==
+                'Require absent or recognized Hermes dashboard terminal UI runtime'
+  always:
+    - name: Remove isolated terminal UI fingerprint fixture
+      ansible.builtin.file:
+        path: /var/tmp/hermes-tui-fingerprint-fixture
+        state: absent

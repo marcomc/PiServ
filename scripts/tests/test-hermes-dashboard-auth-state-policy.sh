@@ -5,7 +5,7 @@ set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 role_root="${repo_root}/ansible/roles/hermes_agent"
 defaults_path="${role_root}/defaults/main.yml"
-configure_path="${role_root}/tasks/configure.yml"
+configure_path="${role_root}/tasks/dashboard-auth.yml"
 validate_path="${role_root}/tasks/validate-target.yml"
 credential_ancestor_path="${role_root}/tasks/validate-dashboard-credential-ancestors.yml"
 
@@ -26,7 +26,7 @@ grep --fixed-strings --quiet \
 grep --fixed-strings --quiet \
   'hermes_agent_dashboard_existing_bootstrap_password.content' "${configure_path}"
 grep --fixed-strings --quiet \
-  'password = os.environ.get("HERMES_EXISTING_DASHBOARD_PASSWORD")' \
+  'os.environ.get("HERMES_EXISTING_DASHBOARD_PASSWORD")' \
   "${configure_path}"
 grep --fixed-strings --quiet \
   '"secret": secrets.token_urlsafe(32)' "${configure_path}"
@@ -54,7 +54,7 @@ fi
 
 credential_ancestor_policy="$({
   sed -n \
-    '/^- name: Authenticate every existing Hermes dashboard credential ancestor$/,/^- name: Create missing private Hermes dashboard credential parent$/p' \
+    '/^ *- name: Authenticate every existing Hermes dashboard credential ancestor$/,/^ *- name: Create missing private Hermes dashboard credential parent$/p' \
     "${credential_ancestor_path}"
 } | sed '$d')"
 grep --fixed-strings --quiet \
@@ -101,7 +101,7 @@ test "${state_reauth_line}" -lt "${state_slurp_line}"
 
 bootstrap_reauthentication="$({
   sed -n \
-    '/^- name: Reauthenticate Hermes dashboard bootstrap password before reading$/,/^- name: Read authenticated Hermes dashboard bootstrap password$/p' \
+    '/^ *- name: Reauthenticate Hermes dashboard bootstrap password before reading$/,/^ *- name: Read authenticated Hermes dashboard bootstrap password$/p' \
     "${configure_path}"
 } | sed '$d')"
 grep --fixed-strings --quiet \
@@ -141,7 +141,7 @@ test "${bootstrap_ancestor_reauth_line}" -lt "${bootstrap_password_slurp_line}"
 
 state_task="$({
   sed -n \
-    '/^- name: Commit private Hermes dashboard authentication state$/,/^- name: Read private Hermes dashboard authentication state$/p' \
+    '/^ *- name: Commit private Hermes dashboard authentication state$/,/^ *- name: Read private Hermes dashboard authentication state$/p' \
     "${configure_path}"
 } | sed '$d')"
 grep --fixed-strings --quiet '    owner: root' <<<"${state_task}"

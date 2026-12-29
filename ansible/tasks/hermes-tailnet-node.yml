@@ -1,0 +1,37 @@
+---
+- name: Inspect the Tailscale binary
+  ansible.builtin.stat:
+    path: /usr/bin/tailscale
+  register: piserv_hermes_tailscale
+
+- name: Explain fresh-host Serve preview
+  when: ansible_check_mode and not piserv_hermes_tailscale.stat.exists
+  ansible.builtin.debug:
+    msg: Hermes HTTPS preview is pending Tailscale installation. Routes and authentication cannot yet be verified.
+
+- name: Skip Serve preview until Tailscale is installed
+  when: ansible_check_mode and not piserv_hermes_tailscale.stat.exists
+  ansible.builtin.meta: end_host
+
+- name: Identify the connected Tailnet node
+  ansible.builtin.command: /usr/bin/tailscale status --json
+  register: piserv_hermes_node
+  check_mode: false
+  changed_when: false
+  no_log: true
+
+- name: Resolve the node HTTPS endpoint
+  vars:
+    node: "{{ piserv_hermes_node.stdout | from_json }}"
+  ansible.builtin.set_fact:
+    piserv_hermes_connected: "{{ node.BackendState == 'Running' and node.Self.DNSName | default('') | length > 0 }}"
+    piserv_hermes_endpoint: "{{ node.Self.DNSName | default('') | regex_replace('[.]$', '') }}:{{ piserv_hermes_https_port }}"
+
+- name: Require an authenticated Tailnet node and supported route
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_connected
+      - >-
+        (piserv_hermes_https_port == 443 and piserv_hermes_upstream == 'http://127.0.0.1:8787') or
+        (piserv_hermes_https_port == 8443 and piserv_hermes_upstream == 'http://127.0.0.1:9119')
+    fail_msg: Connect the intended node to Tailscale and use a supported Hermes route.

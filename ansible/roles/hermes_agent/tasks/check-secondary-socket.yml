@@ -1,0 +1,24 @@
+---
+- name: Identify the process bound to the secondary dashboard port
+  ansible.builtin.command:
+    argv: [ss, -H, -ltnp, 'sport = :9120']
+  check_mode: false
+  changed_when: false
+  register: hermes_agent_secondary_socket
+  until: >-
+    hermes_agent_secondary_socket.rc == 0 and
+    (not hermes_agent_secondary_starting or hermes_agent_secondary_socket.stdout_lines | length > 0)
+  retries: 45
+  delay: 2
+
+- name: Require exclusive loopback ownership by the secondary process
+  vars:
+    pid: >-
+      {{ hermes_agent_secondary_state.stdout_lines | select('match', '^MainPID=') | first | split('=') | last }}
+  ansible.builtin.assert:
+    that:
+      - >-
+        (not hermes_agent_secondary_starting and hermes_agent_secondary_socket.stdout == '') or
+        (pid | int > 0 and hermes_agent_secondary_socket.stdout_lines | length == 1 and
+         hermes_agent_secondary_socket.stdout.split()[3] == '127.0.0.1:9120' and
+         ('pid=' ~ pid ~ ',') in hermes_agent_secondary_socket.stdout)

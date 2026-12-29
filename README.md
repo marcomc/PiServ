@@ -150,20 +150,24 @@ Active implementation tracks:
 | Track | Purpose |
 | --- | --- |
 | [pCloud `pcloudcc` podcast storage](docs/tracks/pcloudcc-podcast-storage.md) | Build, validate, and automate the pCloud mount for scheduled podcast output |
+| [Hermes WebUI and Gateway](docs/runbooks/hermes-webui.md) | Use Desktop over LAN or Tailscale HTTPS, share chats with Hermex and manage scheduled jobs |
 | [External SSD storage](docs/runbooks/external-storage.md) | Operate the PiServ-owned ext4 volume for shared data and backups |
 | [Wi-Fi connectivity watchdog](docs/runbooks/wifi-connectivity-watchdog.md) | Recover Wi-Fi after access-point or mesh outages |
-| [Hermes Agent](docs/tracks/hermes-agent-framework-research.md) | Run the persistent agent with Codex and bounded capabilities |
+| [Hermes Agent](docs/tracks/hermes-agent-framework-research.md) | Run the persistent agent with an [SSH-only messaging bridge](docs/runbooks/hermes-mcp-ssh.md) and separate [agent delegation MCP](docs/runbooks/hermes-delegation-mcp-ssh.md) |
 
 ## Automation
 
 ### Full PiServ installation
 
 Use `scripts/run-piserv-install.sh` as the repeatable PiServ installation and
-convergence entry point after the required manual bootstrap:
+convergence entry point after the required manual bootstrap. Activate the
+controller Python environment containing `ansible-playbook` before installing
+its Python dependencies:
 
 ```sh
 ansible-galaxy role install -r ansible/requirements.yml --roles-path .ansible/roles --force
 ansible-galaxy collection install -r ansible/requirements.yml --force
+python -m pip install -r ansible/controller-requirements.txt
 scripts/run-piserv-install.sh
 ```
 
@@ -175,9 +179,9 @@ of the full entrypoint is an unsupported bypass. The entry point first
 preflights external storage without mutation, then imports the steady-state
 configuration playbooks in dependency order: Tailscale, firewall, base host
 policy, Wi-Fi connectivity watchdog, external storage, Freenove, pCloud, Home
-Assistant MQTT Agent, Hermes Agent, Jackett, and RaiPlaySound. It is designed
-to be rerun; a converged second run should report `changed=0` apart from live
-state that has drifted.
+Assistant MQTT Agent, Freebox CLI, Hermes Agent, its Gateway, Hermes WebUI,
+Jackett and RaiPlaySound. A converged second run should report `changed=0`
+unless live state has drifted.
 
 The NVMe migration playbook is intentionally excluded because it is destructive
 and one-time. The pCloud health-check playbook is also separate because it is
@@ -245,12 +249,15 @@ Install the pCloud console client:
 ansible-playbook ansible/playbooks/pcloudcc-install.yml
 ```
 
-The pCloud playbook installs the source-built `pcloudcc` binary, applies the
-Debian 13 `arm64` build patch and CLI TOTP prompt patch, prepares
-`/mnt/pcloud`, and validates the installed client against the role's
-`pcloudcc_version` default. After manual `pcloudcc -p -s -t` login, it also
-hardens `~admin/.pcloud` and manages a credential-free user service for the
-mount. It does not perform pCloud credential login.
+The pCloud playbook defaults to the latest v2 source, applies the Debian 13
+`arm64` and CLI TOTP patches, and validates the installed version against the
+resolved source. Set `pcloudcc_release_version` to an exact version or a
+constraint such as `"2.1.x"` to control updates. V3 is opt in through
+`pcloudcc_major_version: 3` and the selected release channel. See the role
+README for supported selectors.
+
+The role prepares `/mnt/pcloud`, hardens the v2 state and can manage the user
+service after interactive login. The login helper is `pcloudcc-login`.
 
 Validate the pCloud mount before scheduled podcast work:
 
@@ -259,14 +266,19 @@ scripts/check-pcloudcc-health.sh
 ansible-playbook ansible/playbooks/pcloudcc-health-check.yml
 ```
 
-Install the pinned external role and collection dependencies:
+Install the pinned external role and collection dependencies. Activate the
+controller Python environment containing `ansible-playbook` first:
 
 ```sh
 ansible-galaxy role install -r ansible/requirements.yml --roles-path .ansible/roles --force
 ansible-galaxy collection install -r ansible/requirements.yml --force
+python -m pip install -r ansible/controller-requirements.txt
 ```
 
-Install Tailscale and start `tailscaled`:
+Before installing Tailscale, copy `ansible/vars/tailscale-network.yml.example`
+to `ansible/vars/tailscale-network.yml` and set the gateway networks, or `[]`
+when none are needed. See the [subnet routing runbook](docs/runbooks/tailscale-ha-subnet-routing.md).
+Then install Tailscale and start `tailscaled`:
 
 ```sh
 ansible-playbook ansible/playbooks/tailscale.yml
@@ -275,11 +287,13 @@ ansible-playbook ansible/playbooks/tailscale.yml
 The Tailscale playbook uses the `artis3n.tailscale.machine` Galaxy collection
 role to install `tailscale` and enable `tailscaled`. Tailnet login remains a
 manual runbook step unless a private runtime auth key is supplied. PiServ uses
-standard OpenSSH; Tailscale SSH is not enabled. PiServ advertises its local IPv4
-LAN as a high-availability subnet router, while rejecting imported subnet routes
-so local replies remain on the physical LAN.
+standard OpenSSH; Tailscale SSH is not enabled. PiServ advertises networks
+discovered on trusted interfaces and configured gateway networks as a
+high-availability subnet router, while rejecting imported subnet routes.
 
-Configure and enable the PiServ firewall:
+Configure and enable the PiServ firewall after exporting the trusted and
+recovery CIDRs on the controller as described in the
+[firewall policy runbook](docs/runbooks/ufw-firewall-policy.md#change-rules):
 
 ```sh
 ansible-playbook ansible/playbooks/firewall.yml
@@ -289,12 +303,16 @@ The firewall playbook uses a commit-pinned PiServ fork of `oefenweb.ufw` for
 generic UFW configuration. PiServ-owned imported tasks verify prerequisites,
 enforce the UFW service state, and assert the applied runtime policy. The role
 remains the source of truth for its managed UFW configuration, policies, and
-rules. PiServ permits SSH, VNC, Cockpit HTTPS, and mDNS from its current IPv4
-LAN; the Glances API from the same LAN; all ingress through `tailscale0`; and
-UDP port `41641` for direct Tailscale peer connections. It permits routed
-tailnet traffic only to its local IPv4 LAN. Other LAN IPv6 ingress remains
-denied by default. Docker-published services use separate `DOCKER-USER` rules
-because Docker port forwarding bypasses UFW's normal input chain.
+rules. PiServ permits host ingress from IPv4 networks discovered on selected
+interfaces or from an explicit manual list, configured in
+`ansible/group_vars/piserv.yml`, plus ingress on `tailscale0` and UDP `41641`
+for direct Tailscale connections. Tailscale advertises discovered interface
+networks and configured gateway networks. Route approvals and Tailnet grants govern their use. Automatic host
+selection and Tailscale discovery require IPv4 addresses on the selected
+interfaces. Other
+IPv6 ingress remains denied by default. Docker-published services use separate
+`DOCKER-USER` rules because Docker port forwarding bypasses UFW's normal input
+chain.
 
 Deploy Jackett and FlareSolverr:
 
@@ -334,7 +352,7 @@ ansible-playbook ansible/playbooks/ha-mqtt-agent.yml
 ```
 
 The playbook installs Galaxy role `marcomc.ha_mqtt_agent` version `v0.1.1`,
-pins the upstream agent to version `0.3.0`, preserves the operator-managed MQTT
+pins the upstream agent to version `0.3.2`, preserves the operator-managed MQTT
 configuration, and validates the active service, broker connectivity, and
 Raspberry Pi 5 firmware telemetry in the service security context.
 

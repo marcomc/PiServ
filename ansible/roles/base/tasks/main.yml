@@ -1,4 +1,8 @@
 ---
+- name: Configure mDNS interface policy
+  when: base_manage_mdns | bool
+  ansible.builtin.include_tasks: mdns.yml
+
 - name: Configure base SSH policy
   when: base_manage_ssh | bool
   ansible.builtin.include_tasks: ssh.yml

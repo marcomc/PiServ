@@ -6,6 +6,7 @@
 - [Current State](#current-state)
 - [Planned Inference Routing](#planned-inference-routing)
 - [Model Selection and Escalation](#model-selection-and-escalation)
+- [Upgrade validation and rollback](#upgrade-validation-and-rollback)
 - [Home Assistant Capability Gateway](#home-assistant-capability-gateway)
 - [Configure the Home Assistant Token](#configure-the-home-assistant-token)
 - [Local Model Benchmarks](#local-model-benchmarks)
@@ -29,15 +30,15 @@ Live state observed on 2026-07-31:
 
 | Item | State |
 | --- | --- |
-| Hermes | `0.20.0`, upstream release `v2026.8.3` commit `3c27eb6234bf91b8ceee9e9071591b31e9b148cb` |
+| Hermes target | Latest stable GitHub release, resolved on each deployment |
 | Runtime identity | `hermes-agent`, system account with no login shell |
 | Persistent data | `/var/lib/hermes-agent`, mode `0700` |
-| Codex CLI | `0.145.0`, official ARM64 archive with SHA-256 verification |
-| Provider | `openai-codex`, authenticated through ChatGPT device authorization |
-| Enabled toolsets | `memory`, `skills`, `terminal` |
+| Codex CLI | Latest stable release, official ARM64 archive with SHA-256 verification |
+| Provider | `openai-api` with `OPENAI_API_KEY`; `openai-codex` through ChatGPT device authorization |
+| Enabled toolsets | `memory`, `skills`, `terminal`, `cronjob` |
 | Write gates | Memory and skill writes require approval; smart-home writes follow the managed activity policy |
 | Disabled toolsets | File, browser, code execution, built-in Home Assistant, and all other bundled toolsets |
-| Dashboard | Authenticated on LAN and Tailnet, port `9119` |
+| Dashboard | Authenticated HTTPS via Tailscale Serve and an optional separate LAN listener |
 | Dashboard chat | Prebuilt terminal UI bundle; no runtime `npm install` |
 | Backups | Daily full archive on `/mnt/external-data/backups/hermes-agent` |
 
@@ -51,7 +52,7 @@ On 2026-07-31, Hermes returned a minimal authenticated `openai-codex` response
 in 10 seconds. The direct Codex CLI returned an equivalent read-only response
 in 22 seconds without an API key.
 
-The pinned upstream revision contains a tracked, process-specific
+The inspected upstream revision contained a tracked, process-specific
 `.lazy-refresh-incomplete` marker. The role removes it after installation so
 the unprivileged runtime does not attempt package repair on every command.
 
@@ -78,36 +79,174 @@ task-complexity routing, and keeps the vision toolset disabled.
 
 ## Model Selection and Escalation
 
-The Ansible deployment configures `gpt-5.6-luna` as the default model and uses
-`gpt-5.3-codex-spark`, `gpt-5.6-terra`, then `gpt-5.6-sol`, only after a Luna
-provider failure (for example, rate limit, overload, connection failure, or
-authentication failure). This failure fallback does not classify task
-complexity. Spark is text-only and uses its separate ChatGPT Pro preview
-allowance; an image request must continue to a vision-capable fallback.
+The default is `gpt-6-luna` through `openai-api`. On an eligible
+provider failure Hermes tries `gpt-6-luna`, `gpt-6.1-terra`, then
+`gpt-6.2-sol` through `openai-codex`.
+The chain runs automatically for failures that Hermes considers eligible.
+A shared Codex quota can affect all three models. The chain does not route
+by task complexity.
 
-The default effort is `medium`. Model-specific overrides set Spark to `low`,
-Terra to `high`, and Sol to `xhigh`. `max` and `ultra` are not configured:
-they are explicit operator choices, and Ultra is inconsistent with the current
-disabled `delegation` toolset.
-
-For a deliberately more capable one-turn response in an interactive Hermes
-session, select one of these configured aliases:
+The default reasoning effort is `medium`. Terra uses `high` and Sol uses
+`xhigh`. The operator can select a model in the current Desktop chat or use
+one of the interactive session commands below.
 
 ```text
-/model terra
-/model sol
+/model luna --session
+/model luna-oauth --session
+/model terra --session
+/model sol --session
 ```
 
-These changes apply only to the current session. Use `--global` only for a
-deliberate persistent default change. Start a new session to return to Luna.
-Do not enable `smart_model_routing`: its task-complexity policy is not verified
-for this Hermes release.
+Session selection preserves the conversation. Use `--global` only to change
+the persistent default. Do not enable `smart_model_routing` without verifying
+its behavior for the deployed Hermes release.
 
-Every completed model response carries a compact provider/model note. The
-managed provenance plugin also appends one private JSONL audit record containing
+The Desktop Remote URL gateway supports session model selection. A previous
+controlled gateway test switched Luna to Terra and retained the conversation.
+
+A response with a matching observed provider carries a compact provider/model
+note. The plugin skips attribution when it cannot match the final text to an
+API response. It appends a private JSONL audit record containing
 only timestamp, event ID, session ID, provider, model, route reason, data
 classification, platform, and outcome. It does not store prompt or response
 content.
+
+## Upgrade validation and rollback
+
+The messaging MCP discovery probe passes `HOME` and `HERMES_HOME` to the
+SDK's stdio child so the launcher selects the runtime environment. Other
+application environment variables are not forwarded by the probe.
+
+The version probe runs as the Hermes runtime identity with a process-local
+Git `safe.directory` entry for the configured checkout. This permits upstream
+version discovery in the root-owned checkout without changing Git configuration
+for services or other commands. The probe clears inherited safe-directory
+entries for its process before adding the checkout. Preflight rejects checkout
+paths ending in `/*`, which Git interprets as a wildcard.
+
+Terminal UI fingerprints exclude `node_modules`, `dist` and managed markers
+at every depth, matching the rsync exclusions. The role verifies the runtime
+source digest after synchronization before recording it. A previously
+incorrect manifest can converge in place when the canonical source and
+runtime fingerprints match and the existing runtime metadata is recognized.
+Unrecognized runtime source drift still stops the deployment.
+
+A previous v1.1.1 upgrade attempt was rolled back. The
+release resolver initially hit the unauthenticated GitHub API rate limit.
+The revised resolver uses the public release redirect and Git tag lookup.
+The subsequent installation reached v1.1.1, but the existing messaging MCP
+service could not import `mcp_serve`. The gateway also reported an incompatible
+MCP client argument. Runtime state ownership and the tool catalog required
+changes during the attempt.
+
+The rollback restored the previous revision and CLI version. The gateway,
+dashboard, messaging MCP and WebUI services were active after restoration.
+The operator retained the backup and
+failed upgrade artifacts in a private root-owned directory.
+
+The read-only SSH inspection confirmed the restored revision and version.
+The legacy messaging launcher imports `mcp_serve`. Home Assistant discovery
+completed successfully.
+
+The role resolves the official messaging plugin repository HEAD on each
+deployment, or uses an explicitly configured commit. It retrieves each file
+from the selected commit and verifies its SHA-256 on the target. The plugin
+is installed in the root-owned Hermes checkout. The managed config enables it
+without the optional tools surface.
+
+The role migrates the recognized loopback HTTP launcher with a systemd
+override, preserving other environment settings and applying the configured
+port after any environment files. It verifies that the service process owns
+the loopback listener and checks the messaging tool catalog under the runtime
+identity. A failed migration restores the prior managed files. A fresh host
+receives a loopback service. Start an existing service with environment files
+before migration so the role can inspect its effective settings. The Home
+Assistant checks use the SDK and Hermes client without calling any tools.
+
+The messaging HTTP endpoint has no application authentication. Loopback
+binding permits access from other local processes, including access to
+messaging write tools and, on some upstream revisions, permission-response
+tools. Before enabling it on a
+multi-user host, establish a local access restriction compatible with the
+existing clients.
+
+The default resolves the latest stable release on every deployment.
+PiServ accepts the upstream publisher risk of privileged installation for
+Hermes and UniFi MCP. A digest obtained with a release checks consistency
+but cannot independently authenticate a compromised publisher. Use reviewed
+pins to avoid automatic upgrades.
+
+Codex
+and the optional llama.cpp runtime also resolve their releases and verify
+the published archive digest. A missing compatible artifact stops the
+deployment. To pin,
+set the full `hermes_agent_repo_version` commit, `hermes_agent_version`,
+`hermes_agent_installer_url` and `hermes_agent_installer_checksum` together.
+Review the resolved release and plugin compatibility before authorizing a live
+upgrade. A second convergence must report no unexpected changes.
+
+Integrate the routing policy before deploying this upgrade. Preserve the
+GPT-6 provider order and the enabled `cronjob` toolset, and validate the
+complete catalog against that policy. The upgrade branch alone contains the
+previous model selection.
+
+After authorization and a fresh private backup of the source checkout,
+runtime environment, Hermes home, service units and overrides, apply the
+integrated playbook to the verified host.
+
+```sh
+ansible-playbook ansible/playbooks/hermes-agent.yml --limit piserv01 \
+  -e ansible_host=piserv.example.com
+```
+
+Run the same command a second time and inspect the change count. Verify
+gateway and dashboard health, messaging discovery, Home Assistant discovery,
+runtime ownership and the exact tool catalog. Preserve the existing WebUI URL.
+
+The CLI can omit the opt-in `a2a` plugin from its list. The role keeps
+`a2a` in the deny policy and accepts its absence only after the installed
+resolver confirms it is disabled, including when explicitly opted in for a
+non-persistent check. All other visible names and statuses must match exactly.
+If the resolver interface changes or the check fails, stop and inspect the
+installed version before retrying.
+
+If the upgrade fails, restore the pre-upgrade runtime, home and service
+configuration from the fresh backup, reload systemd, restart the affected
+services and repeat the read-only checks. The launcher recovery restores
+its managed files; a runtime rollback also requires the matching source and
+dependency environment.
+
+### Package Environment Recovery
+
+An ordinary reinstall can reuse an existing package environment even when its
+contents have changed. The Agent, Gateway and WebUI check the installed Git
+revision and full dependency fingerprint against the private installation
+record. A missing or mismatched record for a package-managed environment
+stops deployment. Save the failed state separately before recovery.
+
+1. Select a verified private backup that includes the checkout, its
+   `.hermes-venv-managed.yml`, the matching `installs` selection, tools and
+   dependency generation. Check the revision, lock and recorded digest before
+   restoring. Keep the current credentials, configuration and databases.
+2. Stop the affected services for the switch. Restore the matching code,
+   package state and record together at their original paths. If no verified
+   set exists, rebuild from the pinned release in a clean environment and
+   validate it independently. Never certify the damaged environment by
+   updating its record.
+3. Run the Agent, Gateway and WebUI playbooks in order and repeat them.
+   Check the active generation, authenticated sessions, scheduler and MCP
+   discovery. Keep the rollback set until the second run is unchanged.
+
+The upstream PM filters `UV_LINK_MODE` from its uv subprocess. A fresh
+generation can therefore share wheel files with `home/cache/uv/archive-v0`
+and other generations. The role verifies shared files against the
+root-controlled extracted cache and atomically replaces only the selected
+copies before setting their ownership and permissions. Unrecognized hard links
+and writable cache files stop reconciliation. The empty uv `venv/.lock` is
+replaced while holding a nonblocking lock. Do not run another installer or uv
+operation against the selected environment during reconciliation. The original
+cache inodes are never changed. If reconciliation fails, preserve the failed artifacts and
+restore the matching pre-upgrade runtime before retrying.
 
 ## Home Assistant Capability Gateway
 
@@ -381,6 +520,36 @@ ansible-playbook ansible/playbooks/hermes-agent.yml
 The full installation entry point imports this playbook after external storage
 and the Home Assistant MQTT Agent.
 
+During an upgrade, the installer runs in a transient systemd service with an
+empty read-only view of the profiles directory. The managed delegated profiles
+remain on the host and are reconciled by Ansible. If the installer reuses the
+previous package environment, the role runs PM repair as the Hermes runtime
+identity against the verified checkout. It temporarily grants that identity
+write access to the PM generations directory and revokes access in the task's
+cleanup block. The ownership handoff copies service-built files before
+publishing the new runtime record. If the controller is interrupted during
+repair, check that no repair service is running and restore the generations
+directory to root ownership and mode 0750 before retrying. Check the unit
+first and revoke only when it is inactive or absent.
+
+```sh
+ssh "admin@${PISERV_IP:-PiServ.local}" \
+  'systemctl show hermes-agent-pm-repair.service -p ActiveState -p LoadState'
+ansible piserv01 --become -m ansible.builtin.script \
+  -a 'ansible/roles/hermes_agent/files/pm-repair-access.py /var/lib/hermes-agent /usr/local/lib/hermes-agent revoke hermes-agent'
+```
+
+The revoke command expects the default paths and group. Adjust them for
+overrides. Restore and verify the runtime record as described below before
+retrying an interrupted upgrade.
+
+Dashboard validation accepts a successful SPA page or a login redirect when
+authentication is enabled. It also requires an unauthenticated request to
+`/api/config` to return HTTP 401. A failed upgrade leaves the runtime record
+unpublished so the next run cannot treat the installation as verified. Inspect
+the installation and restore a verified runtime before retrying if the role
+reports an unverified package environment.
+
 ## Complete ChatGPT Login
 
 Run the prepared operator helper:
@@ -424,16 +593,43 @@ ssh admin@<piserv-host> \
   'sudo rm /root/hermes-agent-dashboard-bootstrap-password'
 ```
 
-Open either `http://<piserv-lan-ip>:9119` on the trusted LAN or
-`http://<piserv-tailnet-name>:9119` through Tailnet. Tailscale encrypts its
-transport; direct LAN HTTP does not. Use only a trusted LAN until a separate
-TLS reverse-proxy deployment is approved.
+Follow [Desktop HTTPS](hermes-webui.md#desktop-https) for Tailscale and
+LAN access. Keep both upstream ports on loopback. The LAN instance follows
+primary service restarts, including dashboard credential rotation.
 
-The username is a deployment variable, while the password is generated on the
-Pi. Hermes stores only an scrypt hash and session-signing secret in its private
-state. To replace the password, set
-`hermes_agent_dashboard_rotate_basic_auth: true` for one playbook run, retrieve
-the new proposal, then return it to `false`.
+The username is a deployment variable. Hermes stores an scrypt hash and
+session-signing secret in its private state. To rotate only the dashboard password,
+run the dedicated playbook from the
+repository root. It prompts privately when the controller environment variable
+is unset.
+
+```sh
+ansible-playbook ansible/playbooks/hermes-dashboard-credential-rotation.yml \
+  --limit piserv01
+```
+
+For unattended use, set `HERMES_DASHBOARD_PASSWORD` in the controller's
+environment through your secret manager. Avoid putting the value in command
+arguments, shell history or tracked variables. The private bootstrap copy is
+stored on the host at the configured dashboard password path. The playbook
+requires an existing verified installation and preserves the other policy
+settings. It restarts the dashboard and refreshes the active Gateway when the
+managed configuration changes. Update the Desktop client after rotation.
+The playbook retains a root-only recovery journal until the dashboard passes
+its runtime policy check. After an interrupted run, rerun the playbook to
+restore the previous generation before rotating. If recovery fails, retain
+the journal and repair the reported service or installation issue before retrying.
+Run only one dashboard rotation or Agent deployment at a time.
+If the controller disconnects, the transient lock service can remain active.
+Check `systemctl list-units 'hermes-dashboard-rotation-*.service'` on the host.
+After confirming no rotation or deployment is running, stop the listed service
+with `systemctl stop <unit>` and rerun the rotation. Keep the private lock file;
+the service locks its inode. If recovery reports intervening changes, reconcile
+them manually before removing the journal.
+
+The normal Agent role also supports
+`hermes_agent_dashboard_rotate_basic_auth: true` for one run and generates a
+random password on the Pi. Ordinary deployments preserve existing credentials.
 
 Keep SSH tunneling available as the recovery path:
 
@@ -521,11 +717,62 @@ ssh "admin@${PISERV_IP:-PiServ.local}" '
 ```
 
 Archives include credentials and therefore remain owned by `hermes-agent` in a
-`0700` directory. The timer retains 30 days.
+`0700` directory, with files set to `0600`. The timer retains managed archives
+for 30 days. Existing upstream-format archives are left untouched.
+
+The archive writer runs without capabilities as the Hermes identity. A separate
+systemd oneshot stages only root-owned installer records at the home and profile
+roots, including the corrupt spawn ledger, plugin installation metadata, JSON
+update receipts and the mobile-push preview key and lock. Its filesystem
+namespace exposes the Hermes home read-only,
+the system runtime and a private runtime directory. The directory is removed
+when the backup no longer needs it. Source permissions and private keys remain
+unchanged. Unexpected unreadable files fail the backup.
+
+The writer verifies every payload against its SHA-256 inventory before atomic
+publication. Failed runs remove their partial archive and leave prior archives
+and retention untouched. SQLite databases are copied through the online backup
+API in one read transaction per database and checked for integrity. This keeps
+a consistent view of committed WAL data across batches on a read-only mount.
+Regenerable runtime trees, caches, database
+sidecars and Unix sockets are excluded.
+
+Use the role's restore helper for new archives. It restores recorded ownership,
+permissions, timestamps and symlinks into an existing empty private directory.
+Keep that directory inside a root-only parent during verification. For example,
+on PiServ with a selected archive path in `archive`:
+
+```sh
+parent=$(sudo mktemp -d /run/hermes-restore-XXXXXX)
+sudo install -d -m 0700 "$parent/home"
+sudo chmod =700 "$parent/home"
+sudo /usr/bin/python3 -I /usr/local/lib/hermes-agent/.hermes-agent-backup.py \
+  restore "$archive" "$parent/home"
+sudo stat -c '%n %a %u:%g' "$parent/home/spawn-ledger.json.corrupt"
+sudo rm -r -- "$parent"
+```
+
+Inspect `journalctl -u hermes-agent-backup.service` and the staging unit
+when a run fails. Check the service result and a restored record's content and
+metadata before treating a new archive as usable. Legacy ZIP files retain
+their original upstream restore procedure.
 
 Test restore only into a separate temporary Hermes home until the persistence
 gate is complete. Never overwrite the live home without a fresh backup and an
 explicit maintenance window.
+
+### PiServ validation on 2026-12-28
+
+`sudo systemctl start hermes-agent-backup.service` completed with status 0 as
+`hermes-agent` with an empty capability bounding set. The new archive
+`hermes-backup-20261228T192352350447Z.zip` contained 2,920 entries. An isolated
+restore verified the content, ownership and permissions of all 27 private
+records, the configuration and three SSH private keys. SQLite integrity checks
+passed. The 33 existing archives were preserved.
+
+The timer remained enabled and active, and the staging directory was removed
+after the run. The next check is the scheduled service result and archive
+validation after the next timer activation.
 
 ## Recovery
 

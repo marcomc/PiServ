@@ -1,0 +1,84 @@
+---
+- name: Require valid WebUI service inputs
+  ansible.builtin.assert:
+    that:
+      - hermes_webui_state in ['present', 'absent']
+      - hermes_webui_service_name is match('^[a-zA-Z0-9][a-zA-Z0-9_.-]*[.]service\\Z')
+      - hermes_webui_runtime_user is match('^[a-z_][a-z0-9_-]*\\Z') and hermes_webui_runtime_user != 'root'
+      - hermes_webui_runtime_group is match('^[a-z_][a-z0-9_-]*\\Z') and hermes_webui_runtime_group != 'root'
+      - hermes_webui_bind_port is integer and 1024 <= hermes_webui_bind_port <= 65535
+      - hermes_webui_systemd_restart_sec is integer and 1 <= hermes_webui_systemd_restart_sec <= 300
+      - hermes_webui_systemd_timeout_start is integer and 1 <= hermes_webui_systemd_timeout_start <= 600
+      - hermes_webui_systemd_timeout_stop is integer and 1 <= hermes_webui_systemd_timeout_stop <= 600
+      - hermes_webui_repo_version is match('^[a-f0-9]{40}\\Z')
+      - hermes_webui_repo_url is match('^(https://[a-zA-Z0-9.-]+|file://)/[a-zA-Z0-9_./-]+\\Z')
+      - hermes_webui_password_regenerate is boolean
+      - hermes_webui_password is string
+      - hermes_webui_service_started is boolean and hermes_webui_service_enabled is boolean
+      - hermes_webui_repo_update is boolean
+      - hermes_webui_agent_generation is string and hermes_webui_agent_generation is match('^([a-f0-9]{64})?\\Z')
+      - hermes_webui_agent_env_file in ['', hermes_webui_hermes_home ~ '/home-assistant-mcp.env']
+      - hermes_webui_managed_config in ['', hermes_webui_hermes_agent_dir ~ '/.hermes-config.yaml']
+    fail_msg: Invalid WebUI inputs. Use an unprivileged user, a pinned revision and bounded integer settings.
+
+- name: Require canonical systemd paths
+  ansible.builtin.assert:
+    that:
+      - item is match('^(/[a-zA-Z0-9._-]+)+\\Z')
+      - item is not search('/[.]{1,2}(/|\\Z)')
+  loop:
+    - "{{ hermes_webui_repo_root }}"
+    - "{{ hermes_webui_hermes_home }}"
+    - "{{ hermes_webui_hermes_agent_dir }}"
+    - "{{ hermes_webui_launcher_python }}"
+    - "{{ hermes_webui_workspace_policy | default(hermes_webui_hermes_home, true) }}"
+
+- name: Inspect the service file without following links
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/{{ hermes_webui_service_name }}"
+    follow: false
+    get_checksum: false
+  register: hermes_webui_unit
+
+- name: Require a regular administrator-owned unit
+  when: hermes_webui_unit.stat.exists
+  ansible.builtin.assert:
+    that:
+      - hermes_webui_unit.stat.isreg and hermes_webui_unit.stat.nlink == 1
+      - hermes_webui_unit.stat.uid == 0 and hermes_webui_unit.stat.gid == 0
+      - hermes_webui_unit.stat.mode == '0644'
+
+- name: Read existing service ownership
+  when: hermes_webui_unit.stat.exists
+  ansible.builtin.slurp:
+    src: "/etc/systemd/system/{{ hermes_webui_service_name }}"
+  register: hermes_webui_existing_unit
+  no_log: true
+
+- name: Reject a foreign service file
+  when: hermes_webui_unit.stat.exists
+  ansible.builtin.assert:
+    that: >-
+      (hermes_webui_existing_unit.content | b64decode).startswith('# Managed by marcomc.hermes_webui\n')
+    fail_msg: Refusing to replace or remove an unmanaged WebUI service.
+
+- name: Inspect the effective WebUI unit and drop-ins
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - "{{ hermes_webui_service_name }}"
+      - --property=FragmentPath,DropInPaths,LoadState,ActiveState
+  check_mode: false
+  changed_when: false
+  register: hermes_webui_service_state
+
+- name: Reject unmanaged service fragments or overrides
+  ansible.builtin.assert:
+    that:
+      - "'DropInPaths=' in hermes_webui_service_state.stdout_lines"
+      - >-
+        'LoadState=not-found' in hermes_webui_service_state.stdout_lines or
+        (hermes_webui_unit.stat.exists and
+         'FragmentPath=/etc/systemd/system/' ~ hermes_webui_service_name in hermes_webui_service_state.stdout_lines)
+    fail_msg: Refusing to alter a WebUI service with a foreign fragment or override.

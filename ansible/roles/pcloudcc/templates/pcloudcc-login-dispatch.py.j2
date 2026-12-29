@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""Run the login helper for the selected pCloud client."""
+import argparse
+import os
+from pathlib import Path
+
+STATE = Path({{ pcloudcc_switch_state_file | to_json }})
+parser = argparse.ArgumentParser()
+parser.add_argument("--version", choices=("2", "3"))
+parser.add_argument("--allow-v2-queue", action="store_true")
+args = parser.parse_args()
+version = args.version or STATE.read_text().strip()
+if version not in ("2", "3"):
+    raise SystemExit("Invalid pCloud client selection")
+if args.allow_v2_queue and version != "2":
+    parser.error("--allow-v2-queue requires version 2")
+helper = "/usr/local/libexec/pcloudcc/login-v" + version
+arguments = [helper, "--activate"]
+if args.allow_v2_queue:
+    arguments.append("--allow-v2-queue")
+os.execv(helper, arguments)

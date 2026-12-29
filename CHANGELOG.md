@@ -1,5 +1,244 @@
 # Changelog
 
+## Unreleased
+
+## [0.7.0] - 2026-12-29
+
+### Hermes Desktop access
+
+- Declare the canonical authenticated HTTPS origin on the loopback dashboard
+  so Desktop can sign in and request WebSocket tickets through Tailscale Serve.
+
+- Support independent LAN HTTPS access through Caddy on a second authenticated
+  loopback listener. Preserve the existing certificate, shared chats and
+  credentials, the single scheduling Gateway and both Tailscale URLs.
+
+### Hermes Agent preflight and role CI
+
+- Keep automatic upstream release selection for Hermes and UniFi MCP.
+  Privileged installation trusts the upstream publishers and release channels.
+- Fetch the official messaging plugin once per immutable revision during a run,
+  retry transient upstream failures and publish the inspected bytes directly.
+- Batch managed path and inode checks on the target. Check for collisions
+  without comparing every pair of outputs or reading file contents.
+- Enable Ansible pipelining for the essential Docker scenario to reduce
+  per-task file transfers while keeping all regression checks active.
+- Scope role CI to relevant pull requests and main pushes, avoiding duplicate
+  release-branch push runs. Run lint and unit tests for role changes and the
+  full essential Molecule scenario for runtime or CI configuration changes.
+  Retain manual dispatch for the full gate; provide the fixture version to backup
+  preflight checks so they reach their intended assertions. Pin the Docker
+  driver collections to upstream release commits for reproducible installation.
+
+### Hermes local-provider proof
+
+- Continue cleanup after service-stop or override-teardown failures, report
+  cleanup errors, and preserve the original proof failure status.
+- Test cleanup side effects, failure status, and preservation of unrelated systemd drop-ins.
+
+### Installed application versions
+
+- Keep HA MQTT Agent at 0.3.2 and RaiPlaySound CLI at 2.7.0 during full
+  convergence so installation preserves both deployed releases.
+
+### PiServ touchscreen and case
+
+- Use the WayVNC control socket in the systemd runtime directory for both
+  installation and boot-time touchscreen selection.
+- Render the Freenove task manager from its guarded Python entry point.
+  Preserve the signal diagnostic and run shutdown cleanup exactly once.
+
+### Jackett trusted ingress
+
+- Apply the resolved trusted IPv4 network policy to Jackett's Docker ingress,
+  including multiple networks and manual selection, while retaining Tailnet
+  access and the default drop.
+- Require operator-supplied trusted and recovery network policy for PiServ
+  deployments. Restrict recovery ingress to SSH and validate it separately
+  from trusted service ingress, including before standalone Jackett deployment.
+
+### Hermes scheduled backups
+
+- Hold one SQLite read snapshot across page batches so delegated sessions
+  can be backed up on a read-only mount without restarting the copy.
+- Preserve the Agent role's existing backup group membership across storage
+  runs. The storage playbook does not grant access to new accounts.
+- Stage only private installer records in a sandboxed oneshot and archive them
+  under the runtime identity without changing source ownership or keys.
+- Verify archive payloads and SQLite snapshots before publication, retain
+  previous archives on failure, and support isolated metadata-preserving restore.
+- Validate the repair on PiServ with 27 private records, including mobile keys,
+  and preserve all existing archives during the isolated restore test.
+
+### Hermes UniFi Network
+
+- Add a Network MCP installation role and Hermes stdio integration.
+  Enable writes and deletions on PiServ with previews, and isolate credentials
+  from the delegated Hermes profile. Add scoped deployment and live inventory
+  and deletion-preview validation.
+- Document network capabilities, activation, recovery and Home Assistant
+  and Apple Home verification boundaries.
+- Enable the Hermes CLI file toolset and preserve other MCP settings and
+  existing telemetry preferences during scoped activation.
+- Validate credential and service-unit state before activation, restore managed
+  credentials and configuration on failure, and support fresh credential
+  provisioning in check mode.
+- Cover disabled integrations, missing MCP configuration and read-only inventory
+  in regression tests. Verify UniFi and Home Assistant discovery on PiServ.
+- Track the activated UniFi runtime generation to recover restarts after
+  interrupted changes. Validate the complete CLI catalog and write tools in
+  the managed integration paths.
+
+### Freebox CLI
+
+- Validate the CLI version whether the binary reports it on stdout or stderr.
+- Added a `freebox-cli` Ansible role and full-installation entry point for
+  read-oriented Iliadbox DHCP and LAN inventory, defaulting to the latest PyPI
+  release while allowing an exact version pin.
+- Kept Iliadbox authorization operator-owned; Ansible never stores or manages
+  the API token.
+
+### put.io CLI
+
+- Added the project-local `putio_cli` Galaxy-ready role and PiServ integration
+  for building the official put.io CLI on Linux ARM64.
+- Avoided rewriting existing source-parent permissions and validates existing
+  Node.js install-root metadata instead of changing it.
+- Fixed fresh CLI builds and check-mode previews, isolated build state, and
+  validated removal paths and build inputs before convergence.
+
+### Jackett Search
+
+- Configured the PiServ Jackett Search playbook to update from upstream `main`
+  on each run instead of pinning a release version.
+
+### Hermes installation recovery
+
+- Isolate delegated profiles from installer maintenance and rebuild reused
+  package environments after a checkout upgrade.
+- Validate dashboard authentication at the API boundary for both SPA and
+  redirect-based dashboard versions.
+
+### Hermes dashboard credentials
+
+- Add a targeted dashboard password rotation playbook with a private prompt
+  or optional controller environment input.
+
+### Hermes WebUI and Gateway
+
+- Serve password-protected Hermex access through Tailscale Serve and share
+  the existing Agent profile and Desktop conversation history.
+- Document private access, password recovery, scheduler checks and isolated
+  regression tests in the [WebUI runbook](docs/runbooks/hermes-webui.md).
+- Keep the saved password across deployments and rotate it only on request.
+  Check the running service, authenticated sessions and private HTTPS route.
+- Run scheduled jobs in the Agent Gateway with the installed Hermes Python
+  environment. Repair writable runtime paths without changing saved backups.
+- Preserve UniFi access for scheduled jobs when the installed Agent policy
+  enables it. Verify credential visibility and readability before reporting
+  Gateway readiness and restore isolation when UniFi is disabled.
+- Refresh the running WebUI alongside the Gateway and dashboard during
+  UniFi activation and rollback. Verify that both read-only policy mounts
+  use the current files, including after interrupted updates.
+- Recover interrupted Agent upgrades by comparing the running services with
+  the installed Hermes revision and Python environment. Prevent standalone
+  deployments from accepting an unfinished installation or dependencies
+  that have changed since verification.
+- Check the Agent checkout before privileged Git operations. Require trusted
+  Git metadata, the configured origin and matching staged and installed files.
+- Manage the optional Desktop HTTPS endpoints independently on the Tailnet
+  and LAN.
+
+### RaiPlaySound CLI
+
+- Pin the daily sync playbook to RaiPlaySound CLI 2.6.0 and set `EMAIL_FORMAT`
+  to `grouped` by default, with documented `grouped`, `timeline`, and
+  plain-text choices for PiServ.
+
+### pCloud
+
+- Add an optional shared-mount switch for v2 and v3, with a persistent
+  selection and exclusive service ownership.
+- Default to the v3 preview client while retaining the selectable v2 client
+  and isolated state for generation changes.
+- Validate the v3 state path and recover the initial default mount once when
+  the client has saved the requested mount path.
+- Resolve pCloud client versions from `latest` by default and support version
+  constraints and explicit pins for both client generations.
+
+- Add a periodic authentication failure notification with manual recovery
+  instructions through the system mail transport.
+- Add selectable pcloudcc v2 and v3 release channels and version
+  selectors, with isolated v3 state and an interactive recovery helper.
+- Route authentication notifications through the helper and preserve the
+  legacy database with a private backup before clearing a rejected auth token.
+
+### mDNS
+
+- Verify the selected interface is operational and has an IPv4 address in
+  the configured network before restricting Avahi discovery.
+- Manage Avahi on a single interface selected in PiServ group vars, defaulting
+  to `eth0`. Preserve other Avahi settings and restart only on changes.
+
+### Firewall
+
+- Validate the complete UFW user rule inventory and reject unexpected rules,
+  including broad SSH allowances that survive normal convergence.
+- Support automatic or manual trusted IPv4 host networks, with additions and
+  exclusions in automatic mode. Discover selected physical and VLAN networks
+  while rejecting Docker bridges; manage subnet routes through Tailscale
+  advertisements, route approvals, and Tailnet grants.
+- Preview firewall bootstrap in Ansible check mode on hosts without UFW, and
+  identify incomplete existing installations before evaluating their policy.
+
+### Hermes MCP SSH Access
+
+- Added a password-locked `codex-hermes-mcp` SSH principal that runs
+  only the Hermes MCP stdio server as `hermes-agent` through a root-owned
+  wrapper and exact no-argument sudoers rule.
+- Added manual-key and automatic-copy modes. Automatic copy is enabled by
+  default and converts each current `admin` public key into a restricted
+  forced-command key; manual mode creates an empty private key file once and
+  preserves subsequent operator edits.
+- Documented Codex registration, validation, and revocation for SSH-only MCP
+  access without a LAN or Tailnet MCP listener.
+- Added a distinct `codex-hermes-delegate` SSH principal and bounded stdio MCP
+  adapter that exposes `delegate_task(prompt)` and runs one Hermes agent turn
+  with its persistent identity, configured tools, and Home Assistant MCP.
+- Isolated the delegated CLI policy from the dashboard and conversations MCP;
+  the native Hermes loop receives delegation, file, memory, session search,
+  skills, terminal, todo, and configured Home Assistant MCP tools rather than
+  stateless MCP callbacks. A delegation-only config bypasses non-interactive
+  approval staging without changing dashboard or conversations policy.
+- Run delegated turns through a separate persistent Hermes named profile and
+  gateway with a root-managed policy, serialized turns, per-turn gateway
+  cleanup and a separate inference audit.
+- Preserve delegated shell and file tools in a private process, filesystem
+  and network environment. Broker GPT-6 Luna inference outside that environment
+  without exposing the API key or the ordinary profile's OAuth store.
+- Keep the infrastructure-only profile out of the ordinary host gateway and
+  integrated WebUI picker with exact native standalone and visibility controls.
+- Launch the delegated turn through the role-resolved Python environment and
+  `hermes_cli.main`, avoiding profile-dependent package-manager discovery.
+- Kept the existing `hermes-piserv` messaging bridge bound to the installed
+  `hermes mcp-serve` plugin command; delegation uses a separate client entry
+  without granting SSH shell access or general sudo.
+- Isolated the Home Assistant token in a root-supervised, fixed-target broker
+  for each delegation turn. Cancellation waits for broker cleanup, and the
+  sandbox retains `NoNewPrivileges`, `MemoryMax`, and `LimitAS`.
+- Kept root-side broker, supervisor, and syntax validation on the trusted
+  system Python. The role-selected Hermes PM environment now runs only after
+  transition to `hermes-agent`, with its MCPServer capability validated before
+  publication.
+- Added authenticated teardown for the dedicated endpoint while preserving
+  the conversations bridge and its SSH policy.
+- Authenticated and canonicalized every privileged delegation publication
+  ancestor before writing adapter, broker, policy, or profile artifacts.
+- Preserved each administrator `authorized_keys` entry as a distinct restricted
+  key during dedicated MCP endpoint publication and stability revalidation.
+- Verify the full rendered SSH policy of the messaging endpoint before
+  trusting it alongside the delegation endpoint.
+
 ## [0.6.0] - 2026-10-24
 
 ### RaiPlaySound CLI
@@ -111,6 +350,34 @@
   limits.
 
 ### Hermes Agent
+
+- Preserve the Hermes runtime home for the messaging MCP discovery subprocess.
+
+- Trust the configured root-owned Hermes checkout only for the runtime version
+  probe, without changing global Git configuration.
+
+- Align terminal UI fingerprints with rsync exclusions at every depth and
+  record the verified post-sync runtime digest.
+
+- Validate hidden `a2a` against the effective Hermes resolver while keeping
+  the deny policy and exact comparison of visible CLI toolsets.
+
+- Isolate selected PM dependency files from authenticated uv cache hard links
+  before changing ownership, preserving the cache and other generations.
+
+- Prefer OpenAI API credits for Hermes inference and fall back to ChatGPT OAuth
+  on eligible failures. Configure GPT-6 session aliases and provider provenance.
+
+- Resolve the latest stable Hermes Agent release on each deployment, with
+  optional commit pinning and installer checksum verification. Resolve Codex
+  and the optional llama.cpp runtime from their latest releases as well.
+- Manage the official messaging MCP plugin and loopback HTTP launcher,
+  including recovery after interrupted updates and verification of Home
+  Assistant discovery through the Hermes client.
+- Resolve the active Python environment from Hermes PM state, enforce runtime
+  ownership safely, and validate the complete enabled and disabled tool catalog.
+- Use GPT-6 Luna as the default Hermes model, followed by GPT-6.1 Terra and
+  GPT-6.2 Sol on eligible failures. Configure session aliases and provenance.
 
 - Made installer, inference-plugin, and backup-storage ownership checks fail
   before package, identity, download, or service mutations, preserving foreign

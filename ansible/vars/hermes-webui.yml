@@ -1,0 +1,7 @@
+---
+piserv_hermes_webui_state: present
+piserv_hermes_webui_runtime_user: hermes-agent
+piserv_hermes_webui_runtime_group: hermes-agent
+piserv_hermes_webui_password_regenerate: false
+piserv_hermes_webui_hermes_home: /var/lib/hermes-agent
+piserv_hermes_webui_hermes_agent_dir: /usr/local/lib/hermes-agent

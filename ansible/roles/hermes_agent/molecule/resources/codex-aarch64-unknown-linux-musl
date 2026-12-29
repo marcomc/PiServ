@@ -1,3 +1,4 @@
 #!/bin/sh
 set -eu
-printf '%s\n' 'codex-cli 0.145.0'
+IFS= read -r fixture_version < /usr/local/src/hermes-agent-fixture/version
+printf 'codex-cli %s\n' "${fixture_version}"

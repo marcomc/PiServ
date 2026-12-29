@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+# Managed by marcomc.hermes_agent
+"""Serve the official messaging bridge on the existing loopback endpoint."""
+
+import importlib
+import logging
+import os
+import sys
+
+sys.path.insert(0, {{ hermes_agent_install_dir | to_json }})
+bridge_module = importlib.import_module("plugins.mcp-serve.bridge")
+
+
+def main():
+    host = os.environ.get("FASTMCP_HOST", "")
+    port = int(os.environ.get("FASTMCP_PORT", "0"))
+    level = os.environ.get("FASTMCP_LOG_LEVEL", "WARNING").upper()
+    stateless = os.environ.get("FASTMCP_STATELESS_HTTP", "").lower()
+    if host != "127.0.0.1" or not 1024 <= port <= 65535:
+        raise RuntimeError("The messaging endpoint must use a loopback port")
+    if level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+        raise RuntimeError("Invalid messaging log level")
+    if stateless != "true":
+        raise RuntimeError("The messaging endpoint requires stateless HTTP")
+    logging.basicConfig(level=level, stream=sys.stderr)
+    bridge = bridge_module.EventBridge()
+    bridge.prime()
+    bridge._auto_start = True
+    try:
+        server = bridge_module.create_mcp_server(event_bridge=bridge)
+        server.run(transport="streamable-http", host=host, port=port, stateless_http=True)
+    finally:
+        bridge.stop()
+
+
+if __name__ == "__main__":
+    main()

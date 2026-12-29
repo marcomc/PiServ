@@ -1,0 +1,36 @@
+---
+- name: Exercise the messaging MCP child environment
+  block:
+    - name: Install the isolated stdio fixture
+      ansible.builtin.copy:
+        src: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/molecule/resources/mcp-stdio-fixture.py"
+        dest: /usr/local/libexec/hermes-mcp-stdio-fixture
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Discover the fixture through the real MCP SDK
+      ansible.builtin.command:
+        argv:
+          - /opt/hermes-mcp-fixture-venv/bin/python
+          - -c
+          - >-
+            {{ lookup('ansible.builtin.file', lookup('env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/files/probe-mcp.py') }}
+          - bridge
+          - /usr/local/libexec/hermes-mcp-stdio-fixture
+      environment:
+        HOME: /var/tmp/hermes-mcp-stdio-fixture
+        HERMES_HOME: /var/tmp/hermes-mcp-stdio-fixture/hermes
+        MCP_FIXTURE_SECRET: must-not-reach-child
+      register: hermes_agent_stdio_fixture_probe
+      changed_when: false
+
+    - name: Require complete messaging discovery
+      ansible.builtin.assert:
+        that:
+          - "'MCP discovery succeeded: 7 tools' in hermes_agent_stdio_fixture_probe.stdout"
+  always:
+    - name: Remove the isolated stdio fixture
+      ansible.builtin.file:
+        path: /usr/local/libexec/hermes-mcp-stdio-fixture
+        state: absent

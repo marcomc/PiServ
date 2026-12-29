@@ -1,0 +1,115 @@
+---
+- name: Validate the rotation request
+  ansible.builtin.include_tasks: validate-dashboard-rotation-request.yml
+
+- name: Authenticate any secondary dashboard before changing credentials
+  ansible.builtin.include_tasks: preflight-secondary-dashboard.yml
+
+- name: Require the configured LAN dashboard to be installed before rotation
+  ansible.builtin.assert:
+    that: hermes_agent_dashboard_secondary_url == '' or hermes_agent_secondary_unit.stat.exists
+
+- name: Validate the installed runtime
+  ansible.builtin.include_tasks: resolve-installed-runtime.yml
+
+- name: Require a complete existing installation
+  ansible.builtin.assert:
+    that: hermes_agent_installed_python.stat.exists
+
+- name: Mark the validated runtime available for credential management
+  ansible.builtin.set_fact:
+    hermes_agent_runtime_user_available: true
+
+- name: Validate dashboard credential destinations
+  ansible.builtin.include_tasks: validate-dashboard-auth-outputs.yml
+
+- name: Authenticate the rotation lock parent
+  ansible.builtin.include_tasks: validate-dashboard-credential-ancestors.yml
+  vars:
+    hermes_agent_dashboard_credential_path: "{{ hermes_agent_dashboard_basic_auth_state_file }}.rotation.lock"
+
+- name: Define the exclusive rotation lock
+  ansible.builtin.set_fact:
+    hermes_agent_dashboard_rotation_lock_unit: >-
+      {{ 'hermes-dashboard-rotation-' ~
+         lookup('ansible.builtin.password', '/dev/null', length=24, chars=['ascii_lowercase', 'digits']) ~ '.service' }}
+    hermes_agent_dashboard_rotation_lock_file: "{{ hermes_agent_dashboard_basic_auth_state_file }}.rotation.lock"
+  no_log: true
+
+- name: Require distinct credential, policy, journal and lock paths
+  ansible.builtin.assert:
+    that:
+      - >-
+        ([hermes_agent_dashboard_basic_auth_state_file,
+          hermes_agent_dashboard_basic_auth_bootstrap_password_file,
+          hermes_agent_dashboard_basic_auth_bootstrap_password_file ~ '.managed.yml',
+          hermes_agent_managed_config_path, hermes_agent_home ~ '/config.yaml',
+          hermes_agent_dashboard_basic_auth_state_file ~ '.rotation.yml',
+          hermes_agent_dashboard_rotation_lock_file] | unique | length) == 7
+  no_log: true
+
+- name: Inspect the persistent rotation lock file
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_dashboard_rotation_lock_file }}"
+    follow: false
+    get_checksum: false
+  register: hermes_agent_dashboard_rotation_lock_stat
+  no_log: true
+
+- name: Require a private regular lock file when present
+  ansible.builtin.assert:
+    that:
+      - >-
+        not hermes_agent_dashboard_rotation_lock_stat.stat.exists or
+        (hermes_agent_dashboard_rotation_lock_stat.stat.isreg and
+         not hermes_agent_dashboard_rotation_lock_stat.stat.islnk and
+         hermes_agent_dashboard_rotation_lock_stat.stat.nlink == 1 and
+         hermes_agent_dashboard_rotation_lock_stat.stat.uid == 0 and
+         hermes_agent_dashboard_rotation_lock_stat.stat.gid == 0 and
+         hermes_agent_dashboard_rotation_lock_stat.stat.mode == '0600')
+  no_log: true
+
+- name: Acquire the dashboard rotation lock in a transient service
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/systemd-run
+      - "--unit={{ hermes_agent_dashboard_rotation_lock_unit }}"
+      - --property=Type=notify
+      - --property=NotifyAccess=all
+      - --property=TimeoutStartSec=15s
+      - --property=UMask=0077
+      - --collect
+      - /usr/bin/flock
+      - --exclusive
+      - --nonblock
+      - "{{ hermes_agent_dashboard_rotation_lock_file }}"
+      - /bin/sh
+      - -c
+      - /usr/bin/systemd-notify --ready && exec /usr/bin/sleep infinity
+  register: hermes_agent_dashboard_rotation_lock_start
+  changed_when: hermes_agent_dashboard_rotation_lock_start.rc == 0
+  failed_when: false
+
+- name: Require exclusive ownership of the rotation lock
+  ansible.builtin.assert:
+    that: hermes_agent_dashboard_rotation_lock_start.rc == 0
+    fail_msg: Another rotation may be active. Inspect the rotation lock service before retrying.
+
+- name: Run the rotation while holding the exclusive lock
+  block:
+    - name: Confirm the lock service is active
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/systemctl
+          - is-active
+          - --quiet
+          - "{{ hermes_agent_dashboard_rotation_lock_unit }}"
+      changed_when: false
+
+    - name: Execute the locked dashboard rotation
+      ansible.builtin.include_tasks: rotate-dashboard-locked.yml
+  always:
+    - name: Release the dashboard rotation lock
+      ansible.builtin.systemd_service:
+        name: "{{ hermes_agent_dashboard_rotation_lock_unit }}"
+        state: stopped

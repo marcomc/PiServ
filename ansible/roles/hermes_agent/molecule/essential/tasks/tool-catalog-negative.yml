@@ -1,0 +1,27 @@
+---
+- name: Exercise an unsafe catalog fixture
+  block:
+    - name: Enable the catalog fixture variant
+      ansible.builtin.file:
+        path: "/tmp/hermes-fixture-{{ hermes_agent_catalog_case.marker }}"
+        state: touch
+        mode: "0600"
+
+    - name: Validate the unsafe catalog fixture
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: validate-tool-catalog.yml
+
+    - name: Fail if the unsafe catalog was accepted
+      ansible.builtin.fail:
+        msg: The unsafe catalog fixture was unexpectedly accepted.
+  rescue:
+    - name: Require failure at the expected catalog gate
+      ansible.builtin.assert:
+        that:
+          - ansible_failed_task.name == hermes_agent_catalog_case.failed_task
+  always:
+    - name: Remove the catalog fixture variant
+      ansible.builtin.file:
+        path: "/tmp/hermes-fixture-{{ hermes_agent_catalog_case.marker }}"
+        state: absent

@@ -1,0 +1,12 @@
+---
+- name: Install and validate Freebox OS CLI
+  hosts: piserv
+  gather_facts: true
+  become: true
+  roles:
+    - role: freebox_cli
+      vars:
+        freebox_cli_runtime_user: admin
+        freebox_cli_runtime_group: admin
+        freebox_cli_runtime_home: /home/admin
+        freebox_cli_package_version: "{{ piserv_freebox_cli_package_version }}"

@@ -1,0 +1,69 @@
+---
+- name: Inspect the managed UniFi runtime inputs
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    checksum_algorithm: sha256
+  loop: >-
+    {{ ['/usr/local/bin/unifi-network-mcp', '/etc/unifi-network-mcp/api-key'] +
+       (['/etc/unifi-network-mcp/password'] if piserv_unifi_network_mcp_username | length > 0 else []) }}
+  register: hermes_unifi_runtime_inputs
+  no_log: true
+
+- name: Require protected UniFi runtime inputs
+  ansible.builtin.assert:
+    that:
+      - item.stat.isreg | default(false)
+      - item.stat.uid == 0
+      - item.stat.nlink == 1
+      - item.stat.checksum is defined
+  loop: "{{ hermes_unifi_runtime_inputs.results }}"
+  no_log: true
+
+- name: Read the installed UniFi Python distribution versions
+  ansible.builtin.command:
+    argv:
+      - /usr/local/lib/unifi-network-mcp/venv/bin/python
+      - -I
+      - -B
+      - -c
+      - >-
+        import importlib.metadata as m, json;
+        print(json.dumps(sorted((str(d.metadata.get('Name')), d.version) for d in m.distributions())))
+  register: hermes_unifi_runtime_packages
+  changed_when: false
+  no_log: true
+
+- name: Inspect the applied UniFi runtime generation record
+  ansible.builtin.stat:
+    path: /usr/local/lib/unifi-network-mcp/.hermes-runtime-applied
+    follow: false
+    get_checksum: false
+  register: hermes_unifi_generation_stat
+  no_log: true
+
+- name: Require a protected runtime generation record when present
+  ansible.builtin.assert:
+    that:
+      - >-
+        not hermes_unifi_generation_stat.stat.exists or
+        (hermes_unifi_generation_stat.stat.isreg and hermes_unifi_generation_stat.stat.uid == 0 and
+        hermes_unifi_generation_stat.stat.mode == '0600' and hermes_unifi_generation_stat.stat.nlink == 1)
+  no_log: true
+
+- name: Read the applied runtime generation record
+  ansible.builtin.slurp:
+    src: /usr/local/lib/unifi-network-mcp/.hermes-runtime-applied
+  register: hermes_unifi_generation_record
+  when: hermes_unifi_generation_stat.stat.exists
+  no_log: true
+
+- name: Require a valid applied runtime generation record
+  ansible.builtin.assert:
+    that:
+      - (hermes_unifi_generation_record.content | b64decode | trim) is match('^[a-f0-9]{64}$')
+  when: hermes_unifi_generation_stat.stat.exists
+  no_log: true
+
+- name: Compare the desired and applied runtime generations
+  ansible.builtin.import_tasks: hermes-unifi-runtime-generation-compare.yml

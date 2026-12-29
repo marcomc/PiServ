@@ -1,0 +1,45 @@
+---
+- name: Require a safe physical or VLAN interface
+  vars:
+    interface_kind: "{{ network_interface_current.linkinfo.info_kind | default('physical') }}"
+  ansible.builtin.assert:
+    that:
+      - network_interface_current.ifindex is defined
+      - network_interface_current.ifindex not in network_interface_seen
+      - network_interface_current.link_type | default('') == 'ether'
+      - interface_kind in ['physical', 'vlan']
+    fail_msg: >-
+      Selected interfaces and VLAN parents must be physical Ethernet, Wi-Fi,
+      or VLAN devices; bridges, veth pairs, tunnels, and cycles are rejected.
+
+- name: Determine whether the interface has a VLAN parent
+  ansible.builtin.set_fact:
+    network_interface_is_vlan: >-
+      {{ network_interface_current.linkinfo.info_kind | default('physical') == 'vlan' }}
+
+- name: Require a VLAN parent
+  vars:
+    vlan_parents: >-
+      {{ network_interface_records
+         | selectattr('ifindex', 'equalto', network_interface_current.link_index | default(-1)) | list }}
+  ansible.builtin.assert:
+    that:
+      - vlan_parents | length == 1
+    fail_msg: Cannot verify the selected VLAN parent interface.
+  when: network_interface_is_vlan
+
+- name: Record the current VLAN interface
+  ansible.builtin.set_fact:
+    network_interface_seen: "{{ network_interface_seen + [network_interface_current.ifindex] }}"
+  when: network_interface_is_vlan
+
+- name: Select the VLAN parent interface
+  ansible.builtin.set_fact:
+    network_interface_current: >-
+      {{ network_interface_records
+         | selectattr('ifindex', 'equalto', network_interface_current.link_index | default(-1)) | first }}
+  when: network_interface_is_vlan
+
+- name: Validate the VLAN parent interface
+  ansible.builtin.include_tasks: validate-interface.yml
+  when: network_interface_is_vlan

@@ -18,6 +18,10 @@
 
 - name: Pin essential fixture artifact checksums across role inclusions
   ansible.builtin.set_fact:
+    hermes_agent_repo_version: >-
+      {{ hermes_agent_essential_fixture_revision.content | b64decode | trim }}
+    hermes_agent_version: "{{ hermes_agent_fixture_version.content | b64decode | trim }}"
+    hermes_agent_codex_version: "{{ hermes_agent_fixture_version.content | b64decode | trim }}"
     hermes_agent_installer_checksum: >-
       sha256:{{ hermes_agent_essential_fixture_installer.stat.checksum }}
     hermes_agent_codex_archive_checksum: >-
@@ -131,13 +135,13 @@
     path: "{{ item }}"
     checksum_algorithm: sha256
   loop:
-    - /usr/local/lib/codex/0.145.0/codex
-    - /usr/local/lib/codex/0.145.0/.hermes-agent-managed.yml
+    - /usr/local/lib/codex/{{ hermes_agent_fixture_version.content | b64decode | trim }}/codex
+    - /usr/local/lib/codex/{{ hermes_agent_fixture_version.content | b64decode | trim }}/.hermes-agent-managed.yml
   register: hermes_agent_essential_codex_install_artifacts
 
 - name: Read installed Codex installation marker
   ansible.builtin.slurp:
-    src: /usr/local/lib/codex/0.145.0/.hermes-agent-managed.yml
+    src: /usr/local/lib/codex/{{ hermes_agent_fixture_version.content | b64decode | trim }}/.hermes-agent-managed.yml
   register: hermes_agent_essential_codex_install_marker_raw
 
 - name: Inspect recognized Codex installation parent and provenance
@@ -272,7 +276,9 @@
           - "{{ ansible_facts['architecture'] }}"
         hermes_agent_installer_checksum: >-
           sha256:{{ hermes_agent_essential_fixture_installer.stat.checksum }}
-        hermes_agent_codex_version: foreign-essential
+        hermes_agent_codex_version: >-
+          {{ ((hermes_agent_fixture_version.content | b64decode | trim).split('.')[0] |
+          int + 1) ~ '.0.0' }}
         hermes_agent_codex_install_dir: /usr/local/lib/codex/foreign-essential
         hermes_agent_codex_archive_checksum: >-
           sha256:{{ hermes_agent_essential_fixture_codex.stat.checksum }}

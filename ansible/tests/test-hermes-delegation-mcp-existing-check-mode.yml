@@ -1,0 +1,88 @@
+---
+- name: Verify existing-host delegation configuration check mode
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Require check mode for the delegation fixture
+      ansible.builtin.assert:
+        that: ansible_check_mode
+
+    - name: Create a private delegation check-mode fixture
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: hermes-delegation-check-
+      register: delegation_check_fixture
+      check_mode: false
+
+    - name: Exercise unpublished and converged delegation configurations
+      block:
+        - name: Set the isolated delegation configuration path
+          ansible.builtin.set_fact:
+            piserv_hermes_delegation_mcp_config_path: >-
+              {{ delegation_check_fixture.path }}/config.yaml
+
+        - name: Predict first publication without creating the file
+          ansible.builtin.copy:
+            dest: "{{ piserv_hermes_delegation_mcp_config_path }}"
+            content: "fixture: current\n"
+            mode: "0600"
+          register: piserv_hermes_delegation_mcp_config_publication
+
+        - name: Inspect the predicted first publication
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-config-read.yml
+
+        - name: Require first publication to defer reading and catalog execution
+          ansible.builtin.assert:
+            that:
+              - piserv_hermes_delegation_mcp_config_publication.changed
+              - piserv_hermes_delegation_mcp_config_deferred
+              - piserv_hermes_delegation_mcp_config_content.skipped
+
+        - name: Establish the isolated converged fixture
+          ansible.builtin.copy:
+            dest: "{{ piserv_hermes_delegation_mcp_config_path }}"
+            content: "fixture: current\n"
+            mode: "0600"
+          check_mode: false
+
+        - name: Predict converged publication
+          ansible.builtin.copy:
+            dest: "{{ piserv_hermes_delegation_mcp_config_path }}"
+            content: "fixture: current\n"
+            mode: "0600"
+          register: piserv_hermes_delegation_mcp_config_publication
+
+        - name: Read the converged configuration
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-config-read.yml
+
+        - name: Require the converged configuration to be readable
+          ansible.builtin.assert:
+            that:
+              - not piserv_hermes_delegation_mcp_config_publication.changed
+              - not piserv_hermes_delegation_mcp_config_deferred
+              - >-
+                piserv_hermes_delegation_mcp_config_content.content | b64decode ==
+                'fixture: current\n'
+
+        - name: Predict replacement of the converged configuration
+          ansible.builtin.copy:
+            dest: "{{ piserv_hermes_delegation_mcp_config_path }}"
+            content: "fixture: replacement\n"
+            mode: "0600"
+          register: piserv_hermes_delegation_mcp_config_publication
+
+        - name: Inspect the predicted replacement
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-config-read.yml
+
+        - name: Require replacement to defer reading the stale configuration
+          ansible.builtin.assert:
+            that:
+              - piserv_hermes_delegation_mcp_config_deferred
+              - piserv_hermes_delegation_mcp_config_content.skipped
+      always:
+        - name: Remove the private delegation check-mode fixture
+          ansible.builtin.file:
+            path: "{{ delegation_check_fixture.path }}"
+            state: absent
+          check_mode: false

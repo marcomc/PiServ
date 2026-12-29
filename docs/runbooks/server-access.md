@@ -36,6 +36,34 @@ ssh "admin@${PISERV_IP}" 'hostname && id && sudo -n true && echo sudo-ok'
 - `id` returns the `admin` user identity.
 - `sudo-ok` prints without an interactive password prompt.
 
+## Configure the mDNS interface
+
+Set `piserv_mdns_interface` in `ansible/group_vars/piserv.yml` to the
+interface connected to Domotica. The default is `eth0`. Check the interface
+name on PiServ with `ip -brief link` before running the base playbook:
+
+```sh
+ansible-playbook ansible/playbooks/piserv-base.yml
+```
+
+After an authorized live run, verify the selected interface and daemon:
+
+```sh
+sudo grep '^allow-interfaces=' /etc/avahi/avahi-daemon.conf
+systemctl is-active avahi-daemon
+```
+
+Resolve `PiServ.local` from a client on Domotica. Avahi does not switch
+interfaces automatically. This policy does not change `home.arpa`, IP
+connections, or DNS resolvers.
+
+On 2026-12-18, the targeted Ansible deployment selected `eth0`. The commands
+above reported `allow-interfaces=eth0` and `active`. The Avahi journal showed
+IPv4 and IPv6 multicast registration on `eth0`. A second Ansible run reported
+`changed=0`, and `dns-sd -G v4v6 PiServ.local` returned the Ethernet address
+from the Mac.
+If the interface changes, update the group variable and repeat the checks.
+
 ## Observed Results
 
 | Date | Target | Result |

@@ -1,0 +1,66 @@
+---
+- name: Simulate an interrupted dashboard deployment with the previous generation still running
+  vars:
+    override: /run/systemd/system/hermes-agent-dashboard.service.d
+  block:
+    - name: Prepare a transient fixture drop-in directory
+      ansible.builtin.file:
+        path: "{{ override }}"
+        state: directory
+        mode: "0755"
+
+    - name: Select the previous generation without changing the installed unit or mounts
+      ansible.builtin.copy:
+        dest: "{{ override }}/previous.conf"
+        mode: "0644"
+        content: |
+          [Service]
+          Environment=HERMES_AGENT_RUNTIME_GENERATION=previous
+
+    - name: Start the old dashboard process
+      ansible.builtin.systemd_service:
+        name: hermes-agent-dashboard.service
+        daemon_reload: true
+        state: restarted
+
+  always:
+    - name: Publish the correct unit without restarting
+      ansible.builtin.file:
+        path: "{{ override }}/previous.conf"
+        state: absent
+
+    - name: Reload the published unit and read the stale process identity
+      ansible.builtin.systemd_service:
+        name: hermes-agent-dashboard.service
+        daemon_reload: true
+      register: hermes_agent_old_dashboard
+
+- name: Read the runtime record independently of the dashboard unit
+  ansible.builtin.slurp:
+    src: /usr/local/lib/hermes-agent/.hermes-venv-managed.yml
+  register: hermes_agent_test_runtime
+
+- name: Run the production dashboard recovery with no pending unit change
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: reconcile-service-policy.yml
+  vars:
+    hermes_agent_policy_unit: hermes-agent-dashboard.service
+    hermes_agent_policy_handler: Restart Hermes Agent dashboard
+    hermes_agent_runtime_generation: >-
+      {{ ('/usr/local/lib/hermes-agent/venv:' ~ (hermes_agent_test_runtime.content | b64decode)) | hash('sha256') }}
+
+- name: Read the verified dashboard PID
+  ansible.builtin.systemd_service:
+    name: hermes-agent-dashboard.service
+    state: started
+  check_mode: true
+  register: hermes_agent_current_dashboard
+
+- name: Require replacement of the interrupted dashboard process
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_old_dashboard.status.MainPID | int > 1
+      - hermes_agent_current_dashboard.status.MainPID | int > 1
+      - hermes_agent_current_dashboard.status.MainPID != hermes_agent_old_dashboard.status.MainPID
+      - hermes_agent_policy_process.stdout == 'current'

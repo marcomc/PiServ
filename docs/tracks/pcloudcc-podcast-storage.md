@@ -38,7 +38,7 @@ workload is installed, health-check gated, and validated with direct writes.
 | Live client install | Done | `/usr/local/bin/pcloudcc` prints `pCloud console client v.2.0.1` |
 | Install automation | Done | `ansible/playbooks/pcloudcc-install.yml` reports `changed=0` on repeat run |
 | Galaxy-ready role shape | Done | `ansible/roles/pcloudcc/` has metadata, argument specs, docs, tests, and license |
-| Version pin | Done | Role default `pcloudcc_version` is `2.0.1`; source revision remains pinned separately |
+| Version selection | Done | The role defaults to `latest` and supports version constraints and explicit pins |
 | TOTP CLI patch | Done | `pcloudcc -h` exposes `--trustdevice` and `--recoverycode` |
 | Credential bootstrap | Done | TOTP login succeeded and reached `READY` |
 | pCloud mount validation | Done | `/mnt/pcloud` is mounted from `pCloud.fs` |

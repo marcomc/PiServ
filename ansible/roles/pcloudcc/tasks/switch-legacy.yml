@@ -1,0 +1,15 @@
+---
+- name: Resolve the legacy client for switching
+  ansible.builtin.import_tasks: resolve-version.yml
+
+- name: Install legacy build dependencies
+  ansible.builtin.import_tasks: packages.yml
+
+- name: Prepare the legacy source
+  ansible.builtin.import_tasks: source.yml
+
+- name: Build the legacy client
+  ansible.builtin.import_tasks: build.yml
+
+- name: Validate the legacy client
+  ansible.builtin.import_tasks: validate-install.yml

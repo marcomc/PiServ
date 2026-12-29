@@ -1,0 +1,19 @@
+---
+- name: Validate the expected mDNS IPv4 networks
+  ansible.builtin.assert:
+    that:
+      - base_mdns_expected_ipv4_cidrs is sequence
+      - base_mdns_expected_ipv4_cidrs is not string
+      - base_mdns_expected_ipv4_cidrs is not mapping
+      - base_mdns_expected_ipv4_cidrs | length > 0
+      - >-
+        (base_mdns_expected_ipv4_cidrs | select('string') | list | length)
+        == (base_mdns_expected_ipv4_cidrs | length)
+      - >-
+        (base_mdns_expected_ipv4_cidrs | select('match', '^[0-9.]+/[0-9]+$') | list | length)
+        == (base_mdns_expected_ipv4_cidrs | length)
+      - >-
+        (base_mdns_expected_ipv4_cidrs | map('ansible.utils.ipv4', 'network/prefix') | list)
+        == base_mdns_expected_ipv4_cidrs
+      - "'0.0.0.0/0' not in base_mdns_expected_ipv4_cidrs"
+    fail_msg: Supply the intended mDNS IPv4 network CIDRs.

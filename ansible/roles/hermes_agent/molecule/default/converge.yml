@@ -46,6 +46,9 @@
         # architecture without weakening the role's ARM64 production default.
         hermes_agent_supported_architectures:
           - "{{ ansible_facts['architecture'] }}"
+        hermes_agent_version: "{{ hermes_agent_fixture_version.content | b64decode | trim }}"
+        hermes_agent_codex_version: "{{ hermes_agent_fixture_version.content | b64decode | trim }}"
+        hermes_agent_manage_mcp_serve: false
         hermes_agent_repo_version: >-
           {{ hermes_agent_fixture_revision.content | b64decode | trim }}
         hermes_agent_installer_url: >-

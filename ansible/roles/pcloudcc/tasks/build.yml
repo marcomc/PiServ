@@ -6,6 +6,32 @@
   failed_when: false
   check_mode: false
 
+- name: Inspect installed pcloudcc revision marker
+  ansible.builtin.stat:
+    path: /usr/local/share/pcloudcc/source-revision
+  register: pcloudcc_revision_marker
+  become: true
+
+- name: Read installed pcloudcc revision marker
+  ansible.builtin.slurp:
+    src: /usr/local/share/pcloudcc/source-revision
+  register: pcloudcc_installed_revision
+  become: true
+  when: pcloudcc_revision_marker.stat.exists
+
+- name: Inspect installed pcloudcc region marker
+  ansible.builtin.stat:
+    path: /usr/local/share/pcloudcc/build-region
+  register: pcloudcc_region_marker
+  become: true
+
+- name: Read installed pcloudcc region marker
+  ansible.builtin.slurp:
+    src: /usr/local/share/pcloudcc/build-region
+  register: pcloudcc_installed_region
+  become: true
+  when: pcloudcc_region_marker.stat.exists
+
 - name: Build and install pcloudcc
   when:
     - not ansible_check_mode
@@ -13,9 +39,26 @@
     - >-
       pcloudcc_force_rebuild | bool
       or pcloudcc_git_checkout.changed
-      or pcloudcc_patch_apply.changed
+      or pcloudcc_patch_apply.changed | default(false)
+      or (ansible_check_mode and pcloudcc_patch_copy.changed)
+      or (pcloudcc_installed_region.content | default('') | b64decode | trim) != pcloudcc_region
       or pcloudcc_binary_check.rc != 0
+      or (pcloudcc_installed_revision.content | default('') | b64decode | trim) != pcloudcc_resolved_revision
   block:
+    - name: Check for running legacy client processes before rebuilding
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/pgrep
+          - -x
+          - pcloudcc
+      register: pcloudcc_running
+      changed_when: false
+      failed_when: pcloudcc_running.rc not in [0, 1]
+      check_mode: false
+
+    - name: Require the legacy client to be stopped before rebuilding
+      ansible.builtin.import_tasks: assert-legacy-build-safe.yml
+
     - name: Clean pcloudcc sync library build
       ansible.builtin.command: make clean
       args:
@@ -23,7 +66,7 @@
       changed_when: true
 
     - name: Build pcloudcc sync library with FUSE support
-      ansible.builtin.command: make fs
+      ansible.builtin.command: "make fs PCLOUDCC_REGION={{ pcloudcc_region }}"
       args:
         chdir: "{{ pcloudcc_source_dir }}/pCloudCC/lib/pclsync"
       changed_when: true
@@ -69,3 +112,29 @@
       ansible.builtin.command: ldconfig
       become: true
       changed_when: true
+    - name: Create pcloudcc revision marker directory
+      ansible.builtin.file:
+        path: /usr/local/share/pcloudcc
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      become: true
+
+    - name: Record installed pcloudcc revision
+      ansible.builtin.copy:
+        content: "{{ pcloudcc_resolved_revision }}\n"
+        dest: /usr/local/share/pcloudcc/source-revision
+        owner: root
+        group: root
+        mode: "0644"
+      become: true
+
+    - name: Record installed pcloudcc region
+      ansible.builtin.copy:
+        content: "{{ pcloudcc_region }}\n"
+        dest: /usr/local/share/pcloudcc/build-region
+        owner: root
+        group: root
+        mode: "0644"
+      become: true

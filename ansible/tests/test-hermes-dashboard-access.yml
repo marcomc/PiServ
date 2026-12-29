@@ -1,0 +1,8 @@
+---
+- name: Exercise dashboard access validation against a local HTTP fixture
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Validate the dashboard
+      ansible.builtin.import_tasks: ../roles/hermes_agent/tasks/validate-dashboard-access.yml

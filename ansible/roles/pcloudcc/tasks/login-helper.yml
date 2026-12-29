@@ -1,0 +1,9 @@
+---
+- name: Install interactive pCloud login helper
+  ansible.builtin.template:
+    src: pcloudcc-login.py.j2
+    dest: "{{ pcloudcc_login_command }}"
+    owner: root
+    group: root
+    mode: "0755"
+  become: true

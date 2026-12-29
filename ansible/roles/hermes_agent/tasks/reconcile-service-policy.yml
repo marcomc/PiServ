@@ -1,0 +1,13 @@
+---
+- name: Recover a stale runtime or policy mount after interrupted publication
+  ansible.builtin.include_tasks: inspect-service-policy.yml
+  vars:
+    hermes_agent_policy_verifying: false
+
+- name: Apply pending Hermes service restarts
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify the running service uses the selected generation and policy
+  ansible.builtin.include_tasks: inspect-service-policy.yml
+  vars:
+    hermes_agent_policy_verifying: true

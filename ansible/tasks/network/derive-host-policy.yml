@@ -1,0 +1,54 @@
+---
+- name: Validate discovery and firewall policy configuration
+  ansible.builtin.assert:
+    that:
+      - piserv_firewall_trusted_networks_mode in ['auto', 'manual']
+    fail_msg: Configure firewall trusted networks mode as auto or manual.
+
+- name: Validate selected manual firewall networks
+  ansible.builtin.include_tasks: validate-cidrs.yml
+  vars:
+    network_policy_cidrs: "{{ piserv_firewall_manual_trusted_cidrs }}"
+    network_policy_label: Manual trusted networks
+  when: piserv_firewall_trusted_networks_mode == 'manual'
+
+- name: Validate automatic firewall network selections
+  ansible.builtin.include_tasks: validate-cidrs.yml
+  vars:
+    network_policy_cidrs: "{{ network_selection.value }}"
+    network_policy_label: "{{ network_selection.label }}"
+  loop:
+    - label: Excluded networks
+      value: "{{ piserv_firewall_excluded_cidrs }}"
+    - label: Additional trusted networks
+      value: "{{ piserv_firewall_additional_trusted_cidrs }}"
+  loop_control:
+    loop_var: network_selection
+  when: piserv_firewall_trusted_networks_mode == 'auto'
+
+- name: Prevent ineffective or contradictory automatic exclusions
+  ansible.builtin.assert:
+    that:
+      - piserv_firewall_excluded_cidrs | difference(piserv_discovered_ipv4_cidrs) | length == 0
+      - piserv_firewall_excluded_cidrs | intersect(piserv_firewall_additional_trusted_cidrs) | length == 0
+    fail_msg: Excluded CIDRs must match discovered networks and cannot also be explicitly added.
+  when: piserv_firewall_trusted_networks_mode == 'auto'
+
+- name: Resolve firewall trusted IPv4 networks
+  ansible.builtin.set_fact:
+    piserv_firewall_trusted_ipv4_cidrs: >-
+      {{ (piserv_firewall_manual_trusted_cidrs
+          if piserv_firewall_trusted_networks_mode == 'manual'
+          else ((piserv_discovered_ipv4_cidrs | difference(piserv_firewall_excluded_cidrs))
+                + piserv_firewall_additional_trusted_cidrs)) | unique | sort | list }}
+
+- name: Reject effective trusted networks overlapping an exclusion
+  ansible.builtin.assert:
+    that:
+      - not (item.0 | ansible.utils.network_in_network(item.1))
+      - not (item.1 | ansible.utils.network_in_network(item.0))
+    fail_msg: An excluded CIDR overlaps an effective trusted network.
+  loop: >-
+    {{ (piserv_firewall_excluded_cidrs | product(piserv_firewall_trusted_ipv4_cidrs) | list)
+       if piserv_firewall_trusted_networks_mode == 'auto' else [] }}
+  when: piserv_firewall_trusted_networks_mode == 'auto'

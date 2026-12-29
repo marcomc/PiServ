@@ -40,78 +40,6 @@
       The active Codex link must use a dedicated absolute path outside protected
       system executable directories and other managed roots or outputs.
 
-- name: Resolve Codex link parent through existing parents
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/realpath
-      - --canonicalize-missing
-      - "{{ hermes_agent_codex_binary_path | dirname }}"
-  register: hermes_agent_codex_link_parent_identity
-  changed_when: false
-  check_mode: false
-
-- name: Record canonical Codex link and marker output identities
-  ansible.builtin.set_fact:
-    hermes_agent_codex_link_output_identities:
-      - >-
-        {{ hermes_agent_codex_link_parent_identity.stdout }}/{{
-        hermes_agent_codex_binary_path | basename }}
-      - >-
-        {{ hermes_agent_codex_link_parent_identity.stdout }}/{{
-        hermes_agent_codex_link_managed_state_file | basename }}
-
-- name: Resolve other configurable managed root identities
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/realpath
-      - --canonicalize-missing
-      - "{{ item }}"
-  loop:
-    - "{{ hermes_agent_install_dir }}"
-    - "{{ hermes_agent_codex_install_dir }}"
-    - "{{ hermes_agent_codex_install_dir | dirname }}"
-    - "{{ hermes_agent_dashboard_tui_runtime_dir }}"
-    - "{{ hermes_agent_local_model_runtime_dir }}"
-    - "{{ hermes_agent_download_cache_dir }}"
-    - "{{ hermes_agent_home }}"
-    - "{{ hermes_agent_codex_home }}"
-    - "{{ hermes_agent_local_models_dir }}"
-    - "{{ hermes_agent_local_models_results_dir }}"
-    - "{{ hermes_agent_installer_path | dirname }}"
-    - "{{ hermes_agent_uv_python_install_dir }}"
-    - "{{ hermes_agent_uv_python_bin_dir }}"
-    - "{{ hermes_agent_backup_dir }}"
-    - >-
-      {{ hermes_agent_codex_install_dir | dirname
-      }}.hermes-agent-staging
-  register: hermes_agent_codex_other_managed_root_identities
-  changed_when: false
-  check_mode: false
-
-- name: Require Codex link outputs outside other managed roots
-  ansible.builtin.assert:
-    that:
-      - hermes_agent_codex_link_output_identities[0] != item.stdout
-      - hermes_agent_codex_link_output_identities[1] != item.stdout
-      - >-
-        not hermes_agent_codex_link_output_identities[0].startswith(
-        item.stdout ~ '/')
-      - >-
-        not hermes_agent_codex_link_output_identities[1].startswith(
-        item.stdout ~ '/')
-      - >-
-        not item.stdout.startswith(
-        hermes_agent_codex_link_output_identities[0] ~ '/')
-      - >-
-        not item.stdout.startswith(
-        hermes_agent_codex_link_output_identities[1] ~ '/')
-    fail_msg: >-
-      The Codex link and provenance marker must not equal, contain, or reside
-      beneath another configurable managed root.
-  loop: "{{ hermes_agent_codex_other_managed_root_identities.results }}"
-  loop_control:
-    label: "{{ item.item }}"
-
 - name: Define every configurable managed output file
   ansible.builtin.set_fact:
     hermes_agent_codex_other_managed_outputs:
@@ -119,6 +47,7 @@
       - "{{ hermes_agent_codex_link_managed_state_file }}"
       - "{{ hermes_agent_binary_path }}"
       - "{{ hermes_agent_installer_path }}"
+      - "{{ hermes_agent_installer_path }}.managed.yml"
       - "{{ hermes_agent_installer_path }}.inference-provenance.yml"
       - "{{ hermes_agent_venv_state_file }}"
       - "{{ hermes_agent_dashboard_basic_auth_state_file }}"
@@ -130,6 +59,7 @@
       - "{{ hermes_agent_dashboard_service_managed_state_file }}"
       - "{{ hermes_agent_backup_service_managed_state_file }}"
       - "{{ hermes_agent_backup_timer_managed_state_file }}"
+      - "{{ hermes_agent_install_dir }}/.hermes-agent-backup.py"
       - "{{ hermes_agent_local_model_benchmark_helper_path }}"
       - "{{ hermes_agent_local_models_managed_state_file }}"
       - "{{ hermes_agent_local_model_llama_cli_path }}"
@@ -147,6 +77,7 @@
         hermes_agent_inference_provenance_plugin_name }}/__init__.py
       - "/etc/systemd/system/{{ hermes_agent_dashboard_service_name }}"
       - "/etc/systemd/system/{{ hermes_agent_backup_service_name }}"
+      - "/etc/systemd/system/{{ hermes_agent_backup_stage_service_name }}"
       - "/etc/systemd/system/{{ hermes_agent_backup_timer_name }}"
       - "{{ hermes_agent_download_cache_dir }}/.hermes-agent-managed.yml"
       - >-
@@ -157,7 +88,7 @@
         }}.hermes-agent-staging.intent.yml
       - >-
         {{ hermes_agent_download_cache_dir }}/codex-{{
-        hermes_agent_codex_version }}-aarch64-linux.tar.gz
+        hermes_agent_effective_codex_version }}-aarch64-linux.tar.gz
       - "{{ hermes_agent_codex_install_dir }}/codex"
       - "{{ hermes_agent_codex_install_dir }}/.hermes-agent-managed.yml"
 
@@ -172,84 +103,79 @@
   loop_control:
     label: "{{ item.id }}"
 
-- name: Resolve every configurable managed output identity
+- name: Inspect managed path and inode identities on the target
   ansible.builtin.command:
     argv:
-      - /usr/bin/realpath
-      - --canonicalize-missing
-      - "{{ item }}"
-  loop: "{{ hermes_agent_codex_other_managed_outputs }}"
-  register: hermes_agent_codex_other_managed_output_identities
+      - /usr/bin/python3
+      - -I
+      - -B
+      - -c
+      - "{{ lookup('ansible.builtin.file', '../files/inspect-managed-paths.py') }}"
+    expand_argument_vars: false
+    stdin: >-
+      {{ {
+        'link': hermes_agent_codex_binary_path,
+        'marker': hermes_agent_codex_link_managed_state_file,
+        'target': hermes_agent_codex_install_dir ~ '/codex',
+        'roots': hermes_agent_codex_managed_roots,
+        'staging': (hermes_agent_codex_install_dir | dirname) ~ '.hermes-agent-staging',
+        'outputs': hermes_agent_codex_other_managed_outputs
+      } | to_json }}
+  vars:
+    hermes_agent_codex_managed_roots:
+      - "{{ hermes_agent_install_dir }}"
+      - "{{ hermes_agent_codex_install_dir }}"
+      - "{{ hermes_agent_codex_install_dir | dirname }}"
+      - "{{ hermes_agent_dashboard_tui_runtime_dir }}"
+      - "{{ hermes_agent_local_model_runtime_dir }}"
+      - "{{ hermes_agent_download_cache_dir }}"
+      - "{{ hermes_agent_home }}"
+      - "{{ hermes_agent_codex_home }}"
+      - "{{ hermes_agent_local_models_dir }}"
+      - "{{ hermes_agent_local_models_results_dir }}"
+      - "{{ hermes_agent_installer_path | dirname }}"
+      - "{{ hermes_agent_uv_python_install_dir }}"
+      - "{{ hermes_agent_uv_python_bin_dir }}"
+      - "{{ hermes_agent_backup_dir }}"
+  register: hermes_agent_codex_path_inspection
   changed_when: false
   check_mode: false
 
+- name: Read managed path validation results
+  ansible.builtin.set_fact:
+    hermes_agent_codex_path_checks: "{{ hermes_agent_codex_path_inspection.stdout | from_json }}"
+
+- name: Require Codex link outputs outside other managed roots
+  ansible.builtin.assert:
+    that: hermes_agent_codex_path_checks.link_outside_roots
+    fail_msg: >-
+      The Codex link and provenance marker must not equal, contain, or reside
+      beneath another configurable managed root.
+
 - name: Reject canonical aliases between configurable managed outputs
   ansible.builtin.assert:
-    that:
-      - >-
-        item.0.stdout != item.1.stdout or
-        ([item.0.item, item.1.item] | sort) ==
-        ([
-          hermes_agent_codex_binary_path,
-          hermes_agent_codex_install_dir ~ '/codex'
-        ] | sort)
+    that: hermes_agent_codex_path_checks.distinct_outputs
     fail_msg: >-
       Configurable managed outputs must resolve to distinct paths except for
       the declared active Codex link and its versioned target.
-  loop: >-
-    {{ hermes_agent_codex_other_managed_output_identities.results |
-    combinations(2) | list }}
-  loop_control:
-    label: "{{ item.0.item }} != {{ item.1.item }}"
 
 - name: Reject Codex parent staging aliases with managed roots
   ansible.builtin.assert:
-    that:
-      - >-
-        hermes_agent_codex_other_managed_root_identities.results[-1].stdout !=
-        item.stdout
-      - >-
-        not hermes_agent_codex_other_managed_root_identities.results[-1].stdout.startswith(
-        item.stdout ~ '/')
-      - >-
-        not item.stdout.startswith(
-        hermes_agent_codex_other_managed_root_identities.results[-1].stdout ~ '/')
+    that: hermes_agent_codex_path_checks.staging_outside_roots
     fail_msg: >-
       Codex parent publication staging must not equal, contain, or reside
       beneath another configurable managed root.
-  loop: "{{ hermes_agent_codex_other_managed_root_identities.results[:-1] }}"
-  loop_control:
-    label: >-
-      {{ hermes_agent_codex_other_managed_root_identities.results[-1].item }}
-      != {{ item.item }}
 
 - name: Reject Codex parent staging aliases with managed outputs
   ansible.builtin.assert:
-    that:
-      - >-
-        hermes_agent_codex_other_managed_root_identities.results[-1].stdout !=
-        item.stdout
-      - >-
-        not hermes_agent_codex_other_managed_root_identities.results[-1].stdout.startswith(
-        item.stdout ~ '/')
-      - >-
-        not item.stdout.startswith(
-        hermes_agent_codex_other_managed_root_identities.results[-1].stdout ~ '/')
+    that: hermes_agent_codex_path_checks.staging_outside_outputs
     fail_msg: >-
       Codex parent publication staging must not equal, contain, or reside
       beneath a configurable managed output.
-  loop: "{{ hermes_agent_codex_other_managed_output_identities.results }}"
-  loop_control:
-    label: >-
-      {{ hermes_agent_codex_other_managed_root_identities.results[-1].item }}
-      != {{ item.item }}
 
 - name: Require canonical Codex link parent
   ansible.builtin.assert:
-    that:
-      - >-
-        hermes_agent_codex_link_parent_identity.stdout ==
-        hermes_agent_codex_binary_path | dirname
+    that: hermes_agent_codex_path_checks.canonical_parent
     fail_msg: >-
       The active Codex link path must not contain parent traversal or a
       symlink-parent alias.
@@ -281,68 +207,18 @@
   changed_when: false
   check_mode: false
 
-- name: Inspect every configurable managed output file
-  ansible.builtin.stat:
-    path: "{{ item }}"
-    follow: false
-  loop: "{{ hermes_agent_codex_other_managed_outputs }}"
-  register: hermes_agent_codex_other_managed_output_states
-  changed_when: false
-  check_mode: false
-
-- name: Inspect Codex parent staging root
-  ansible.builtin.stat:
-    path: >-
-      {{ hermes_agent_codex_other_managed_root_identities.results[-1].item }}
-    follow: false
-  register: hermes_agent_codex_parent_staging_root_state
-  changed_when: false
-  check_mode: false
-
-- name: Inspect every other managed root for staging inode aliases
-  ansible.builtin.stat:
-    path: "{{ item }}"
-    follow: false
-  loop: >-
-    {{
-      hermes_agent_codex_other_managed_root_identities.results[:-1] |
-      map(attribute='item') | list +
-      hermes_agent_codex_other_managed_outputs
-    }}
-  register: hermes_agent_codex_other_root_and_output_states
-  changed_when: false
-  check_mode: false
-
 - name: Reject Codex parent staging inode aliases
   ansible.builtin.assert:
-    that:
-      - >-
-        not hermes_agent_codex_parent_staging_root_state.stat.exists or
-        not item.stat.exists or
-        hermes_agent_codex_parent_staging_root_state.stat.dev != item.stat.dev or
-        hermes_agent_codex_parent_staging_root_state.stat.inode != item.stat.inode
+    that: hermes_agent_codex_path_checks.distinct_staging_inode
     fail_msg: >-
       Existing Codex parent publication staging must not alias another managed
       root or output inode.
-  loop: "{{ hermes_agent_codex_other_root_and_output_states.results }}"
-  loop_control:
-    label: "{{ item.item }}"
 
 - name: Reject inode aliases between configurable managed outputs
   ansible.builtin.assert:
-    that:
-      - >-
-        not item.0.stat.exists or
-        not item.1.stat.exists or
-        item.0.stat.dev != item.1.stat.dev or
-        item.0.stat.inode != item.1.stat.inode
+    that: hermes_agent_codex_path_checks.distinct_output_inodes
     fail_msg: >-
       Every existing configurable managed output must use a distinct inode.
-  loop: >-
-    {{ hermes_agent_codex_other_managed_output_states.results |
-    combinations(2) | list }}
-  loop_control:
-    label: "{{ item.0.item }} != {{ item.1.item }}"
 
 - name: Inspect Codex link managed-state leaf
   ansible.builtin.stat:

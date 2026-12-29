@@ -23,7 +23,7 @@
       ansible.builtin.unarchive:
         src: >-
           {{ hermes_agent_download_cache_dir }}/llama-{{
-          hermes_agent_local_model_runtime_version }}-ubuntu-arm64.tar.gz
+          hermes_agent_effective_local_model_runtime_version }}-ubuntu-arm64.tar.gz
         dest: "{{ hermes_agent_local_model_runtime_staging.path }}"
         remote_src: true
         extra_opts:
@@ -61,7 +61,7 @@
         content: >-
           {{
             {
-              'archive_checksum': hermes_agent_local_model_runtime_archive_checksum,
+              'archive_checksum': hermes_agent_effective_local_model_runtime_checksum,
               'binaries': {
                 'llama-cli': hermes_agent_staged_llama_binaries.results[0].stat.checksum,
                 'llama-server': hermes_agent_staged_llama_binaries.results[1].stat.checksum
@@ -69,7 +69,7 @@
               'managed_by': 'marcomc.hermes_agent',
               'runtime_dir': hermes_agent_local_model_runtime_dir,
               'schema_version': 1,
-              'runtime_version': hermes_agent_local_model_runtime_version
+              'runtime_version': hermes_agent_effective_local_model_runtime_version
             } | to_nice_yaml(indent=2)
           }}
         dest: >-

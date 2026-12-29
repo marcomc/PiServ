@@ -4,6 +4,44 @@ All notable changes to this role are documented here.
 
 ## [Unreleased]
 
+- Derive the Gateway's UniFi credential mask from the installed Agent policy.
+  Reconcile stale mounts and verify access under the running service identity.
+- Share Gateway unit ownership checks with dependent playbooks and allow
+  runtime refreshes to use the normal verified restart path.
+- Batch path resolution and inode checks during Codex preflight. Keep the
+  active link and its versioned executable as the only allowed output pair
+  with the same canonical path.
+- Stage private installer records in a sandboxed oneshot for unprivileged,
+  verified backups. Preserve source metadata and retain prior archives on failure.
+- Add isolated restore and SQLite snapshot validation for scheduled archives.
+
+- Authenticate checkout metadata before invoking Git. Verify the origin,
+  index and tracked content through the same read-only check for the Agent,
+  Gateway and dependent services.
+- Verify the installed revision and dependency fingerprint before starting
+  dependent services. Withdraw the runtime record during installation and
+  reject stale or unverified package environments.
+- Recover missed service restarts after a runtime upgrade, even when the
+  selected interpreter path does not change.
+- Add the optional `gateway.yml` entry point to run scheduled jobs with the
+  installed Agent interpreter and validated configuration.
+- Reconcile writable state directories and empty installation locks without
+  recursively changing the private home or existing backups.
+
+- Pass the runtime home variables to the messaging MCP discovery subprocess.
+
+- Scope Git safe-directory trust to the runtime version probe for the
+  configured Hermes checkout.
+
+- Exclude nested dependencies and build output from terminal UI fingerprints,
+  and verify the synchronized runtime before recording its digest.
+
+- Accept an unlisted `a2a` only when the installed resolver proves the
+  explicit deny rule overrides an opt-in.
+
+- Detach selected PM files linked to the root-controlled uv wheel cache before
+  reconciling ownership. Reject unrecognized shared files.
+
 - GitHub CI for this role is intentionally disabled in this repository while
   Hermes Agent remains integrated inside PiServ. Local validation remains via
   the project playbooks; full role-level Molecule + lint CI is deferred to the

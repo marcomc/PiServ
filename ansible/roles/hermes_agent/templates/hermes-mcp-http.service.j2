@@ -1,0 +1,22 @@
+# Managed by marcomc.hermes_agent
+[Unit]
+Description=Hermes messaging MCP over loopback HTTP
+After=network.target
+
+[Service]
+Type=simple
+User={{ hermes_agent_user }}
+Group={{ hermes_agent_group }}
+Environment=HOME={{ hermes_agent_home }}
+Environment=HERMES_HOME={{ hermes_agent_home }}
+Environment=FASTMCP_HOST=127.0.0.1
+Environment=FASTMCP_PORT={{ hermes_agent_mcp_http_port }}
+Environment=FASTMCP_LOG_LEVEL=WARNING
+Environment=FASTMCP_STATELESS_HTTP=true
+ExecStart={{ hermes_agent_runtime_venv }}/bin/python {{ hermes_agent_mcp_http_launcher }}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

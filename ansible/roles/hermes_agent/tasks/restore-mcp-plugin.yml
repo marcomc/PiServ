@@ -1,0 +1,18 @@
+---
+- name: Restore previously installed messaging plugin files
+  ansible.builtin.copy:
+    content: "{{ item.content | b64decode }}"
+    dest: "{{ hermes_agent_install_dir }}/plugins/mcp-serve/{{ item.item.item }}"
+    owner: root
+    group: root
+    mode: "{{ item.item.stat.mode }}"
+  loop: "{{ hermes_agent_mcp_plugin_backups.results }}"
+  when: item.content is defined
+  no_log: true
+
+- name: Remove messaging plugin files created during the failed installation
+  ansible.builtin.file:
+    path: "{{ hermes_agent_install_dir }}/plugins/mcp-serve/{{ item.item }}"
+    state: absent
+  loop: "{{ hermes_agent_mcp_plugin_file_states.results }}"
+  when: not item.stat.exists

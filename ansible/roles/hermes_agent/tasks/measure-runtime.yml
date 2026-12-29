@@ -1,0 +1,24 @@
+---
+- name: Authenticate the checkout before measuring the selected runtime
+  ansible.builtin.include_tasks: validate-checkout.yml
+  when: hermes_agent_checkout.stat.exists
+
+- name: Calculate installed Hermes virtual environment digest
+  ansible.builtin.script:
+    cmd: fingerprint-venv.py {{ hermes_agent_runtime_venv | quote }}
+    executable: /usr/bin/python3
+  register: hermes_agent_venv_digest
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: hermes_agent_checkout.stat.exists
+
+- name: Describe the observed checkout and dependencies
+  ansible.builtin.set_fact:
+    hermes_agent_measured_state: >-
+      {{ 'schema=1;revision=' ~ hermes_agent_installed_revision.stdout ~
+         ';venv_sha256=' ~ (hermes_agent_venv_digest.stdout | trim)
+         if hermes_agent_venv_digest.rc | default(1) == 0 and
+         hermes_agent_venv_digest.stdout | trim is match('^[a-f0-9]{64}$') and
+         hermes_agent_installed_revision.stdout is match('^[a-f0-9]{40}$')
+         else '' }}

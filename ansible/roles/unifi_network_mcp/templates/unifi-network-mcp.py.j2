@@ -1,0 +1,49 @@
+#!/usr/bin/python3 -I
+# Managed by unifi_network_mcp.
+# Credential probe v1
+import os
+import stat
+import sys
+
+environment = {
+    "PATH": "/usr/bin:/bin",
+    "LANG": "C.UTF-8",
+    "HOME": "/nonexistent",
+    "UNIFI_NETWORK_HOST": {{ unifi_network_mcp_host | to_json }},
+    "UNIFI_NETWORK_SITE": {{ unifi_network_mcp_site | to_json }},
+    "UNIFI_NETWORK_CONTROLLER_TYPE": "proxy",
+    "UNIFI_DEFER_CONTROLLER_INIT": "true",
+    "UNIFI_NETWORK_WEBSOCKET_ENABLED": "false",
+    "UNIFI_NETWORK_VERIFY_SSL": {{ (unifi_network_mcp_verify_ssl | bool | string | lower) | to_json }},
+    "UNIFI_NETWORK_API_KEY_FILE": {{ unifi_network_mcp_api_key_file | to_json }},
+    "UNIFI_NETWORK_TOOL_PERMISSION_MODE": "confirm",
+    "UNIFI_NETWORK_REQUIRE_PREVIEW_TOKEN": "true",
+    "UNIFI_NETWORK_READ_ONLY": {{ ((not (unifi_network_mcp_allow_writes | bool)) | string | lower) | to_json }},
+    "UNIFI_POLICY_NETWORK_DESTRUCTIVE": {{ (unifi_network_mcp_allow_deletes | bool | string | lower) | to_json }},
+    "UNIFI_POLICY_NETWORK_DELETE": {{ (unifi_network_mcp_allow_deletes | bool | string | lower) | to_json }},
+    "UNIFI_NETWORK_REDACT_SENSITIVE_FIELDS": "true",
+}
+{% if unifi_network_mcp_ssl_fingerprint | length > 0 %}
+environment["UNIFI_NETWORK_SSL_FINGERPRINT"] = {{ unifi_network_mcp_ssl_fingerprint | to_json }}
+{% endif %}
+{% if unifi_network_mcp_username | length > 0 %}
+environment["UNIFI_NETWORK_USERNAME"] = {{ unifi_network_mcp_username | to_json }}
+environment["UNIFI_NETWORK_PASSWORD_FILE"] = {{ unifi_network_mcp_password_file | to_json }}
+{% endif %}
+if sys.argv[1:] == ["--check-credentials"]:
+    for key in ("UNIFI_NETWORK_API_KEY_FILE", "UNIFI_NETWORK_PASSWORD_FILE"):
+        if key not in environment:
+            continue
+        fd = os.open(environment[key], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            info = os.fstat(fd)
+            if not (stat.S_ISREG(info.st_mode) and info.st_uid == 0 and
+                    stat.S_IMODE(info.st_mode) == 0o640 and info.st_nlink == 1 and info.st_size):
+                raise SystemExit("Invalid UniFi credential metadata")
+        finally:
+            os.close(fd)
+    print("credentials-ok")
+    raise SystemExit(0)
+
+binary = "/usr/local/lib/unifi-network-mcp/venv/bin/unifi-network-mcp"
+os.execve(binary, [binary], environment)

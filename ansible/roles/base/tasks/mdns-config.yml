@@ -1,0 +1,21 @@
+---
+- name: Restrict Avahi to the selected interface
+  community.general.ini_file:
+    path: "{{ base_mdns_config_path }}"
+    section: server
+    option: allow-interfaces
+    value: "{{ base_mdns_interface }}"
+    no_extra_spaces: true
+    create: false
+  register: base_mdns_allow_config
+  become: true
+
+- name: Remove the conflicting Avahi interface deny list
+  community.general.ini_file:
+    path: "{{ base_mdns_config_path }}"
+    section: server
+    option: deny-interfaces
+    state: absent
+    create: false
+  register: base_mdns_deny_config
+  become: true

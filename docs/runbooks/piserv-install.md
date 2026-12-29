@@ -20,15 +20,29 @@ existing roles and playbooks remain the implementation of each policy.
 
 ## Prerequisites
 
-Install the pinned Galaxy dependencies:
+Activate the controller Python environment containing `ansible-playbook`, then
+install the pinned Galaxy and controller Python dependencies:
 
 ```sh
 ansible-galaxy role install -r ansible/requirements.yml --roles-path .ansible/roles --force
 ansible-galaxy collection install -r ansible/requirements.yml --force
+python -m pip install -r ansible/controller-requirements.txt
 ```
 
-Ensure the inventory can reach PiServ as `admin`. For a first installation,
-complete the required manual bootstrap before running the full entry point:
+Ensure the inventory can reach PiServ as `admin`. Export the current trusted
+and recovery network lists as JSON in `PISERV_TRUSTED_IPV4_CIDRS` and
+`PISERV_RECOVERY_IPV4_CIDRS` on the controller. See the
+[firewall policy runbook](ufw-firewall-policy.md#change-rules) for the policy
+and validation requirements. The installation checks both lists before
+changing networking.
+
+For the full installer and base playbook, also set `PISERV_MDNS_IPV4_CIDRS` to a JSON array
+containing the intended Domotica IPv4 network CIDR(s). The selected
+`piserv_mdns_interface` must be up and have a global IPv4 address in one of
+these networks before Avahi is restricted to it.
+
+For a first installation, complete the required manual bootstrap before
+running the full entry point:
 
 1. Attach the prepared external disk with its unique `external-data`
    filesystem label. Use the read-only
@@ -44,8 +58,10 @@ complete the required manual bootstrap before running the full entry point:
 4. Restore the non-empty `/etc/ha-mqtt-agent/config.toml` from the approved
    secure source, as required by the
    [Home Assistant MQTT Agent runbook](ha-mqtt-agent.md).
-5. Apply `ansible/playbooks/tailscale.yml`, then complete the Tailscale login
-   described in the [Tailscale access runbook](tailscale-access.md).
+5. Configure the ignored gateway network list as described in the
+   [subnet routing runbook](tailscale-ha-subnet-routing.md), apply
+   `ansible/playbooks/tailscale.yml`, then complete the Tailscale login described
+   in the [Tailscale access runbook](tailscale-access.md).
 6. Apply `ansible/playbooks/pcloudcc-install.yml` to install the client. It
    stops before user-service management until a saved pCloud session exists.
 7. Complete the pCloud credential bootstrap in the
@@ -110,9 +126,17 @@ The entry point imports these playbooks in order:
 7. `freenove-post-os.yml`
 8. `pcloudcc-install.yml`
 9. `ha-mqtt-agent.yml`
-10. `hermes-agent.yml`
-11. `jackett.yml`
-12. `raiplaysound-cli-daily-sync.yml`
+10. `freebox-cli.yml`
+11. `hermes-agent.yml`
+12. `hermes-gateway.yml`
+13. `hermes-webui.yml`
+14. `jackett.yml`
+15. `raiplaysound-cli-daily-sync.yml`
+
+Hermes Agent owns the shared policy and runtime. The Gateway verifies scheduler
+access before the WebUI starts. Authenticate the Tailscale node and reserve its
+HTTPS root for [Hermes WebUI](hermes-webui.md). The optional Desktop HTTPS
+playbooks are separate operator actions.
 
 The storage preflight rejects an invalid identity before any host mutation.
 The remaining order keeps Tailscale and the firewall ready before the base

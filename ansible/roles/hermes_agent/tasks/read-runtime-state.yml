@@ -1,0 +1,36 @@
+---
+- name: Inspect Hermes virtual environment provenance state
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_venv_state_file }}"
+    follow: false
+    get_checksum: false
+  register: hermes_agent_venv_state
+
+- name: Require a private regular record before reading or replacing it
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_venv_state.stat.isreg and hermes_agent_venv_state.stat.nlink == 1
+      - hermes_agent_venv_state.stat.uid == 0 and hermes_agent_venv_state.stat.gid == 0
+      - hermes_agent_venv_state.stat.mode == '0600'
+    fail_msg: Reconcile the runtime record ownership, permissions and file type before continuing.
+  when: hermes_agent_venv_state.stat.exists
+
+- name: Read the verified runtime record
+  ansible.builtin.slurp:
+    src: "{{ hermes_agent_venv_state_file }}"
+  register: hermes_agent_venv_state_raw
+  when:
+    - hermes_agent_venv_state.stat.exists
+    # schema=1;revision=<40 hex>;venv_sha256=<64 hex>
+    - hermes_agent_venv_state.stat.size == 135
+
+- name: Measure the selected runtime independently of its record
+  ansible.builtin.include_tasks: measure-runtime.yml
+
+- name: Bind service generation to the selected runtime, revision and dependency digest
+  vars:
+    record: "{{ hermes_agent_venv_state_raw.content | default('') | b64decode }}"
+  ansible.builtin.set_fact:
+    hermes_agent_runtime_state: "{{ record }}"
+    hermes_agent_runtime_verified: "{{ record | length > 0 and record == hermes_agent_measured_state }}"
+    hermes_agent_runtime_generation: "{{ (hermes_agent_runtime_venv ~ ':' ~ record) | hash('sha256') }}"

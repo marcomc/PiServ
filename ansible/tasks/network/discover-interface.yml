@@ -1,0 +1,38 @@
+---
+- name: Locate selected network interface
+  vars:
+    matches: "{{ network_interface_records | selectattr('ifname', 'equalto', network_interface_name) | list }}"
+  ansible.builtin.assert:
+    that:
+      - matches | length == 1
+    fail_msg: "Trusted discovery interface {{ network_interface_name }} is missing."
+
+- name: Initialize selected interface validation
+  ansible.builtin.set_fact:
+    network_interface_current: "{{ network_interface_records | selectattr('ifname', 'equalto', network_interface_name) | first }}"
+    network_interface_seen: []
+
+- name: Validate the selected interface and VLAN ancestry
+  ansible.builtin.include_tasks: validate-interface.yml
+
+- name: Require a global IPv4 address on the selected interface
+  vars:
+    interface: "{{ network_interface_records | selectattr('ifname', 'equalto', network_interface_name) | first }}"
+    global_ipv4: >-
+      {{ interface.addr_info | default([]) | selectattr('family', 'equalto', 'inet')
+         | selectattr('scope', 'equalto', 'global') | list }}
+  ansible.builtin.assert:
+    that:
+      - global_ipv4 | length > 0
+    fail_msg: "Trusted discovery interface {{ network_interface_name }} has no global IPv4 address."
+
+- name: Collect each global IPv4 network
+  ansible.builtin.include_tasks: discover-address.yml
+  vars:
+    interface: "{{ network_interface_records | selectattr('ifname', 'equalto', network_interface_name) | first }}"
+  loop: >-
+    {{ interface.addr_info | default([]) | selectattr('family', 'equalto', 'inet')
+       | selectattr('scope', 'equalto', 'global') | list }}
+  loop_control:
+    loop_var: network_address
+    label: "{{ network_address.local | default('invalid') }}"

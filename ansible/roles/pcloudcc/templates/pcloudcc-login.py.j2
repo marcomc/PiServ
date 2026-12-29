@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Interactive pCloud recovery. Run as the configured runtime user."""
+from contextlib import closing
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import runpy
+import select
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+USER = {{ pcloudcc_runtime_user | to_json }}
+MAJOR = {{ pcloudcc_major_version | int }}
+SERVICE = {{ pcloudcc_user_service_name | to_json }}
+MOUNT = {{ pcloudcc_mount_root | to_json }}
+V3_HOME = {{ pcloudcc_v3_home | to_json }}
+
+
+class MountRecoveryUnsettled(RuntimeError):
+    """A previous mount remains after stopping the service."""
+
+
+def run(args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def mounted():
+    return subprocess.run(["/usr/bin/findmnt", "--mountpoint", MOUNT],
+                          stdout=subprocess.DEVNULL, check=False, timeout=15).returncode == 0
+
+
+def service_matches():
+    result = subprocess.run(
+        ["systemctl", "--user", "show", SERVICE, "-p", "ExecStart", "--value"],
+        capture_output=True, text=True, check=False, timeout=15,
+    )
+    binary = "pcloud-cli" if MAJOR == 3 else "pcloudcc"
+    return result.returncode == 0 and binary in result.stdout
+
+
+def client_running(binary):
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            if proc.stat().st_uid == os.getuid() and (proc / "comm").read_text().strip() == binary:
+                return True
+        except (FileNotFoundError, PermissionError, ProcessLookupError):
+            continue
+    return False
+
+
+def prepare_legacy():
+    db = Path.home() / ".pcloud/data.db"
+    if not db.is_file() or db.is_symlink() or db.parent.is_symlink():
+        raise RuntimeError("Expected a regular, non-symlink pCloud database")
+    connection = sqlite3.connect(db.as_uri() + "?mode=rw", uri=True, timeout=5)
+    try:
+        if connection.execute("PRAGMA quick_check").fetchone() != ("ok",):
+            raise RuntimeError("Database integrity check failed")
+        row = connection.execute("SELECT value FROM setting WHERE id='user'").fetchone()
+        if not row or not isinstance(row[0], str) or not row[0]:
+            raise RuntimeError("No saved pCloud username")
+        username = row[0]
+        has_auth = connection.execute("SELECT 1 FROM setting WHERE id='auth'").fetchone()
+        if has_auth:
+            status = subprocess.run(
+                ["journalctl", "--user", "--no-pager", "--output=json", "--lines=1",
+                 "--grep=^Down: .*, status is [A-Z_]+$",
+                 f"_UID={os.getuid()}", f"_SYSTEMD_USER_UNIT={SERVICE}"],
+                capture_output=True, text=True, timeout=20, check=False,
+            )
+            if status.returncode or not status.stdout.strip():
+                raise RuntimeError("Cannot establish the last client status; auth left intact")
+            message = json.loads(status.stdout.splitlines()[0]).get("MESSAGE", "")
+            if not re.search(r", status is BAD_LOGIN_TOKEN\s*$", message):
+                raise RuntimeError("Last service status is not BAD_LOGIN_TOKEN; auth left intact")
+            # Journal entries cannot prove that the current token is still stale.
+            answer = input("Replace the saved pCloud token? [y/N]: ")
+            if answer.strip().lower() != "y":
+                raise RuntimeError("Token replacement cancelled; service remains stopped")
+        backup_dir = Path.home() / ".local/state/pcloudcc-login"
+        backup_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+        st = backup_dir.lstat()
+        if backup_dir.is_symlink() or st.st_uid != os.getuid() or st.st_mode & 0o077:
+            raise RuntimeError("Backup directory must be private and owned by the runtime user")
+        fd, backup = tempfile.mkstemp(prefix="data-", suffix=".db", dir=backup_dir)
+        os.close(fd)
+        with closing(sqlite3.connect(backup)) as target:
+            connection.backup(target)
+            if target.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                raise RuntimeError("Backup integrity check failed")
+        print("Private database backup created:", backup, flush=True)
+        if has_auth:
+            connection.execute("BEGIN IMMEDIATE")
+            cursor = connection.execute("DELETE FROM setting WHERE id='auth'")
+            if cursor.rowcount != 1:
+                connection.rollback()
+                raise RuntimeError("Unexpected auth row count")
+            connection.commit()
+        return username, backup
+    finally:
+        connection.close()
+
+
+def restore_legacy_auth(backup):
+    """Restore missing auth and the original password-row state after failure."""
+    if backup is None:
+        return
+    db = Path.home() / ".pcloud/data.db"
+    with closing(sqlite3.connect(Path(backup).as_uri() + "?mode=ro", uri=True)) as saved:
+        row = saved.execute("SELECT value FROM setting WHERE id='auth'").fetchone()
+        password_row = saved.execute("SELECT value FROM setting WHERE id='pass'").fetchone()
+    with closing(sqlite3.connect(db.as_uri() + "?mode=rw", uri=True, timeout=5)) as current, current:
+        current.execute("BEGIN IMMEDIATE")
+        if row and not current.execute("SELECT 1 FROM setting WHERE id='auth'").fetchone():
+            current.execute("INSERT INTO setting (id, value) VALUES ('auth', ?)", row)
+        current.execute("DELETE FROM setting WHERE id='pass'")
+        if password_row:
+            current.execute("INSERT INTO setting (id, value) VALUES ('pass', ?)", password_row)
+
+
+def has_saved_auth(db=None):
+    if db is None:
+        db = Path.home() / ".pcloud/data.db"
+    if not db.is_file():
+        return False
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as connection:
+        return bool(connection.execute(
+            "SELECT 1 FROM setting WHERE id='auth' AND length(value)>0"
+        ).fetchone())
+
+
+def v3_login_environment():
+    # Preview-06 truncates boxed URLs to COLUMNS before writing them.
+    # Let the terminal wrap the complete URL for display.
+    return dict(os.environ, HOME=V3_HOME, COLUMNS="4096")
+
+
+def v3_mount_helper():
+    return runpy.run_path("/usr/local/libexec/pcloudcc/v3-mount.py")
+
+
+def recover_initial_v3_mount():
+    helper = v3_mount_helper()
+
+    def transition(action, service):
+        run(["systemctl", "--user", action, service], timeout=300)
+
+    try:
+        return helper["recover"](SERVICE, transition)
+    except helper["MountRecoveryUnsettled"] as error:
+        raise MountRecoveryUnsettled(str(error)) from error
+
+
+def legacy_login():
+    username, backup = prepare_legacy()
+    child = None
+    ready = False
+    verified_mount = False
+    status_tail = ""
+    try:
+        child = subprocess.Popen(
+            ["/usr/local/bin/pcloudcc", "-u", username, "-p", "-s", "-t", "-m", MOUNT],
+            stdout=subprocess.PIPE, text=True, bufsize=1,
+        )
+        while child.poll() is None:
+            readable, _, _ = select.select([child.stdout], [], [], 1)
+            if readable:
+                chunk = os.read(child.stdout.fileno(), 4096)
+                if chunk:
+                    text = chunk.decode("utf-8", errors="replace")
+                    print(text, end="", flush=True)
+                    combined = status_tail + text
+                    for status in re.findall(r", status is ([A-Z_]+)(?=[\r\n| ])", combined):
+                        ready = status in {"READY", "UPLOADING", "DOWNLOADING",
+                                           "DOWNLOADINGANDUPLOADING"}
+                    status_tail = combined[-80:]
+            if ready and mounted():
+                verified_mount = True
+                run(["/usr/local/libexec/pcloudcc/unmount"])
+                if child.poll() is None:
+                    child.terminate()
+                    child.wait(timeout=30)
+                break
+        if not verified_mount:
+            raise RuntimeError("Client exited before authentication and mount were verified")
+        for _ in range(30):
+            if not mounted():
+                if not has_saved_auth():
+                    raise RuntimeError("Login did not save an auth token")
+                return
+            time.sleep(1)
+        raise RuntimeError("Foreground mount remains active; service was not restarted")
+    except BaseException:
+        if child is not None and child.poll() is None:
+            if mounted():
+                subprocess.run(["/usr/local/libexec/pcloudcc/unmount"], check=False)
+            child.terminate()
+            try:
+                child.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError("Client did not stop; inspect it before recovery") from None
+        if child is None or child.poll() is not None:
+            restore_legacy_auth(backup)
+        raise
+
+
+def login_client(coordinated=False):
+    loaded = service_matches()
+    if loaded and not coordinated:
+        run(["systemctl", "--user", "stop", SERVICE], timeout=300)
+    if mounted():
+        raise RuntimeError("Mount is still active; refusing recovery")
+    if MAJOR == 2:
+        if client_running("pcloudcc"):
+            raise RuntimeError("Another pcloudcc process is running")
+        legacy_login()
+    else:
+        if client_running("pcloud-cli"):
+            raise RuntimeError("Another pcloud-cli process is running")
+        if os.path.lexists(f"/tmp/pcloud-cli-{os.getuid()}.sock"):
+            raise RuntimeError("A pcloud-cli socket remains; inspect the daemon first")
+        run(["/usr/bin/pcloud-cli", "auth", "login"], env=v3_login_environment())
+        if not has_saved_auth(Path(V3_HOME) / ".pcloud-cli/data.db"):
+            raise RuntimeError("V3 login did not save an authentication token")
+    if coordinated:
+        return
+    if loaded:
+        run(["systemctl", "--user", "start", SERVICE], timeout=300)
+        recovered = False
+        for _ in range(60):
+            if mounted() and subprocess.run(
+                    ["systemctl", "--user", "is-active", "--quiet", SERVICE],
+                    check=False, timeout=15).returncode == 0:
+                if MAJOR == 3:
+                    fields = v3_mount_helper()["identity"](MOUNT)
+                    if len(fields) != 2 or fields[0] != "pCloud.fs" or not fields[1].startswith("fuse"):
+                        raise RuntimeError("The requested mount is not pCloud")
+                print("pCloud service started and mount is present.")
+                return
+            if MAJOR == 3 and not recovered and not mounted() and subprocess.run(
+                    ["systemctl", "--user", "is-active", "--quiet", SERVICE],
+                    check=False, timeout=15).returncode == 0:
+                recovered = recover_initial_v3_mount()
+            time.sleep(1)
+        raise RuntimeError("Service started but mount was not verified; inspect its journal")
+    print("Login completed. No matching managed user service was restarted.")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--activate", action="store_true")
+    parser.add_argument("--allow-v2-queue", action="store_true")
+    args = parser.parse_args()
+    if args.allow_v2_queue and (not args.activate or MAJOR != 2):
+        parser.error("--allow-v2-queue requires activation of V2")
+    if os.getuid() != pwd.getpwnam(USER).pw_uid:
+        raise RuntimeError("Run as the configured pCloud runtime user")
+    if not os.isatty(0):
+        raise RuntimeError("An interactive terminal is required")
+    if args.activate:
+        if not service_matches():
+            raise RuntimeError("The target pCloud service is not installed")
+        # The dispatcher holds the shared lock while the switch and login run.
+        switch = runpy.run_path("/usr/local/bin/pcloudcc-switch")["login_switch"]
+        switch(str(MAJOR), args.allow_v2_queue, lambda: login_client(coordinated=True))
+    else:
+        was_active = service_matches() and subprocess.run(
+            ["systemctl", "--user", "is-active", "--quiet", SERVICE], check=False, timeout=15
+        ).returncode == 0
+        try:
+            login_client()
+        except BaseException as error:
+            if isinstance(error, (subprocess.TimeoutExpired, MountRecoveryUnsettled)):
+                print("A systemd job may still be running; inspect the service before retrying",
+                      file=sys.stderr)
+            elif was_active:
+                try:
+                    if not mounted() and not client_running("pcloud-cli" if MAJOR == 3 else "pcloudcc"):
+                        db = Path(V3_HOME) / ".pcloud-cli/data.db" if MAJOR == 3 else None
+                        if not has_saved_auth(db):
+                            raise RuntimeError("The previous client has no saved authentication")
+                        run(["systemctl", "--user", "start", SERVICE], timeout=300)
+                    else:
+                        raise RuntimeError("A pCloud client or mount is still present")
+                except Exception as error:
+                    print("Could not restore the previous service: " + str(error), file=sys.stderr)
+            raise
+
+
+def interrupt_login(_signum, _frame):
+    raise KeyboardInterrupt
+
+
+if __name__ == "__main__":
+    try:
+        signal.signal(signal.SIGHUP, interrupt_login)
+        signal.signal(signal.SIGTERM, interrupt_login)
+        if os.getuid() != pwd.getpwnam(USER).pw_uid:
+            raise RuntimeError("Run as the configured pCloud runtime user")
+        lock_dir = Path.home() / ".local/state/pcloudcc-login"
+        lock_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+        st = lock_dir.lstat()
+        if lock_dir.is_symlink() or st.st_uid != os.getuid() or st.st_mode & 0o077:
+            raise RuntimeError("Login state directory must be private")
+        fd = os.open(lock_dir / "login.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RuntimeError("Another pCloud login is in progress") from None
+            main()
+    except (RuntimeError, OSError, sqlite3.Error, subprocess.SubprocessError) as error:
+        raise SystemExit(str(error)) from error

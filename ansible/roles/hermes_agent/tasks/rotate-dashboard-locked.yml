@@ -1,0 +1,84 @@
+---
+- name: Define the rotation journal and its fixed destinations
+  ansible.builtin.set_fact:
+    hermes_agent_dashboard_rotation_journal: >-
+      {{ hermes_agent_dashboard_basic_auth_state_file }}.rotation.yml
+    hermes_agent_dashboard_rotation_paths:
+      - "{{ hermes_agent_dashboard_basic_auth_state_file }}"
+      - "{{ hermes_agent_dashboard_basic_auth_bootstrap_password_file }}"
+      - "{{ hermes_agent_dashboard_basic_auth_bootstrap_password_file }}.managed.yml"
+      - "{{ hermes_agent_managed_config_path }}"
+  no_log: true
+
+- name: Require distinct rotation destinations
+  ansible.builtin.assert:
+    that:
+      - >-
+        (hermes_agent_dashboard_rotation_paths +
+         [hermes_agent_dashboard_rotation_journal, hermes_agent_home ~ '/config.yaml'])
+        | unique | length == 6
+  no_log: true
+
+- name: Authenticate the rotation journal ancestors
+  ansible.builtin.include_tasks: validate-dashboard-credential-ancestors.yml
+  vars:
+    hermes_agent_dashboard_credential_path: "{{ hermes_agent_dashboard_rotation_journal }}"
+
+- name: Read and validate any interrupted rotation journal
+  ansible.builtin.include_tasks: read-dashboard-rotation-journal.yml
+
+- name: Validate the existing service policy
+  ansible.builtin.include_tasks: validate-service-policy.yml
+  vars:
+    hermes_agent_dashboard_recovering_rotation: >-
+      {{ hermes_agent_dashboard_rotation_journal_stat.stat.exists }}
+
+- name: Recover an interrupted rotation before starting another
+  ansible.builtin.include_tasks: restore-dashboard-rotation.yml
+  when: hermes_agent_dashboard_rotation_journal_stat.stat.exists
+
+- name: Revalidate the restored service policy
+  ansible.builtin.include_tasks: validate-service-policy.yml
+  when: hermes_agent_dashboard_rotation_journal_stat.stat.exists
+
+- name: Require existing dashboard authentication for the configured username
+  ansible.builtin.assert:
+    that:
+      - >-
+        (hermes_agent_service_policy.content | b64decode | from_yaml)
+        .get('dashboard', {}).get('basic_auth', {}).get('username', '') ==
+        hermes_agent_dashboard_basic_auth_username
+  no_log: true
+
+- name: Save and publish the dashboard rotation
+  block:
+    - name: Save the current credential generation for recovery
+      ansible.builtin.include_tasks: save-dashboard-rotation.yml
+
+    - name: Rotate the private dashboard authentication material
+      ansible.builtin.include_tasks: dashboard-auth.yml
+      vars:
+        hermes_agent_dashboard_record_rotation_proposal: true
+        hermes_agent_dashboard_basic_auth_session_ttl_seconds: >-
+          {{ (hermes_agent_service_policy.content | b64decode | from_yaml).dashboard.basic_auth.session_ttl_seconds }}
+
+    - name: Publish the rotated dashboard credentials
+      ansible.builtin.include_tasks: publish-dashboard-rotation.yml
+
+    - name: Verify the new dashboard and finish the rotation
+      ansible.builtin.include_tasks: finish-dashboard-rotation.yml
+  rescue:
+    - name: Inspect the rotation journal after failure
+      ansible.builtin.stat:
+        path: "{{ hermes_agent_dashboard_rotation_journal }}"
+        follow: false
+      register: hermes_agent_dashboard_failed_journal
+      no_log: true
+
+    - name: Restore the previous generation after failure
+      ansible.builtin.include_tasks: restore-dashboard-rotation.yml
+      when: hermes_agent_dashboard_failed_journal.stat.exists
+
+    - name: Report the unsuccessful rotation
+      ansible.builtin.fail:
+        msg: Dashboard rotation failed; the previous generation was restored when a journal was present.

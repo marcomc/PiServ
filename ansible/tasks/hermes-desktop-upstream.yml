@@ -1,0 +1,21 @@
+---
+- name: Check the authenticated Desktop upstream without following redirects
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ piserv_hermes_desktop_probe_port | default(9119) }}/api/health"
+    headers:
+      Host: "{{ piserv_hermes_desktop_probe_host | default('127.0.0.1') }}"
+    use_proxy: false
+    use_netrc: false
+    timeout: 5
+    follow_redirects: none
+    status_code: 200
+    return_content: true
+  check_mode: false
+  register: piserv_hermes_desktop_health
+
+- name: Require the upstream to report authentication as a boolean
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_desktop_health.status == 200
+      - (piserv_hermes_desktop_health.json | default({})).auth_required | default(false) is sameas true
+    fail_msg: The Desktop upstream must return HTTP 200 and auth_required true.

@@ -1,0 +1,15 @@
+---
+- name: Require an explicit dashboard rotation request
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - hermes_agent_dashboard_rotate_basic_auth | bool
+      - hermes_agent_dashboard_manage_basic_auth | bool
+      - hermes_agent_manage_dashboard | bool
+      - hermes_agent_dashboard_basic_auth_username is match('^[A-Za-z0-9_-]+$')
+      - hermes_agent_dashboard_requested_password | length > 0
+      - >-
+        hermes_agent_dashboard_requested_password ==
+        (hermes_agent_dashboard_requested_password.splitlines() | join(''))
+    fail_msg: Enable dashboard authentication and supply a valid password and username.
+  no_log: true

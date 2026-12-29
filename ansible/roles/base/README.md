@@ -14,6 +14,7 @@ Configure PiServ's base host policy.
 
 This project-local role codifies live PiServ baseline hardening:
 
+- Avahi mDNS on one selected network interface
 - SSH root-login and password-auth policy
 - VNC capture selection for the physical touchscreen output
 - Glances API-only system observability with loopback-safe defaults
@@ -30,6 +31,10 @@ This project-local role codifies live PiServ baseline hardening:
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `base_manage_mdns` | `true` | Manage the Avahi daemon and interface policy |
+| `base_mdns_interface` | `eth0` | Single operational interface used by Avahi |
+| `base_mdns_expected_ipv4_cidrs` | `[]` | Required IPv4 networks for the selected interface |
+| `base_mdns_config_path` | `/etc/avahi/avahi-daemon.conf` | Existing Avahi configuration file |
 | `base_manage_ssh` | `true` | Manage SSH daemon hardening |
 | `base_ssh_dropin_path` | `/etc/ssh/sshd_config.d/99-piserv-hardening.conf` | SSH drop-in path |
 | `base_ssh_permit_root_login` | `no` | Effective `PermitRootLogin` value |
@@ -103,6 +108,15 @@ See `defaults/main.yml` for the full variable set.
 ```
 
 ## Behavior
+
+Avahi's `allow-interfaces` is set to the selected interface. The conflicting
+`deny-interfaces` setting is removed; other daemon settings are preserved.
+The service restarts when the configuration changes. The selected interface
+must be operational and have a global IPv4 address in an expected network.
+PiServ supplies `piserv_mdns_interface` from group vars and reads the JSON
+array of expected CIDRs from the controller's `PISERV_MDNS_IPV4_CIDRS` environment
+variable. Set it to the intended Domotica network before running the base
+playbook. The preflight also runs in check mode.
 
 The role validates SSH configuration before reloading `ssh.service`, then reads
 the effective SSH daemon policy and asserts the expected values.

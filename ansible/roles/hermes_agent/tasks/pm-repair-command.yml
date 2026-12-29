@@ -1,0 +1,12 @@
+---
+- name: Define the unprivileged PM repair command
+  ansible.builtin.set_fact:
+    hermes_agent_pm_repair_command: >-
+      {{ (hermes_agent_isolated_command_prefix[:-1]
+          | reject('equalto', '--setenv=HOME=/root') | list) + [
+         '--unit=hermes-agent-pm-repair', '--uid=' ~ hermes_agent_user,
+         '--gid=' ~ hermes_agent_group,
+         '--setenv=HOME=' ~ hermes_agent_home,
+         '--working-directory=' ~ hermes_agent_install_dir, '--',
+         hermes_agent_runtime_venv ~ '/bin/python', '-m', 'pm.cli', 'repair'
+         ] }}

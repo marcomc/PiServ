@@ -1,0 +1,16 @@
+---
+- name: Reject an invalid interface
+  block:
+    - name: Validate invalid interface input
+      ansible.builtin.import_tasks: ../tasks/mdns.yml
+      vars:
+        base_mdns_interface: "{{ invalid_mdns_interface }}"
+
+    - name: Fail if invalid input was accepted
+      ansible.builtin.fail:
+        msg: Invalid interface was accepted.
+  rescue:
+    - name: Assert rejection came from interface validation
+      ansible.builtin.assert:
+        that:
+          - ansible_failed_task.name == 'Validate mDNS interface policy'

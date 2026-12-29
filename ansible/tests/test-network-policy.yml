@@ -1,0 +1,259 @@
+---
+- name: Test trusted interface discovery
+  hosts: localhost
+  gather_facts: false
+  vars:
+    network_fixture:
+      - ifname: eth0
+        ifindex: 2
+        link_type: ether
+        addr_info:
+          - {family: inet, local: 192.0.2.7, prefixlen: 24, scope: global}
+          - {family: inet, local: 198.51.100.9, prefixlen: 24, scope: global}
+      - ifname: wlan0
+        ifindex: 3
+        link_type: ether
+        addr_info:
+          - {family: inet, local: 203.0.113.5, prefixlen: 24, scope: global}
+      - ifname: eth0.10
+        ifindex: 4
+        link_index: 2
+        link_type: ether
+        linkinfo: {info_kind: vlan}
+        addr_info:
+          - {family: inet, local: 192.0.2.8, prefixlen: 24, scope: global}
+      - ifname: docker0
+        ifindex: 5
+        link_type: ether
+        linkinfo: {info_kind: bridge}
+        addr_info:
+          - {family: inet, local: 172.17.0.1, prefixlen: 16, scope: global}
+      - ifname: veth0
+        ifindex: 6
+        link_type: ether
+        linkinfo: {info_kind: veth}
+        addr_info:
+          - {family: inet, local: 172.18.0.1, prefixlen: 16, scope: global}
+      - ifname: docker0.10
+        ifindex: 7
+        link_index: 5
+        link_type: ether
+        linkinfo: {info_kind: vlan}
+        addr_info:
+          - {family: inet, local: 172.19.0.1, prefixlen: 16, scope: global}
+      - ifname: offline0
+        ifindex: 8
+        link_type: ether
+        addr_info: []
+    piserv_network_discovery_interfaces: [eth0, wlan0, eth0.10]
+    piserv_firewall_trusted_networks_mode: auto
+    piserv_firewall_manual_trusted_cidrs: [invalid-inactive-value]
+    piserv_firewall_excluded_cidrs: []
+    piserv_firewall_additional_trusted_cidrs: []
+    piserv_tailscale_gateway_ipv4_cidrs: [10.20.0.0/16]
+  tasks:
+    - name: Test automatic discovery with an inactive manual list
+      ansible.builtin.include_tasks: network-policy-combined-fixture.yml
+      vars:
+        network_interface_records: "{{ network_fixture }}"
+
+    - name: Verify automatic networks and advertised Tailscale routes
+      ansible.builtin.assert:
+        that:
+          - piserv_firewall_trusted_ipv4_cidrs == ['192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24']
+          - "'10.20.0.0/16' in piserv_tailscale_advertised_routes"
+
+    - name: Resolve a VLAN whose parent has no addresses
+      ansible.builtin.include_tasks: network-policy-combined-fixture.yml
+      vars:
+        network_interface_records: >-
+          {{ [network_fixture[0] | combine({'addr_info': []})]
+             + network_fixture[1:] }}
+        piserv_network_discovery_interfaces: [eth0.10]
+
+    - name: Verify the VLAN is trusted with an unnumbered parent
+      ansible.builtin.assert:
+        that:
+          - piserv_firewall_trusted_ipv4_cidrs == ['192.0.2.0/24']
+          - "'192.0.2.0/24' in piserv_tailscale_advertised_routes"
+
+    - name: Resolve a VLAN whose parent only has IPv6
+      ansible.builtin.include_tasks: network-policy-combined-fixture.yml
+      vars:
+        network_interface_records: >-
+          {{ [network_fixture[0] | combine({'addr_info':
+               [{'family': 'inet6', 'local': '2001:db8::1',
+                 'prefixlen': 64, 'scope': 'global'}]})]
+             + network_fixture[1:] }}
+        piserv_network_discovery_interfaces: [eth0.10]
+
+    - name: Verify the VLAN is trusted with an IPv6-only parent
+      ansible.builtin.assert:
+        that:
+          - piserv_firewall_trusted_ipv4_cidrs == ['192.0.2.0/24']
+          - "'192.0.2.0/24' in piserv_tailscale_advertised_routes"
+
+    - name: Resolve networks after an interface CIDR changes
+      ansible.builtin.include_tasks: network-policy-combined-fixture.yml
+      vars:
+        network_interface_records: >-
+          {{ [network_fixture[0] | combine({'addr_info':
+              [{'family': 'inet', 'local': '192.0.2.130',
+                'prefixlen': 25, 'scope': 'global'}]})] + network_fixture[1:] }}
+        piserv_network_discovery_interfaces: [eth0, wlan0]
+
+    - name: Verify the changed CIDR propagates to host and advertised networks
+      ansible.builtin.assert:
+        that:
+          - "'192.0.2.128/25' in piserv_firewall_trusted_ipv4_cidrs"
+          - "'192.0.2.128/25' in piserv_tailscale_advertised_routes"
+          - "'192.0.2.0/24' not in piserv_firewall_trusted_ipv4_cidrs"
+          - "'192.0.2.0/24' not in piserv_tailscale_advertised_routes"
+
+    - name: Test automatic exclusions and additions
+      ansible.builtin.include_tasks: network-policy-combined-fixture.yml
+      vars:
+        network_interface_records: "{{ network_fixture }}"
+        piserv_firewall_excluded_cidrs: [198.51.100.0/24]
+        piserv_firewall_additional_trusted_cidrs: [10.30.0.0/16]
+
+    - name: Verify exclusions do not change Tailscale discovery
+      ansible.builtin.assert:
+        that:
+          - piserv_firewall_trusted_ipv4_cidrs == ['10.30.0.0/16', '192.0.2.0/24', '203.0.113.0/24']
+          - "'198.51.100.0/24' in piserv_tailscale_advertised_routes"
+
+    - name: Test manual trusted networks
+      ansible.builtin.include_tasks: network-policy-combined-fixture.yml
+      vars:
+        network_interface_records: "{{ network_fixture }}"
+        piserv_firewall_trusted_networks_mode: manual
+        piserv_firewall_manual_trusted_cidrs: [10.40.0.0/16]
+        piserv_firewall_excluded_cidrs: [invalid-inactive-value]
+
+    - name: Verify manual policy does not alter Tailscale discovery
+      ansible.builtin.assert:
+        that:
+          - piserv_firewall_trusted_ipv4_cidrs == ['10.40.0.0/16']
+          - "'192.0.2.0/24' in piserv_tailscale_advertised_routes"
+          - "'10.40.0.0/16' not in piserv_tailscale_advertised_routes"
+
+    - name: Test empty manual trusted networks
+      ansible.builtin.include_tasks: network-policy-combined-fixture.yml
+      vars:
+        network_interface_records: "{{ network_fixture }}"
+        piserv_firewall_trusted_networks_mode: manual
+        piserv_firewall_manual_trusted_cidrs: []
+
+    - name: Verify empty manual policy remains empty
+      ansible.builtin.assert:
+        that:
+          - piserv_firewall_trusted_ipv4_cidrs == []
+
+    - name: Derive manual host policy with unavailable discovery interfaces
+      ansible.builtin.include_tasks: network-policy-host-fixture.yml
+      vars:
+        network_interface_records: []
+        piserv_network_discovery_interfaces: [missing0]
+        piserv_firewall_trusted_networks_mode: manual
+        piserv_firewall_manual_trusted_cidrs: [10.40.0.0/16]
+
+    - name: Verify manual host networks do not depend on discovery
+      ansible.builtin.assert:
+        that:
+          - piserv_firewall_trusted_ipv4_cidrs == ['10.40.0.0/16']
+
+    - name: Verify unsafe or unavailable interfaces fail closed
+      ansible.builtin.include_tasks: network-policy-negative.yml
+      loop: [docker0, veth0, docker0.10, offline0, missing0]
+      loop_control:
+        loop_var: network_case
+
+    - name: Verify invalid policies fail at the intended validation
+      ansible.builtin.include_tasks: network-policy-invalid-mode.yml
+      loop:
+        - mode: unexpected
+          excluded: []
+          additional: []
+          manual: []
+          expected_task: Validate discovery and firewall policy configuration
+        - mode: manual
+          excluded: []
+          additional: []
+          manual: [0.0.0.0/0]
+          expected_task: Validate each canonical IPv4 CIDR
+        - mode: auto
+          excluded: [10.80.0.0/16]
+          additional: []
+          manual: []
+          expected_task: Prevent ineffective or contradictory automatic exclusions
+        - mode: auto
+          excluded: [192.0.2.0/24]
+          additional: [192.0.0.0/16]
+          manual: []
+          expected_task: Reject effective trusted networks overlapping an exclusion
+      loop_control:
+        loop_var: policy_case
+        label: "{{ policy_case.expected_task }}"
+
+    - name: Derive Tailscale routes independently of invalid host policy
+      ansible.builtin.include_tasks: network-policy-tailscale-fixture.yml
+      vars:
+        network_interface_records: "{{ network_fixture }}"
+        piserv_firewall_trusted_networks_mode: invalid-inactive-mode
+
+    - name: Verify the Tailscale-only consumer resolved its routes
+      ansible.builtin.assert:
+        that:
+          - "'10.20.0.0/16' in piserv_tailscale_advertised_routes"
+          - "'192.0.2.0/24' in piserv_tailscale_advertised_routes"
+
+    - name: Derive host policy independently of invalid gateway policy
+      ansible.builtin.include_tasks: network-policy-host-fixture.yml
+      vars:
+        network_interface_records: "{{ network_fixture }}"
+        piserv_tailscale_gateway_ipv4_cidrs: [invalid-inactive-route]
+
+    - name: Verify the host-only consumer resolved its trusted networks
+      ansible.builtin.assert:
+        that:
+          - piserv_firewall_trusted_ipv4_cidrs == ['192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24']
+
+    - name: Verify loopback listeners skip network discovery and UFW
+      ansible.builtin.import_tasks: ../tasks/network/listener-preflight.yml
+      vars:
+        network_listener_bind_address: 127.0.0.1
+        piserv_network_discovery_interfaces: [missing0]
+
+    - name: Create a fresh host for loopback listener regression
+      ansible.builtin.add_host:
+        name: policy_empty_fixture
+        ansible_connection: local
+      changed_when: false
+
+- name: Test loopback listeners without previously resolved facts
+  hosts: policy_empty_fixture
+  gather_facts: false
+  tasks:
+    - name: Skip network discovery and UFW for loopback
+      ansible.builtin.import_tasks: ../tasks/network/listener-preflight.yml
+      vars:
+        network_listener_bind_address: 127.0.0.1
+
+    - name: Assert no network facts were required
+      ansible.builtin.assert:
+        that:
+          - piserv_firewall_trusted_ipv4_cidrs is undefined
+
+    - name: Derive manual host networks without discovery or automatic inputs
+      ansible.builtin.include_tasks: network-policy-host-fixture.yml
+      vars:
+        piserv_firewall_trusted_networks_mode: manual
+        piserv_firewall_manual_trusted_cidrs: [10.40.0.0/16]
+        piserv_firewall_excluded_cidrs: invalid-inactive-value
+
+    - name: Assert manual host policy requires no discovered facts
+      ansible.builtin.assert:
+        that:
+          - piserv_discovered_ipv4_cidrs is undefined
+          - piserv_firewall_trusted_ipv4_cidrs == ['10.40.0.0/16']

@@ -6,10 +6,11 @@ All notable changes for the pcloudcc Ansible role are documented here.
 
 ### Added
 
+- Default to the v3 preview client, with v2 available by explicit selection.
 - Added Galaxy-ready standalone role metadata.
 - Added argument specifications for role variables.
-- Added a separate `pcloudcc_version` default for expected client-version
-  validation.
+- Derive the expected client version from the selected upstream source.
+- Resolve the latest version by default and support version constraints and pins.
 - Added a CLI TOTP prompt patch for pCloud accounts with two-factor
   authentication enabled.
 - Added saved-auth startup support without requiring the account email in
