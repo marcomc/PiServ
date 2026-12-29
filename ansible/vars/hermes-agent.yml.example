@@ -12,6 +12,8 @@ piserv_unifi_network_mcp_allow_deletes: true
 # Set these values to expose the dashboard through the PiServ firewall policy.
 # The password itself is generated once on PiServ and stored root-only.
 piserv_hermes_agent_dashboard_host: 127.0.0.1
+# For Desktop via Serve set https://<node>.<tailnet>.ts.net:8443 and enable basic auth.
+piserv_hermes_agent_dashboard_public_url: ""
 piserv_hermes_agent_dashboard_manage_basic_auth: false
 piserv_hermes_agent_dashboard_basic_auth_username: ""
 

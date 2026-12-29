@@ -4,6 +4,11 @@
 
 ## [0.7.0] - 2026-12-29
 
+### Hermes Desktop access
+
+- Declare the canonical authenticated HTTPS origin on the loopback dashboard
+  so Desktop can sign in and request WebSocket tickets through Tailscale Serve.
+
 ### Hermes Agent preflight and role CI
 
 - Batch managed path and inode checks on the target. Check for collisions
@@ -23,6 +28,11 @@
   cleanup errors, and preserve the original proof failure status.
 - Test cleanup side effects, failure status, and preservation of unrelated systemd drop-ins.
 
+### Installed application versions
+
+- Keep HA MQTT Agent at 0.3.2 and RaiPlaySound CLI at 2.7.0 during full
+  convergence so installation preserves both deployed releases.
+
 ### PiServ touchscreen and case
 
 - Use the WayVNC control socket in the systemd runtime directory for both
@@ -41,6 +51,8 @@
 
 ### Hermes scheduled backups
 
+- Preserve the Agent role's existing backup group membership across storage
+  runs. The storage playbook does not grant access to new accounts.
 - Stage only private installer records in a sandboxed oneshot and archive them
   under the runtime identity without changing source ownership or keys.
 - Verify archive payloads and SQLite snapshots before publication, retain
@@ -69,6 +81,7 @@
 
 ### Freebox CLI
 
+- Validate the CLI version whether the binary reports it on stdout or stderr.
 - Added a `freebox-cli` Ansible role and full-installation entry point for
   read-oriented Iliadbox DHCP and LAN inventory, defaulting to the latest PyPI
   release while allowing an exact version pin.

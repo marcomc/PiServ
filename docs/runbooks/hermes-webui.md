@@ -134,6 +134,14 @@ retention policy governs future rotation.
 
 ## Desktop HTTPS
 
+For a Tailscale Desktop connection, set
+`piserv_hermes_agent_dashboard_public_url` in the ignored Agent vars file
+to the exact HTTPS node origin including `:8443`. Enable managed basic
+authentication and run the Agent playbook first. Keep the listener on
+`127.0.0.1`. Verify `/api/health` through the HTTPS URL reports
+`auth_required: true` and that an anonymous `/api/config` request returns
+401. A successful loopback probe alone can miss a rejected external Host.
+
 Both Desktop playbooks are optional. The Tailnet route requires an
 authenticated upstream and a free or matching node route on port 8443.
 

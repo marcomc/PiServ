@@ -1,0 +1,33 @@
+---
+- name: Reconcile external-storage group membership
+  when:
+    - not ansible_check_mode or not piserv_external_storage_group_result.changed
+  block:
+    - name: Read current external-storage group membership
+      ansible.builtin.command:
+        argv:
+          - getent
+          - group
+          - "{{ piserv_external_storage_group }}"
+      register: piserv_external_storage_group_entry
+      changed_when: false
+      check_mode: false
+
+    - name: Remove stale external-storage group members
+      ansible.builtin.command:
+        argv:
+          - gpasswd
+          - --delete
+          - "{{ item }}"
+          - "{{ piserv_external_storage_group }}"
+      loop: >-
+        {{ ((piserv_external_storage_group_entry.stdout | default('')).split(':')
+            | last | split(','))
+           | reject('equalto', '')
+           | difference(
+                ['admin'] + piserv_external_storage_service_users +
+                (['hermes-agent'] if piserv_external_storage_group == 'external-data'
+                 else [])
+              ) }}
+      register: piserv_external_storage_stale_users
+      changed_when: true

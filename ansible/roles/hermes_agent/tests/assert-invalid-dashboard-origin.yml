@@ -1,0 +1,17 @@
+---
+- name: Reject an invalid dashboard URL before rendering
+  vars:
+    hermes_agent_dashboard_public_url: "{{ item[0] }}"
+    hermes_agent_dashboard_manage_basic_auth: "{{ item[1] }}"
+  block:
+    - name: Exercise the deployment guard
+      ansible.builtin.include_tasks: ../tasks/validate-dashboard-origin.yml
+
+    - name: Reject unexpected acceptance
+      ansible.builtin.fail:
+        msg: Invalid dashboard origin was accepted
+  rescue:
+    - name: Check that the expected origin guard failed
+      ansible.builtin.assert:
+        that: >-
+          ansible_failed_task.name == 'Require an authenticated HTTPS origin with a DNS name and optional port'

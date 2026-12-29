@@ -21,3 +21,27 @@
   check_mode: false
   no_log: true
   when: hermes_agent_dashboard_manage_basic_auth | bool
+
+- name: Verify the deployed reverse proxy origin engages native authentication
+  when:
+    - not ansible_check_mode
+    - hermes_agent_dashboard_public_url | default('') | length > 0
+  block:
+    - name: Probe dashboard health with the public Host header
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ hermes_agent_dashboard_port }}/api/health"
+        headers:
+          Host: "{{ hermes_agent_dashboard_public_url | urlsplit('netloc') }}"
+        status_code: 200
+        use_proxy: false
+        use_netrc: false
+        follow_redirects: none
+        timeout: 5
+      register: hermes_agent_public_health
+      changed_when: false
+
+    - name: Require an authenticated public dashboard
+      ansible.builtin.assert:
+        that:
+          - (hermes_agent_public_health.json | default({})).auth_required | default(false) is sameas true
+        fail_msg: The configured dashboard origin must require native authentication.

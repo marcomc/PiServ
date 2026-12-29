@@ -29,7 +29,7 @@ check did not run the daily sync or send email.
 | Item | Value |
 | --- | --- |
 | Runtime user | `admin` |
-| CLI version | `2.6.0` reported by the active launcher |
+| CLI version | `2.7.0` reported by the active launcher |
 | Runtime tree | `/home/admin/.local/share/raiplaysound-cli` |
 | Command | `/home/admin/.local/bin/raiplaysound-cli-daily-sync` |
 | Config | `/home/admin/.config/raiplaysound-cli/piserv-daily-sync.conf` |
@@ -56,14 +56,14 @@ Run from the PiServ repository root:
 ansible-playbook ansible/playbooks/raiplaysound-cli-daily-sync.yml
 ```
 
-The playbook installs Debian dependencies, resolves the latest stable GitHub
+The playbook installs Debian dependencies, checks out the configured Git
 release, runs the upstream `make install` path for `admin`, creates the PiServ
 config when missing, installs the pCloud health helper, and manages the user
 service/timer. To select a specific release, set
 `raiplaysound_cli_release` in `ansible/playbooks/raiplaysound-cli-daily-sync.yml`
 to its Git tag, for example `v2.5.0`.
 
-The PiServ playbook selects the published `v2.6.0` release, which includes
+The PiServ playbook selects the published `v2.7.0` release, which includes
 the email layout options. Running the playbook installs that release.
 
 ## Config Management

@@ -41,8 +41,8 @@ ansible-playbook ansible/playbooks/ha-mqtt-agent.yml -e "ansible_host=${PISERV_I
 ```
 
 The playbook pins Galaxy role `marcomc.ha_mqtt_agent` to `v0.1.1` and its
-upstream agent checkout to commit `57b8bfb907d3a7192ba6ba4fdf1337a28569cc25`
-(`v0.3.0`). It preserves config content but enforces `root:ha-mqtt-agent` and
+upstream agent checkout to commit `10819d690805b766b2e273eaa18215eff5b0afe4`
+(`v0.3.2`). It preserves config content but enforces `root:ha-mqtt-agent` and
 mode `0640`.
 
 ## Observed Result

@@ -27,8 +27,8 @@
   roles:
     - role: raiplaysound_cli
       vars:
-        raiplaysound_cli_release: v2.6.0
-        raiplaysound_cli_expected_version: "2.6.0"
+        raiplaysound_cli_release: v2.7.0
+        raiplaysound_cli_expected_version: "2.7.0"
         raiplaysound_cli_config_path: "/home/{{ raiplaysound_cli_runtime_user }}/.config/raiplaysound-cli/piserv-daily-sync.conf"
         raiplaysound_cli_config_mode: create
         raiplaysound_cli_manage_user_timer: true

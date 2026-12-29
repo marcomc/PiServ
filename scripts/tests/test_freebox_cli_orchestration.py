@@ -1,9 +1,11 @@
 """Regression tests for the PiServ Freebox CLI integration."""
 
+import re
 import unittest
 from pathlib import Path
 
 import yaml
+from jinja2 import Environment, StrictUndefined
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PLAYBOOKS = REPO_ROOT / "ansible" / "playbooks"
@@ -59,7 +61,7 @@ class FreeboxCliOrchestrationTests(unittest.TestCase):
         )
         wrapper = next(
             task for task in tasks
-            if task.get("name") == "Install the root-controlled Freebox CLI wrapper"
+            if task.get("name") == "Validate and publish the installed Freebox CLI"
         )
         self.assertIn("ansible_check_mode", pending["ansible.builtin.set_fact"]["freebox_cli_check_bootstrap_pending"])
         self.assertIn("freebox_cli_check_bootstrap_pending", report["when"])
@@ -77,22 +79,34 @@ class FreeboxCliOrchestrationTests(unittest.TestCase):
         self.assertIn("not freebox_cli_artifact_stats.results[0].stat.exists", expression)
         self.assertIn("freebox_cli_artifact_stats.results[5].stat.isreg", expression)
 
-    def test_check_mode_reports_a_pending_pinned_version_transition(self) -> None:
+    def test_version_probe_and_pending_pin_use_the_same_output(self) -> None:
         tasks = load_yaml(ROLE / "tasks" / "main.yml")
-        report = next(
-            task for task in tasks
-            if task.get("name") == "Report a pending Freebox CLI version transition in check mode"
-        )
-        probe = next(
-            task for task in tasks
-            if task.get("name") == "Validate installed Freebox CLI binary"
-        )
-        self.assertIn("ansible_check_mode", report["when"])
-        self.assertIn("freebox_cli_state == 'present'", report["when"])
-        self.assertIn("not freebox_cli_check_bootstrap_pending", report["when"])
-        self.assertIn("freebox_cli_version_probe.stdout is defined", report["when"])
-        self.assertIn("freebox_cli_package_version != 'latest'", report["when"])
-        self.assertIn("not ansible_check_mode", probe["failed_when"][0])
+        validation = next(t for t in tasks if "freebox_cli_observed_version" in t.get("vars", {}))
+        self.assertIn("freebox_cli_state == 'present'", validation["when"])
+        self.assertIn("not freebox_cli_check_bootstrap_pending", validation["when"])
+        probe, report, wrapper = validation["block"]
+        self.assertIn("ansible.builtin.template", wrapper)
+        env = Environment(undefined=StrictUndefined)
+        env.tests["match"] = lambda value, pattern: re.match(pattern, value) is not None
+        version = env.from_string(validation["vars"]["freebox_cli_observed_version"])
+        failed = env.compile_expression(probe["failed_when"])
+        pending = env.compile_expression(" and ".join(report["when"]))
+        for stdout, stderr, rc, pin, check, error, change in (
+            ("fbx 0.8.1", "", 0, "latest", False, False, False),
+            ("", "fbx 0.8.1", 0, "latest", False, False, False),
+            ("", "fbx 0.8.1", 0, "0.8.1", True, False, False),
+            ("", "fbx 0.8.1", 0, "0.8.2", True, False, True),
+            ("", "fbx 0.8.1", 0, "0.8.2", False, True, False),
+            ("", "fbx 0.8.1", 1, "latest", False, True, False),
+            ("", "warning", 0, "latest", False, True, False),
+        ):
+            result = dict(stdout=stdout, stderr=stderr, rc=rc)
+            inputs = dict(freebox_cli_version_probe=result, freebox_cli_package_version=pin,
+                          freebox_cli_observed_version=version.render(freebox_cli_version_probe=result),
+                          ansible_check_mode=check)
+            with self.subTest(inputs=inputs):
+                self.assertEqual(failed(**inputs), error)
+                self.assertEqual(pending(**inputs), change)
 
     def test_profile_creation_applies_configured_group(self) -> None:
         tasks = load_yaml(ROLE / "tasks" / "main.yml")

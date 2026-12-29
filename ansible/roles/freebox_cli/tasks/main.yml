@@ -271,48 +271,44 @@
     - freebox_cli_state == 'present'
     - not ansible_check_mode
 
-- name: Validate installed Freebox CLI binary
+- name: Validate and publish the installed Freebox CLI
   when:
     - freebox_cli_state == 'present'
     - not freebox_cli_check_bootstrap_pending
-  ansible.builtin.command:
-    argv:
-      - "{{ freebox_cli_binary_path }}"
-      - --version
-  register: freebox_cli_version_probe
-  check_mode: false
-  changed_when: false
-  failed_when:
-    - >-
-      freebox_cli_version_probe.rc != 0 or
-      (freebox_cli_package_version == 'latest' and
-      freebox_cli_version_probe.stdout is not match('^fbx [0-9]+\.[0-9]+\.[0-9]+$')) or
-      (freebox_cli_package_version != 'latest' and
-      not ansible_check_mode and
-      freebox_cli_version_probe.stdout != 'fbx ' ~ freebox_cli_package_version)
+  vars:
+    freebox_cli_observed_version: >-
+      {{ freebox_cli_version_probe.stdout or freebox_cli_version_probe.stderr }}
+  block:
+    - name: Validate installed Freebox CLI binary
+      ansible.builtin.command:
+        argv:
+          - "{{ freebox_cli_binary_path }}"
+          - --version
+      register: freebox_cli_version_probe
+      check_mode: false
+      changed_when: false
+      failed_when: >-
+        freebox_cli_version_probe.rc != 0 or
+        freebox_cli_observed_version is not match('^fbx [0-9]+[.][0-9]+[.][0-9]+$') or
+        (freebox_cli_package_version != 'latest' and not ansible_check_mode and
+         freebox_cli_observed_version != 'fbx ' ~ freebox_cli_package_version)
 
-- name: Report a pending Freebox CLI version transition in check mode
-  ansible.builtin.debug:
-    msg: >-
-      Check mode observed {{ freebox_cli_version_probe.stdout }} while the
-      requested Freebox CLI release is {{ freebox_cli_package_version }};
-      pip will apply this version transition during real convergence.
-  when:
-    - ansible_check_mode
-    - freebox_cli_state == 'present'
-    - not freebox_cli_check_bootstrap_pending
-    - freebox_cli_version_probe.stdout is defined
-    - freebox_cli_package_version != 'latest'
-    - freebox_cli_version_probe.stdout != 'fbx ' ~ freebox_cli_package_version
+    - name: Report a pending Freebox CLI version transition in check mode
+      ansible.builtin.debug:
+        msg: >-
+          Check mode observed {{ freebox_cli_observed_version }} while the
+          requested Freebox CLI release is {{ freebox_cli_package_version }}.
+          Pip will apply this version transition during real convergence.
+      when:
+        - ansible_check_mode
+        - freebox_cli_package_version != 'latest'
+        - freebox_cli_observed_version != 'fbx ' ~ freebox_cli_package_version
 
-- name: Install the root-controlled Freebox CLI wrapper
-  when:
-    - freebox_cli_state == 'present'
-    - not freebox_cli_check_bootstrap_pending
-  ansible.builtin.template:
-    src: fbx-wrapper.sh.j2
-    dest: "{{ freebox_cli_wrapper_path }}"
-    owner: root
-    group: root
-    mode: "0755"
-  become: true
+    - name: Install the root-controlled Freebox CLI wrapper
+      ansible.builtin.template:
+        src: fbx-wrapper.sh.j2
+        dest: "{{ freebox_cli_wrapper_path }}"
+        owner: root
+        group: root
+        mode: "0755"
+      become: true

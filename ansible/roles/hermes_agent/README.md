@@ -148,6 +148,7 @@ Until then, include the local role by its role directory name:
 | `hermes_agent_home_assistant_mcp_connect_timeout` | `15` | Initial MCP connection timeout in seconds (`1`-`60`, no greater than the request timeout). |
 | `hermes_agent_enabled_toolsets` | `memory`, `skills` | Explicit CLI allowlist. |
 | `hermes_agent_disabled_toolsets` | role list | Explicitly disabled bundled toolsets. |
+| `hermes_agent_dashboard_public_url` | Empty | Canonical HTTPS origin for a reverse proxy. Requires managed dashboard authentication. |
 | `hermes_agent_dashboard_host` | `127.0.0.1` | Dashboard bind address. |
 | `hermes_agent_dashboard_port` | `9119` | Dashboard port. |
 | `hermes_agent_dashboard_service_name` | `hermes-agent-dashboard.service` | Role-marked dashboard systemd unit target. |

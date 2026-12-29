@@ -219,8 +219,16 @@ piserv_external_storage_service_units:
 piserv_external_storage_revoked_service_units: []
 ```
 
-Removing a service user from this list removes its membership from
-`external-data` on the next convergence without changing its other groups. The
+The Hermes role owns the `hermes-agent` backup-group grant. Storage
+convergence preserves that existing membership in `external-data`, including
+when the standalone storage playbook runs. It never grants access to
+`hermes-agent` implicitly or requires the account to exist. The Hermes role
+validates its runtime identity before managing the grant and removes it when
+backup management is disabled.
+
+Removing an explicitly configured service user from this list removes its
+membership from `external-data` on the next convergence unless it is the
+role-owned Hermes grant, without changing its other groups. The
 listed active writing service units restart when membership changes so they
 receive or lose storage access immediately; stopped units remain stopped. Human
 administrators must start a new login session after their group membership

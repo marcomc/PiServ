@@ -203,6 +203,10 @@ argument_specs:
           - 127.0.0.1
           - 0.0.0.0
         description: Loopback or wildcard IPv4 address used by the dashboard.
+      hermes_agent_dashboard_public_url:
+        type: str
+        default: ""
+        description: Optional canonical HTTPS origin for an authenticated reverse proxy.
       hermes_agent_dashboard_port:
         type: int
         default: 9119

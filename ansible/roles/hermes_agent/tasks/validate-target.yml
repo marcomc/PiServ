@@ -5,6 +5,9 @@
       - hermes_agent_openai_api_key == '' or hermes_agent_openai_api_key is match('^[A-Za-z0-9_-]+$')
   no_log: true
 
+- name: Validate the dashboard HTTPS origin before changing the host
+  ansible.builtin.import_tasks: validate-dashboard-origin.yml
+
 - name: Assert supported Hermes Agent target platform
   ansible.builtin.assert:
     that:
