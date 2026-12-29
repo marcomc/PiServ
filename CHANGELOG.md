@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Planned minor release: 0.7.0 (provisional).
+## [0.7.0] - 2026-12-29
 
 ### Hermes Agent role CI
 
@@ -127,6 +127,10 @@ Planned minor release: 0.7.0 (provisional).
 
 - Add a periodic authentication failure notification with manual recovery
   instructions through the system mail transport.
+- Add selectable pcloudcc v2 and v3 release channels and version
+  selectors, with isolated v3 state and an interactive recovery helper.
+- Route authentication notifications through the helper and preserve the
+  legacy database with a private backup before clearing a rejected auth token.
 
 ### mDNS
 
@@ -135,17 +139,14 @@ Planned minor release: 0.7.0 (provisional).
 
 ### Firewall
 
+- Validate the complete UFW user rule inventory and reject unexpected rules,
+  including broad SSH allowances that survive normal convergence.
 - Support automatic or manual trusted IPv4 host networks, with additions and
   exclusions in automatic mode. Discover selected physical and VLAN networks
   while rejecting Docker bridges; manage subnet routes through Tailscale
   advertisements, route approvals, and Tailnet grants.
 - Preview firewall bootstrap in Ansible check mode on hosts without UFW, and
   identify incomplete existing installations before evaluating their policy.
-
-- Add selectable pcloudcc v2 and v3 release channels and version
-  selectors, with isolated v3 state and an interactive recovery helper.
-- Route authentication notifications through the helper and preserve the
-  legacy database with a private backup before clearing a rejected auth token.
 
 ### Hermes MCP SSH Access
 

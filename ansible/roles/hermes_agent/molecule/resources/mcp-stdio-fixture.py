@@ -15,8 +15,7 @@ if (
 
 TOOLS = (
     "conversations_list", "conversation_get", "messages_read", "events_poll",
-    "events_wait", "messages_send", "channels_list", "permissions_list_open",
-    "permissions_respond",
+    "events_wait", "messages_send", "channels_list",
 )
 
 for line in sys.stdin:

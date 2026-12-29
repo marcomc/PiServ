@@ -1,0 +1,47 @@
+---
+- name: Verify the full UFW user rule inventory
+  hosts: localhost
+  gather_facts: false
+  vars:
+    piserv_firewall_trusted_ipv4_cidrs: [192.0.2.0/24]
+    piserv_firewall_recovery_cidrs: [198.51.100.0/24]
+  tasks:
+    - name: Build expected commands without touching UFW
+      ansible.builtin.include_tasks: ../tasks/firewall/expected-user-rules.yml
+
+    - name: Check expected command serialization
+      ansible.builtin.assert:
+        that:
+          - >-
+            piserv_firewall_expected_commands == [
+              "ufw allow from 192.0.2.0/24 comment 'PiServ trusted IPv4 ingress'",
+              "ufw allow from 198.51.100.0/24 to any port 22 proto tcp comment 'PiServ recovery SSH ingress'",
+              "ufw allow in on tailscale0 comment 'PiServ Tailscale ingress'",
+              "ufw allow 41641/udp comment 'Tailscale direct UDP'"]
+
+    - name: Supply a converged inventory
+      ansible.builtin.set_fact:
+        piserv_firewall_added_rules:
+          stdout_lines: "{{ piserv_firewall_expected_commands }}"
+
+    - name: Accept the converged inventory
+      ansible.builtin.include_tasks: ../tasks/firewall/assert-user-rules.yml
+
+    - name: Exercise broad-rule rejection
+      block:
+        - name: Add an unmanaged broad SSH rule
+          ansible.builtin.set_fact:
+            piserv_firewall_added_rules:
+              stdout_lines: "{{ piserv_firewall_expected_commands + ['ufw allow 22/tcp'] }}"
+
+        - name: Reject the unmanaged rule
+          ansible.builtin.include_tasks: ../tasks/firewall/assert-user-rules.yml
+
+        - name: Fail if the broad rule was accepted
+          ansible.builtin.fail:
+            msg: Unexpected acceptance
+      rescue:
+        - name: Require failure at the inventory assertion
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Reject unexpected or missing UFW user rules'

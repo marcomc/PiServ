@@ -1174,8 +1174,7 @@ ansible-playbook --inventory localhost, --connection local \
   >/dev/null
 ansible-playbook --inventory localhost, --connection local \
   "${repository_root}/ansible/tests/test-hermes-tool-catalog.yml" >/dev/null
-python3 -m unittest \
-  "${repository_root}/ansible/roles/hermes_agent/tests/test_hidden_toolset.py" \
+python3 "${repository_root}/ansible/roles/hermes_agent/tests/test_hidden_toolset.py" \
   >/dev/null
 ansible-playbook --inventory localhost, --connection local --check \
   "${repository_root}/ansible/tests/test-hermes-delegation-mcp-fresh-check-mode.yml" \

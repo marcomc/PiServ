@@ -165,7 +165,8 @@ Assistant checks use the SDK and Hermes client without calling any tools.
 
 The messaging HTTP endpoint has no application authentication. Loopback
 binding permits access from other local processes, including access to
-messaging write and permission-response tools. Before enabling it on a
+messaging write tools and, on some upstream revisions, permission-response
+tools. Before enabling it on a
 multi-user host, establish a local access restriction compatible with the
 existing clients.
 

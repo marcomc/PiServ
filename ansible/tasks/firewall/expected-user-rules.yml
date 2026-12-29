@@ -1,0 +1,15 @@
+---
+- name: Build the expected UFW command inventory
+  ansible.builtin.set_fact:
+    piserv_firewall_expected_commands: >-
+      {{
+        (piserv_firewall_trusted_ipv4_cidrs
+         | map('regex_replace', '^', 'ufw allow from ')
+         | map('regex_replace', '$', " comment 'PiServ trusted IPv4 ingress'") | list)
+        + (piserv_firewall_recovery_cidrs | default([])
+           | map('regex_replace', '^', 'ufw allow from ')
+           | map('regex_replace', '$', " to any port 22 proto tcp comment 'PiServ recovery SSH ingress'")
+           | list)
+        + ["ufw allow in on tailscale0 comment 'PiServ Tailscale ingress'",
+           "ufw allow 41641/udp comment 'Tailscale direct UDP'"]
+      }}

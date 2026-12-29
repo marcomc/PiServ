@@ -90,6 +90,11 @@ When those files change, its standard behavior resets UFW and then rebuilds the
 declared policies and rules in the same run. Verify both administration paths
 before applying configuration changes.
 
+Runtime validation also compares the complete `ufw show added` inventory
+with the declared rules. An unexpected rule fails validation even when the
+managed rules have converged. Inspect the rule inventory and verify an
+independent administration path before removing any unexpected rule.
+
 The `--force` flags make a changed pin or collection version take effect on a
 controller that already has the dependencies installed.
 

@@ -147,6 +147,9 @@
         == 0
     fail_msg: One or more PiServ UFW rules did not converge.
 
+- name: Verify the complete UFW user rule inventory
+  ansible.builtin.import_tasks: validate-user-rules.yml
+
 - name: Read UFW systemd enabled state
   ansible.builtin.command:
     argv:

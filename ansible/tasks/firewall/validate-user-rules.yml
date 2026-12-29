@@ -1,0 +1,17 @@
+---
+- name: Read all persisted UFW user rules
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - show
+      - added
+  register: piserv_firewall_added_rules
+  changed_when: false
+  check_mode: false
+  become: true
+
+- name: Build expected UFW rules
+  ansible.builtin.import_tasks: expected-user-rules.yml
+
+- name: Assert complete UFW inventory
+  ansible.builtin.import_tasks: assert-user-rules.yml

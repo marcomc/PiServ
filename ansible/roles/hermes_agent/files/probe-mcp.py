@@ -47,7 +47,6 @@ async def main():
         required = {
             "conversations_list", "conversation_get", "messages_read",
             "events_poll", "events_wait", "messages_send", "channels_list",
-            "permissions_list_open", "permissions_respond",
         }
         if not required <= names:
             raise RuntimeError("Incomplete messaging MCP catalog")
@@ -63,7 +62,7 @@ async def main():
             raise RuntimeError("Empty HTTP MCP catalog")
         if sys.argv[1] == "bridge-http" and not {
             "conversations_list", "messages_read", "messages_send",
-            "events_poll", "events_wait", "permissions_respond",
+            "events_poll", "events_wait",
         } <= names:
             raise RuntimeError("Incomplete HTTP messaging catalog")
     else:

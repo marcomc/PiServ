@@ -517,7 +517,7 @@ if (install / 'venv/rebuild').exists():
             self.assertTrue(drift.exists())
         drift.unlink()
         self.play(
-            play, variables, error="did not replace the previous package environment"
+            play, variables, error="Require the requested checkout before refreshing the environment"
         )
         self.assertFalse(RECORD.exists())
         self.play(play, variables, error="Restore a verified checkout")

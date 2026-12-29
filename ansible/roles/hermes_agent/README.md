@@ -56,7 +56,8 @@ a strict read-only system filesystem with explicit writable paths.
 
 The optional messaging MCP HTTP bridge binds to loopback and retains the
 existing unauthenticated client interface. Any local process able to connect
-can access its messaging tools, including write and permission-response tools.
+can access its messaging tools, including message writes and, on some upstream
+revisions, permission-response tools.
 Enable it only on hosts where local users and processes are trusted, or
 provide an independently managed local access restriction.
 

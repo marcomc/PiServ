@@ -1,0 +1,12 @@
+---
+- name: Reject unexpected or missing UFW user rules
+  ansible.builtin.assert:
+    that:
+      - >-
+        (piserv_firewall_added_rules.stdout_lines
+         | select('match', '^ufw ') | list | sort)
+        == (piserv_firewall_expected_commands | sort)
+    fail_msg: >-
+      UFW user rules differ from the declared PiServ policy. Inspect
+      `ufw show added` and reconcile unexpected rules while preserving
+      an independently verified administration path.

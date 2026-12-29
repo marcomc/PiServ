@@ -28,7 +28,7 @@
     - name: Require complete messaging discovery
       ansible.builtin.assert:
         that:
-          - "'MCP discovery succeeded: 9 tools' in hermes_agent_stdio_fixture_probe.stdout"
+          - "'MCP discovery succeeded: 7 tools' in hermes_agent_stdio_fixture_probe.stdout"
   always:
     - name: Remove the isolated stdio fixture
       ansible.builtin.file:
