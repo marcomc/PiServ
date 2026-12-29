@@ -1,0 +1,117 @@
+---
+- name: Publish Hermes services on the Tailnet
+  hosts: piserv
+  become: true
+  gather_facts: false
+  vars_files:
+    - ../vars/hermes-webui.yml
+    - - ../vars/hermes-tailnet.local.yml
+      - ../vars/hermes-tailnet.yml.example
+  vars:
+    piserv_hermes_webui_repo_root: /usr/local/lib/hermes-webui
+  tasks:
+    - name: Validate the Tailnet publication policy
+      ansible.builtin.assert:
+        that:
+          - piserv_hermes_tailnet_optional | default(false) is boolean
+          - piserv_hermes_tailnet_services_enabled | default(true) is boolean
+
+    - name: Explain deferred optional Tailnet publication
+      ansible.builtin.debug:
+        msg: Hermes Tailnet Services are unmanaged until publication is explicitly enabled.
+      when: not (piserv_hermes_tailnet_services_enabled | default(not (piserv_hermes_tailnet_optional | default(false))))
+        | bool
+
+    - name: Leave Tailnet routes unchanged when publication is disabled
+      ansible.builtin.meta: end_host
+      when: not (piserv_hermes_tailnet_services_enabled | default(not (piserv_hermes_tailnet_optional | default(false))))
+        | bool
+
+    - name: Validate the Service publication inputs
+      ansible.builtin.assert:
+        that:
+          - piserv_hermes_migrate_legacy_node_routes | default(false) is boolean
+          - piserv_hermes_tailscale_exclusive_administration | default(false) is boolean
+          - piserv_hermes_tailnet_suffix | default('') is string
+          - piserv_hermes_webui_repo_root is match('^/[a-zA-Z0-9_./-]+$')
+          - piserv_hermes_webui_runtime_user is match('^[a-z_][a-z0-9_-]*$')
+
+    - name: Inspect the Tailscale prerequisite
+      ansible.builtin.stat:
+        path: /usr/bin/tailscale
+      register: piserv_hermes_tailscale_binary
+
+    - name: Explain the fresh-host Service preview
+      ansible.builtin.debug:
+        msg: Tailscale installation is pending. Service routes and upstream identity cannot be verified yet.
+      when: ansible_check_mode and not piserv_hermes_tailscale_binary.stat.exists
+
+    - name: Defer Service publication until Tailscale is installed
+      ansible.builtin.meta: end_host
+      when: ansible_check_mode and not piserv_hermes_tailscale_binary.stat.exists
+
+    - name: Reconcile Services with protected temporary credentials
+      no_log: true
+      block:
+        - name: Allocate a root-only credential file
+          ansible.builtin.tempfile:
+            state: file
+            prefix: piserv-hermes-auth-
+          register: piserv_hermes_auth_file
+          changed_when: false
+          when: not ansible_check_mode
+
+        - name: Write the temporary credentials
+          ansible.builtin.copy:
+            dest: "{{ piserv_hermes_auth_file.path }}"
+            owner: root
+            group: root
+            mode: "0600"
+            content: >-
+              {{ {'desktop_user': piserv_hermes_desktop_auth_user | default(''),
+                  'desktop_password': piserv_hermes_desktop_auth_password | default(''),
+                  'webui_password': piserv_hermes_webui_auth_password | default('')} | to_json }}
+          when: not ansible_check_mode
+          diff: false
+          changed_when: false
+
+        - name: Reconcile the selected Services with full configuration checks
+          ansible.builtin.script:
+            cmd: >-
+              ../files/hermes-tailscale-services.py
+              --suffix {{ piserv_hermes_tailnet_suffix | default('') | quote }}
+              --webui-root {{ piserv_hermes_webui_repo_root | quote }}
+              --webui-user {{ piserv_hermes_webui_runtime_user | quote }}
+              {{ '--migrate-legacy' if piserv_hermes_migrate_legacy_node_routes | default(false) else '' }}
+              {{ '--exclusive-administration' if piserv_hermes_tailscale_exclusive_administration | default(false) else '' }}
+              {{ '--preview' if ansible_check_mode else '--apply' }}
+              {{ '' if ansible_check_mode else '--credentials-file ' ~ (piserv_hermes_auth_file.path | quote) }}
+            executable: /usr/bin/python3
+          register: piserv_hermes_services_result
+          check_mode: false
+          changed_when: >-
+            piserv_hermes_services_result.rc == 0 and
+            (piserv_hermes_services_result.stdout | from_json).changed
+          failed_when: false
+
+      always:
+        - name: Remove the temporary credential file
+          ansible.builtin.file:
+            path: "{{ piserv_hermes_auth_file.path }}"
+            state: absent
+          changed_when: false
+          when:
+            - not ansible_check_mode
+            - piserv_hermes_auth_file.path is defined
+
+    - name: Require successful Service reconciliation
+      ansible.builtin.assert:
+        that: piserv_hermes_services_result.rc == 0
+        fail_msg: "{{ piserv_hermes_services_result.stderr | default('Service validation failed') }}"
+
+    - name: Explain pending verification or advertisement
+      ansible.builtin.debug:
+        msg: "Verification or operator advertisement is pending for {{ deferred_services | join(', ') }}."
+      vars:
+        deferred_services: "{{ (piserv_hermes_services_result.stdout | from_json).deferred }}"
+      when: deferred_services | length > 0

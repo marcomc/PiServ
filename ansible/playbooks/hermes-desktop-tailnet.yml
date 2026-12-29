@@ -6,8 +6,19 @@
   vars:
     piserv_hermes_https_port: 8443
     piserv_hermes_upstream: http://127.0.0.1:9119
-    piserv_hermes_publish: "{{ piserv_hermes_desktop_tailnet_enabled | default(true) }}"
+    piserv_hermes_publish: "{{ piserv_hermes_desktop_tailnet_enabled | default(false) }}"
   tasks:
+    - name: Preserve the existing legacy route unless explicitly managed
+      ansible.builtin.meta: end_host
+      when: piserv_hermes_desktop_tailnet_enabled is not defined
+
+    - name: Explain the legacy node route
+      ansible.builtin.debug:
+        msg: >-
+          This legacy playbook manages the node hostname on port 8443.
+          For the dedicated Hermes Service, use hermes-tailscale-services.yml.
+      changed_when: false
+
     - name: Require the dedicated Desktop HTTPS port
       ansible.builtin.assert:
         that:

@@ -1,0 +1,10 @@
+---
+- name: Require exclusive Tailscale administration for legacy route changes
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_tailscale_exclusive_administration | default(false) is boolean
+      - piserv_hermes_tailscale_exclusive_administration | default(false)
+    fail_msg: Stop other Tailscale writers and explicitly enable exclusive administration before changing a legacy route.
+  when:
+    - not ansible_check_mode
+    - piserv_hermes_route_owned != piserv_hermes_publish

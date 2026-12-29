@@ -4,38 +4,55 @@
 
 | Client | HTTPS endpoint | Local upstream |
 | --- | --- | --- |
-| Hermex on iPhone | `https://<node>.<tailnet>.ts.net/` | WebUI on `127.0.0.1:8787` |
-| Hermes Agent on Mac | `https://<node>.<tailnet>.ts.net:8443` | Authenticated dashboard on port 9119 |
-| Desktop on LAN, optional | `https://<desktop-hostname>/` | Caddy to authenticated dashboard on port 9120 |
+| Hermex, Tailscale | `https://webui-hermes.<tailnet-dns-suffix>/` | WebUI on `127.0.0.1:8787` |
+| Desktop, Tailscale | `https://hermes.<tailnet-dns-suffix>/` | Authenticated dashboard on port 9119 |
+| Hermex, LAN | `https://<webui-lan-hostname>/` | Caddy to WebUI on port 8787 |
+| Desktop, LAN | `https://<desktop-lan-hostname>/` | Caddy to authenticated dashboard on port 9120 |
 
-Use the node DNS name reported by `sudo tailscale serve status`. Connect the
-iPhone to the same Tailnet and use the WebUI password. In Desktop, select
-the remote machine and sign in with the separate dashboard credentials.
-Changing Desktop access leaves the Hermex URL unchanged.
+Connect the iPhone to the Tailnet for its Tailscale URL and use the WebUI
+password. Desktop uses separate dashboard credentials. The LAN WebUI URL
+uses a dedicated self-signed certificate. Install and explicitly trust it on
+each client before connecting. Obtain the public certificate over trusted SSH
+and compare its SHA-256 fingerprint with the certificate presented for the
+LAN hostname before installing trust. On iOS, manually installed certificates
+also require explicit TLS trust in Certificate Trust Settings.
 
 Both services use `HERMES_HOME=/var/lib/hermes-agent`. Desktop sessions may
 carry a `Local` label. Compare the session ID and messages through
 `/api/sessions` and `/api/session?session_id=...`. Sharing history does not
 imply that clients use the same credentials or display the same filters.
 
+## Native Hermes Mobile
+
+The official Hermes Agent mobile app connects to the Agent backend, using the
+Desktop URL, rather than the separate Hermex WebUI endpoint. Over Tailscale,
+enter `https://hermes.<tailnet-dns-suffix>` without `:9120`. Tailscale
+terminates HTTPS on port 443 and forwards it to the local Agent dashboard on
+port 9119. The independent LAN Desktop listener uses local port 9120.
+
+The dashboard may use user-managed username/password authentication. Confirm
+that the installed mobile app accepts the configured method before considering
+its connection verified. The upstream mobile guide recommends Nous Portal OAuth.
+
 ## Deployment
 
 Set `PISERV_HOST` to the verified SSH hostname. First complete the
 [Agent prerequisites](hermes-agent.md), including operator variables, storage,
 provider access and any required integration token. Authenticate Tailscale
-and reserve node port 443 for Hermex. The ordered full install includes the
-Agent, Gateway and WebUI. For a scoped deployment run the following from the
-repository root.
+before publishing the dedicated Services. The ordered full install includes the
+Agent, Gateway, WebUI, Tailscale Services and LAN HTTPS. The LAN HTTPS playbook
+must be integrated before using the combined entrypoint. For a scoped deployment
+run the following from the repository root.
 
 ```sh
-for play in hermes-agent hermes-gateway hermes-webui; do
+for play in hermes-agent hermes-gateway hermes-webui hermes-tailscale-services hermes-desktop-https; do
   ansible-playbook "ansible/playbooks/$play.yml" --limit piserv01 \
     -e "ansible_host=$PISERV_HOST" || break
 done
 ```
 
 Repeat after changing the Agent runtime, configuration, policy or credentials.
-If an upgrade finishes but a restart is missed, rerun all three playbooks.
+If an upgrade finishes but a restart is missed, rerun the playbooks.
 The services compare the installed Agent revision, dependency digest and
 interpreter path with the generation loaded at startup. The installer withdraws
 the runtime record before making changes. Both standalone playbooks reject
@@ -93,13 +110,15 @@ Serialize deployments. A normal rerun recovers an interrupted rotation from
 the saved password. If the file is lost, restore it from a private backup
 with root ownership and mode 0600 or explicitly rotate. The anonymous API
 must return 401 before the playbook logs in, reads the authenticated session
-list, logs out and publishes the route.
+list and logs out. The dedicated Service playbook handles publication.
 
-Set `piserv_hermes_webui_state=absent` for one run to remove the exact
-WebUI Serve route and its service. The checkout, secrets, shared Agent home,
-Gateway and Desktop endpoint remain. The next normal install reuses them.
-If a route conflicts or Funnel is enabled, inspect the node's Serve
-configuration and reconcile ownership first. Do not reset unrelated routes
+Before setting `piserv_hermes_webui_state=absent`, withdraw the dedicated
+WebUI Service and any legacy node route. The WebUI playbook refuses to stop
+a listener while its route remains configured. After verifying ownership,
+use `tailscale serve drain svc:webui-hermes` and
+`tailscale serve clear svc:webui-hermes` for the dedicated Service only.
+The checkout, secrets, shared Agent home, Gateway and Desktop endpoint remain.
+Inspect conflicting routes before changing them. Do not reset unrelated routes
 or expose a wildcard listener.
 
 ## Scheduled jobs
@@ -134,28 +153,29 @@ retention policy governs future rotation.
 
 ## Desktop HTTPS
 
-For a Tailscale Desktop connection, set
-`piserv_hermes_agent_dashboard_public_url` in the ignored Agent vars file
-to the exact HTTPS node origin including `:8443`. Enable managed basic
-authentication and run the Agent playbook first. Keep the listener on
-`127.0.0.1`. Verify `/api/health` through the HTTPS URL reports
-`auth_required: true` and that an anonymous `/api/config` request returns
-401. A successful loopback probe alone can miss a rejected external Host.
+For Tailscale Desktop, configure the exact Service origin
+`https://hermes.<tailnet-dns-suffix>` and the configured basic authentication.
+Keep the listener on `127.0.0.1:9119`. Verify `/api/health` through the
+Service URL reports `auth_required: true`, an anonymous `/api/config` returns
+401, and an authenticated client can obtain a WebSocket ticket. A loopback
+probe alone can miss a rejected external Host.
 
-Both Desktop playbooks are optional. The Tailnet route requires an
-authenticated upstream and a free or matching node route on port 8443.
-
-```sh
-ansible-playbook ansible/playbooks/hermes-desktop-tailnet.yml --limit piserv01 \
-  -e "ansible_host=$PISERV_HOST"
-```
-
-Pass `-e '{"piserv_hermes_desktop_tailnet_enabled":false}'` to withdraw that
-route alone. Keep Hermex on port 443.
+The full install leaves Tailnet routes unchanged by default. Set
+`piserv_hermes_tailnet_services_enabled: true` to reconcile both Services.
+LAN HTTPS runs when `piserv_hermes_desktop_hostname` is set. Without that
+hostname, the play leaves the existing Caddy configuration unchanged.
+The legacy `hermes-desktop-tailnet.yml` playbook is outside the full
+install. It leaves the existing node-level port 8443 URL untouched unless
+`piserv_hermes_desktop_tailnet_enabled` is explicitly supplied. Set it to
+true to retain or publish that URL, or false to withdraw it. Changes require
+`piserv_hermes_tailscale_exclusive_administration: true` and the same
+exclusive administration window used for Service changes. Use the dedicated
+Service playbook for the current Desktop endpoint.
 
 For the LAN endpoint, arrange one private DNS name resolving to a local
-address. In the ignored `ansible/vars/hermes-agent.yml`, set
-`piserv_hermes_desktop_hostname` to that bare DNS name and run
+address. The Desktop hostname is configured in `ansible/group_vars/piserv.yml`.
+If the ignored `ansible/vars/hermes-agent.yml` overrides it, keep that value
+consistent. Run
 `ansible-playbook ansible/playbooks/hermes-agent.yml --limit piserv01`
 before publishing the LAN endpoint. Use that same name below. The Agent
 role runs `hermes-agent-dashboard-lan.service` on `127.0.0.1:9120` with
@@ -279,3 +299,91 @@ files from the repository root so local credentials stay outside the fixture.
   '
 )
 ```
+
+## Tailscale Service routes
+
+The project playbook `ansible/playbooks/hermes-tailscale-services.yml` reconciles
+`svc:hermes` to `127.0.0.1:9119` and `svc:webui-hermes` to `127.0.0.1:8787`.
+The suffix is derived from the connected node. An optional
+`piserv_hermes_tailnet_suffix` in the ignored
+`ansible/vars/hermes-tailnet.local.yml` or an explicit extra-vars file pins the expected
+suffix. Copy `ansible/vars/hermes-tailnet.yml.example` to that ignored file.
+A mismatch fails before publication. Replace `<tailnet-dns-suffix>`
+in the examples with the verified suffix.
+
+Before Service publication, provide
+`piserv_hermes_desktop_auth_user`, `piserv_hermes_desktop_auth_password`
+and `piserv_hermes_webui_auth_password` in a private Ansible Vault file or
+another private variable source. The playbook tests a successful Desktop Basic
+authentication request and a WebUI login, session listing and logout. It
+also verifies process identity, loopback listeners and anonymous rejection.
+It does not create or rotate user-managed credentials.
+
+For a full install, pass the private variables with an extra-vars file so
+that the Agent, Tailnet and LAN plays share the same values. Include the
+Desktop hostname and optional WebUI LAN hostname in that file when LAN
+publication is wanted. Enable Tailnet publication only after preparing the
+credentials and exclusive administration window described below. An omitted
+hostname or disabled Tailnet publication leaves existing routes unchanged.
+
+Route changes require a bounded exclusive administration window. Set
+`piserv_hermes_tailscale_exclusive_administration: true` only while all other
+Serve and Tailscale preference writers are stopped. The local lock serializes
+this playbook, and ETags guard Serve writes. Tailscale stores Service
+advertisements in separate preferences without a conditional update. The
+playbook never modifies those preferences. It reports missing advertisements,
+which the operator must add after inspecting the exact Service configuration
+and while maintaining the same exclusive window. Rerun the playbook after
+advertising. External writers can still race the checks if the exclusive window
+is not respected.
+
+The Tailscale administrator must approve PiServ as a host for each Service.
+Advertisement alone does not establish approval or client reachability.
+
+Legacy node-level routes are retained by default. To retire the exact old
+node routes on ports 8443 and 443 after both Services are published, explicitly
+set `piserv_hermes_migrate_legacy_node_routes: true` for one run. The migration
+refuses conflicting handlers or public Funnel access. Verify client access
+and administrator approval before requesting migration. A check-mode run
+reports pending changes and defers upstream checks for inactive services.
+Check mode verifies anonymous access but does not perform authenticated login.
+Fresh hosts also defer Service checks until Tailscale is installed.
+
+## LAN DNS prerequisites
+
+Create DNS records in the DNS system used by your LAN for the Desktop and
+WebUI hostnames. Each must resolve to the PiServ LAN address. CNAME records
+may point to an existing PiServ hostname, or A records may point directly to
+its address. DNS configuration is managed separately from PiServ.
+
+Set the Desktop and WebUI LAN hostnames in the project configuration.
+Before deploying, verify both names resolve
+to the same intended private address and that the WebUI upstream requires
+authentication. The WebUI HTTPS certificate is generated separately from the
+Desktop certificate. Clients must trust the WebUI certificate before using the
+LAN URL.
+
+## Retiring WebUI
+
+Withdraw the WebUI Service and any legacy Tailnet route before stopping the
+listener. Disable the LAN WebUI route by running
+`hermes-desktop-https.yml` with the same Desktop and WebUI hostnames and
+`piserv_hermes_webui_lan_enabled: false`. Keep the Desktop hostname set so
+the play can identify the dedicated Caddy configuration. Confirm withdrawal
+before running the WebUI play with its state set to absent or its service
+stopped. The retirement guard checks both the persisted and active Caddy
+configuration and refuses an unverifiable state. It requires the packaged
+Caddy unit with the supported Caddyfile command and no unit drop-ins. Disable
+or mask the alternate Caddy service before retiring WebUI. During retirement,
+stop other Caddy service, process, configuration and admin API changes until
+the WebUI listener has stopped. The guard checks identifiable Caddy processes
+with TCP listeners or unconnected UDP sockets across their network namespaces
+and authenticates ownership of the managed admin socket. The check identifies
+Caddy by its process or executable name. Non-loopback TCP and UDP port 443
+sockets must belong to managed Caddy or to the authenticated Tailscale service
+on an address assigned to an up `tailscale0` interface. Wildcard listeners
+are treated as LAN listeners. Other ports and loopback-only sockets are not
+classified as LAN HTTPS.
+The Tailnet check
+examines Services, foreground routes and TCP forwarding, and rejects
+unrecognized upstream targets.
