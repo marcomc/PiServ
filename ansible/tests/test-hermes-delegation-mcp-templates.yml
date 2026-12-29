@@ -152,6 +152,8 @@
           destination: delegation-config.yaml
         - source: ../playbooks/templates/hermes-delegation-broker-supervisor.py.j2
           destination: broker-supervisor.py
+        - source: ../playbooks/templates/hermes-delegation-provider.py.j2
+          destination: provider.py
 
     - name: Render a Home Assistant-disabled delegation policy
       ansible.builtin.template:
@@ -259,9 +261,9 @@
         that:
           - >-
             hermes_delegation_mcp_rendered_provider_environments.results[0].content ==
-            'T1BFTkFJX0FQSV9LRVk9Zml4dHVyZS1wcm92aWRlci1rZXkK'
+            hermes_delegation_mcp_rendered_provider_environments.results[1].content
           - >-
-            hermes_delegation_mcp_rendered_provider_environments.results[1].content == ''
+            'OPENAI_API_KEY' not in (hermes_delegation_mcp_rendered_provider_environments.results[1].content | b64decode)
 
     - name: Create a directory targeted by an unsafe delegation profile link
       ansible.builtin.file:
@@ -347,6 +349,14 @@
       loop:
         - wrapper.sh
         - wrapper-no-ha.sh
+      changed_when: false
+
+    - name: Exercise the rendered inference broker and relay
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/../../scripts/tests/test-hermes-delegation-provider.py"
+          - "{{ hermes_delegation_mcp_template_test_directory.path }}/provider.py"
       changed_when: false
 
     - name: Compile the rendered broker supervisor
@@ -485,19 +495,19 @@
             '--property=LimitAS=1073741824'
             in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - >-
-            '--property=InaccessiblePaths=/var/lib/hermes-agent/home-assistant-mcp.env'
+            '--property=TemporaryFileSystem=/var/lib/hermes-agent:ro,mode=0755'
             in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - >-
-            '--property=InaccessiblePaths=-/etc/unifi-network-mcp'
+            'InaccessiblePaths=-/etc/unifi-network-mcp -/run/dbus -/run/user -/run/systemd/private'
             in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - >-
-            '--property=InaccessiblePaths=-/etc/unifi-network-mcp'
+            'InaccessiblePaths=-/etc/unifi-network-mcp -/run/dbus -/run/user -/run/systemd/private'
             in (hermes_delegation_mcp_rendered_templates.results[8].content | b64decode)
           - >-
             'EnvironmentFile=/var/lib/hermes-agent/home-assistant-mcp.env'
             not in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - >-
-            'UnsetEnvironment=HASS_MCP_TOKEN'
+            'UnsetEnvironment=OPENAI_API_KEY OPENAI_BASE_URL OPENAI_ORG_ID CODEX_API_KEY HASS_MCP_TOKEN'
             in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - >-
             '--setenv=HERMES_HOME=/var/lib/hermes-agent/profiles/delegation'
@@ -567,6 +577,12 @@
           - >-
             'HERMES_DELEGATION_CONTROL_SOCKET' in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - hermes_delegation_mcp_no_ha_config.mcp_servers == {}
+          - hermes_delegation_mcp_config.fallback_providers == []
+          - hermes_delegation_mcp_config.model_aliases == {}
+          - >-
+            '--property=PrivatePIDs=yes' in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
+          - >-
+            '--property=PrivateNetwork=yes' in (hermes_delegation_mcp_rendered_templates.results[8].content | b64decode)
           - >-
             'InaccessiblePaths=/var/lib/hermes-agent/home-assistant-mcp.env'
             not in (hermes_delegation_mcp_rendered_templates.results[8].content | b64decode)

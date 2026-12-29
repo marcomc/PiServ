@@ -44,7 +44,7 @@ class ProtocolTests(unittest.TestCase):
                 "@contextlib.contextmanager\n"
                 "def broker():\n"
                 " with open(os.environ['FIXTURE_ROOT'] + '/events', 'a') as f: f.write('start\\n')\n"
-                " try: yield None\n"
+                " try: yield None, 'http://127.0.0.1:4189/v1'\n"
                 " finally:\n"
                 "  with open(os.environ['FIXTURE_ROOT'] + '/events', 'a') as f: f.write('stop\\n')\n"
                 "adapter._broker_turn = broker\n"

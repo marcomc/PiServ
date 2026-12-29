@@ -86,6 +86,7 @@ class TeardownTests(unittest.TestCase):
             managed_config: (0o640, b"# Managed by Ansible. Hermes delegation configuration"),
             managed_environment: (0o640, b""),
         }
+        self.paths["HA_ARTIFACTS"] = {root / "ha.py": (0o755, b"managed HA")}
         self.paths["LEGACY_ARTIFACTS"] = {}
         self.addCleanup(patch.stopall)
         patch.multiple(module, **self.paths).start()
@@ -120,6 +121,17 @@ class TeardownTests(unittest.TestCase):
             self.assertFalse(path.exists())
         self.assertFalse(module.MANAGED_DIR.exists())
         self.assertEqual((module.DELEGATION_HOME / "retained-state").read_text(), "fixture")
+
+    def test_optional_ha_artifacts_require_ownership_and_marker(self):
+        path = next(iter(module.HA_ARTIFACTS))
+        path.write_text("unrelated")
+        path.chmod(0o755)
+        with self.assertRaisesRegex(RuntimeError, "unexpected managed file"):
+            module.main()
+        self.assertTrue(path.exists())
+        path.write_text("managed HA")
+        self.test_execute_removes_only_authenticated_fixture()
+        self.assertFalse(path.exists())
 
     def test_failed_deny_validation_preserves_artifacts(self):
         with patch("sys.argv", [str(SCRIPT), "--execute"]), self.assertRaisesRegex(RuntimeError, "deny is not effective"):

@@ -42,6 +42,11 @@ class SupervisorTests(unittest.TestCase):
                 return 0
 
         def start(_command, **kwargs):
+            if "--property=PrivatePIDs=yes" in _command:
+                self.assertEqual(_command[-1], "50")
+                launcher = Launcher(_command[-2])
+                launcher.path.chmod(0o600)
+                return launcher
             env = kwargs["env"]
             sockets[env["HERMES_DELEGATION_BROKER_UNIT"]] = Launcher(
                 env["HERMES_DELEGATION_BROKER_SOCKET"]
@@ -57,7 +62,7 @@ class SupervisorTests(unittest.TestCase):
                 stdout="LoadState=loaded\nActiveState=inactive\nMainPID=0\nControlPID=0\nControlGroup=\n"
             )
 
-        with patch.object(module.pwd, "getpwnam", return_value=types.SimpleNamespace(pw_gid=os.getgid())), \
+        with patch.object(module.pwd, "getpwnam", return_value=types.SimpleNamespace(pw_gid=os.getgid(), pw_uid=os.getuid())), \
              patch.object(module.subprocess, "Popen", side_effect=start), \
              patch.object(module.subprocess, "run", side_effect=systemctl):
             paths = []
@@ -77,7 +82,7 @@ class SupervisorTests(unittest.TestCase):
                     worker.join(timeout=5)
                     self.assertFalse(worker.is_alive())
             self.assertNotEqual(*paths)
-            self.assertEqual(len(stopped), 2)
+            self.assertEqual(len(stopped), 4)
 
     def test_failed_stop_never_acknowledges(self):
         directory = pathlib.Path(__import__("tempfile").mkdtemp(dir="/run"))

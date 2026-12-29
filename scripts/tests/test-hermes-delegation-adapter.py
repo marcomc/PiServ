@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -134,6 +135,8 @@ class AdapterTests(unittest.TestCase):
                     raise SystemExit(0)
                 print(json.dumps({
                     "arguments": sys.argv[1:],
+                    "provider_key": os.environ.get("OPENAI_API_KEY"),
+                    "provider_url": os.environ.get("OPENAI_BASE_URL"),
                     "gateway_url": os.environ.get("HERMES_TUI_GATEWAY_URL"),
                     "hermes_home": os.environ.get("HERMES_HOME"),
                     "managed_dir": os.environ.get("HERMES_MANAGED_DIR"),
@@ -152,7 +155,7 @@ class AdapterTests(unittest.TestCase):
             path.write_bytes(content)
             path.chmod(0o600)
         cls.adapter.DELEGATION_MANAGED_DIR = str(temporary_path / "managed")
-        cls.adapter._broker_turn = lambda: contextlib.nullcontext(None)
+        cls.adapter._broker_turn = lambda: contextlib.nullcontext((None, "http://127.0.0.1:4189/v1"))
         cls.adapter.HERMES_COMMAND = (str(cls.fake_hermes),)
         cls.adapter.MAX_PROMPT_BYTES = 4096
         cls.adapter.MAX_OUTPUT_BYTES = 1024
@@ -196,6 +199,8 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(
             invocation["managed_dir"], self.adapter.DELEGATION_MANAGED_DIR
         )
+        self.assertEqual(invocation["provider_key"], "delegated-local")
+        self.assertEqual(invocation["provider_url"], "http://127.0.0.1:4189/v1")
         self.assertIsNone(invocation["gateway_url"])
         self.assertFalse(self.side_effect_path.exists())
 
@@ -245,7 +250,7 @@ class AdapterTests(unittest.TestCase):
         @contextlib.contextmanager
         def broker_turn():
             try:
-                yield None
+                yield None, "http://127.0.0.1:4189/v1"
             finally:
                 cleaned.set()
 
@@ -262,7 +267,7 @@ class AdapterTests(unittest.TestCase):
             )
         finally:
             timer.cancel()
-            self.adapter._broker_turn = lambda: contextlib.nullcontext(None)
+            self.adapter._broker_turn = lambda: contextlib.nullcontext((None, "http://127.0.0.1:4189/v1"))
 
     def test_output_limit_terminates_the_process_group(self) -> None:
         with self.assertRaisesRegex(ToolError, "output limit"):
@@ -329,6 +334,38 @@ class AdapterTests(unittest.TestCase):
                     self.adapter._run_hermes("busy")
             finally:
                 path.unlink()
+
+    def test_only_ephemeral_relay_metadata_is_discarded(self):
+        path = self.delegation_home / "auth.json"
+        row = {
+            "id": "abc123", "priority": 0, "request_count": 5,
+            "source": "env:OPENAI_API_KEY", "auth_type": "api_key", "label": "OPENAI_API_KEY",
+            "base_url": "http://127.0.0.1:38001/v1", "last_error_message": None,
+            "secret_fingerprint": "sha256:" + hashlib.sha256(b"delegated-local").hexdigest()[:16],
+        }
+
+        def save(item):
+            path.write_text(json.dumps({
+                "version": 1, "updated_at": "2026-12-29T17:04:51.785309+00:00", "providers": {},
+                "credential_pool": {"openai-api": [item]},
+            }))
+            path.chmod(0o600)
+        try:
+            save(row)
+            with self.adapter._delegation_home_turn():
+                self.assertFalse(path.exists())
+                save(row)
+            self.assertFalse(path.exists())
+            for override in ({"api_key": "unexpected"}, {"base_url": "https://example.org"},
+                             {"secret_fingerprint": "different"}, {"source": "other"},
+                             {"last_error_message": "unexpected"}, {"id": "unknown"}, {"priority": False}):
+                save({**row, **override})
+                original = path.read_bytes()
+                with self.assertRaisesRegex(ToolError, "unmanaged settings"), self.adapter._delegation_home_turn():
+                    self.fail("unexpected cache accepted")
+                self.assertEqual(path.read_bytes(), original)
+        finally:
+            path.unlink(missing_ok=True)
 
     def test_profile_controls_must_match(self) -> None:
         path = self.delegation_home / "config.yaml"

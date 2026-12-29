@@ -977,8 +977,8 @@ require_text 'subprocess.Popen(' "${delegation_adapter_template}"
 require_text 'start_new_session=True' "${delegation_adapter_template}"
 require_text 'DELEGATION_HOME =' "${delegation_adapter_template}"
 require_text 'DELEGATION_MANAGED_DIR =' "${delegation_adapter_template}"
-require_text '".env", "auth.json"' \
-  "${delegation_adapter_template}"
+require_text 'os.path.join(DELEGATION_HOME, ".env")' "${delegation_adapter_template}"
+require_text '_discard_relay_cache()' "${delegation_adapter_template}"
 require_text 'PROFILE_CONTROL_FILES =' "${delegation_adapter_template}"
 require_text '"config.yaml"' "${delegation_adapter_template}"
 require_text 'profile.yaml' "${delegation_adapter_template}"
@@ -1006,25 +1006,20 @@ if rg --fixed-strings --quiet -- 'shell=True' "${delegation_adapter_template}"; 
   printf 'Hermes delegation must never interpolate prompts through a shell.\n' >&2
   exit 1
 fi
-require_text 'exec /usr/bin/systemd-run --quiet --wait --pipe --collect --service-type=exec' \
+delegation_sandbox="${repository_root}/ansible/playbooks/templates/hermes-delegation-sandbox.json.j2"
+require_text '/usr/bin/systemd-run --quiet --wait --pipe --collect --service-type=exec' \
   "${delegation_wrapper_template}"
-require_text '--property=NoNewPrivileges=true' "${delegation_wrapper_template}"
-require_text '--property=ProtectSystem=strict' "${delegation_wrapper_template}"
-require_text 'BindReadOnlyPaths=' "${delegation_wrapper_template}"
-require_text 'piserv_hermes_delegation_mcp_managed_dir' \
-  "${delegation_wrapper_template}"
-require_text 'piserv_hermes_delegation_mcp_home' \
-  "${delegation_wrapper_template}"
-require_text 'UnsetEnvironment=HERMES_TUI_GATEWAY_URL' \
-  "${delegation_wrapper_template}"
-require_text 'MemoryMax={{ piserv_hermes_delegation_mcp_memory_max_bytes }}' \
-  "${delegation_wrapper_template}"
-require_text 'LimitAS={{ piserv_hermes_delegation_mcp_limit_as_bytes }}' \
-  "${delegation_wrapper_template}"
-require_text 'InaccessiblePaths={{ hermes_agent_home_assistant_mcp_token_env_file | quote }}' \
-  "${delegation_wrapper_template}"
-require_text 'UnsetEnvironment={{ hermes_agent_home_assistant_mcp_token_env_var }}' \
-  "${delegation_wrapper_template}"
+require_text 'hermes-delegation-sandbox.json.j2' "${delegation_wrapper_template}"
+require_text 'hermes-delegation-sandbox.json.j2' "${delegation_adapter_task_file}"
+for directive in NoNewPrivileges=true ProtectSystem=strict BindReadOnlyPaths= \
+  UnsetEnvironment=HERMES_TUI_GATEWAY_URL TemporaryFileSystem= PrivatePIDs=yes \
+  PrivateNetwork=yes HASS_MCP_TOKEN OPENAI_API_KEY; do
+  require_text "${directive}" "${delegation_sandbox}"
+done
+require_text 'piserv_hermes_delegation_mcp_managed_dir' "${delegation_wrapper_template}"
+require_text 'piserv_hermes_delegation_mcp_home' "${delegation_wrapper_template}"
+require_text 'MemoryMax={{ piserv_hermes_delegation_mcp_memory_max_bytes }}' "${delegation_wrapper_template}"
+require_text 'LimitAS={{ piserv_hermes_delegation_mcp_limit_as_bytes }}' "${delegation_wrapper_template}"
 if rg --fixed-strings --quiet \
   'EnvironmentFile={{ hermes_agent_home_assistant_mcp_token_env_file | quote }}' \
   "${delegation_wrapper_template}"; then
@@ -1039,7 +1034,7 @@ fi
 require_text "'memory': {'write_approval': false}" "${delegation_config_template}"
 require_text "'skills': {'write_approval': false}" "${delegation_config_template}"
 require_text "['env', 'headers', 'url']" "${delegation_config_template}"
-require_text "['dashboard', 'mcp_servers']" "${delegation_config_template}"
+require_text "['dashboard', 'mcp_servers', 'fallback_providers', 'model_aliases']" "${delegation_config_template}"
 require_text "'HERMES_DELEGATION_BROKER_SOCKET':" \
   "${delegation_config_template}"
 require_text "difference(piserv_hermes_delegation_mcp_native_toolsets) | sort" \

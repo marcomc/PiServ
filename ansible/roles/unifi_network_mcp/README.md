@@ -32,6 +32,10 @@ Pass `unifi_network_mcp_host` as a hostname or IPv4 address without a scheme,
 `unifi_network_mcp_runtime_user` and `unifi_network_mcp_credential_group`.
 The default site is `default`. Set `unifi_network_mcp_version` to an exact
 release or leave it at `latest`. The minimum supported release is 0.64.1.
+The default trusts the upstream publisher and release channel to supply
+code for privileged installation. Pin a reviewed version to prevent automatic
+upgrades.
+
 The launcher is `/usr/local/bin/unifi-network-mcp` and uses stdio.
 
 TLS verification is enabled by default. For a self signed console certificate,

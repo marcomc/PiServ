@@ -35,6 +35,8 @@
       available_native_toolsets |
       difference(piserv_hermes_delegation_mcp_native_toolsets) | sort
   },
+  'fallback_providers': [],
+  'model_aliases': {},
   'memory': {'write_approval': false},
   'skills': {'write_approval': false},
   'platform_toolsets': {
@@ -44,7 +46,7 @@
   'mcp_servers': delegation_brokered_mcp_servers
 } %}
 {% set delegation_base_config = piserv_hermes_delegation_mcp_base_config |
-  dict2items | rejectattr('key', 'in', ['dashboard', 'mcp_servers']) |
+  dict2items | rejectattr('key', 'in', ['dashboard', 'mcp_servers', 'fallback_providers', 'model_aliases']) |
   items2dict %}
 {% set delegation_config = delegation_base_config |
   combine(delegation_overrides, recursive=true) %}

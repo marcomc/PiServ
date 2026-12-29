@@ -170,7 +170,13 @@ tools. Before enabling it on a
 multi-user host, establish a local access restriction compatible with the
 existing clients.
 
-The default resolves the latest stable release on every deployment. Codex
+The default resolves the latest stable release on every deployment.
+PiServ accepts the upstream publisher risk of privileged installation for
+Hermes and UniFi MCP. A digest obtained with a release checks consistency
+but cannot independently authenticate a compromised publisher. Use reviewed
+pins to avoid automatic upgrades.
+
+Codex
 and the optional llama.cpp runtime also resolve their releases and verify
 the published archive digest. A missing compatible artifact stops the
 deployment. To pin,

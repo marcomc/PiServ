@@ -12,10 +12,6 @@
       destination: "{{ piserv_hermes_delegation_mcp_broker_path }}"
       mode: "0755"
     - source: >-
-        {{ playbook_dir }}/templates/hermes-delegation-broker-supervisor.py.j2
-      destination: "{{ piserv_hermes_delegation_mcp_broker_path | regex_replace('\\.py$', '-supervisor.py') }}"
-      mode: "0755"
-    - source: >-
         {{ playbook_dir }}/templates/hermes-delegation-home-assistant-mcp-broker-client.py.j2
       destination: "{{ piserv_hermes_delegation_mcp_broker_client_path }}"
       mode: "0755"
@@ -79,7 +75,6 @@
     path: "{{ item }}"
     state: absent
   loop:
-    - "{{ piserv_hermes_delegation_mcp_broker_path | regex_replace('\\.py$', '-supervisor.py') }}"
     - "{{ piserv_hermes_delegation_mcp_broker_path }}"
     - "{{ piserv_hermes_delegation_mcp_broker_client_path }}"
     - "{{ piserv_hermes_delegation_mcp_broker_wrapper_path }}"

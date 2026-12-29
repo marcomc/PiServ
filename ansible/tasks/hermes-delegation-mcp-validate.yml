@@ -48,6 +48,7 @@
         [piserv_hermes_delegation_mcp_adapter_path,
          piserv_hermes_delegation_mcp_config_path,
          piserv_hermes_delegation_mcp_environment_path,
+         '/usr/local/libexec/hermes-agent/hermes-delegation-provider.py',
          piserv_hermes_delegation_mcp_broker_path,
          piserv_hermes_delegation_mcp_broker_client_path,
          (piserv_hermes_delegation_mcp_broker_path | regex_replace('\.py$', '-supervisor.py')),
@@ -62,7 +63,7 @@
          piserv_hermes_delegation_mcp_ssh_wrapper_path,
          piserv_hermes_delegation_mcp_ssh_sudoers_path,
          piserv_hermes_delegation_mcp_ssh_sshd_config_path,
-         piserv_hermes_delegation_mcp_ssh_state_path] | unique | length == 18
+         piserv_hermes_delegation_mcp_ssh_state_path] | unique | length == 19
       - piserv_hermes_delegation_mcp_timeout_seconds is integer
       - piserv_hermes_delegation_mcp_timeout_seconds >= 30
       - piserv_hermes_delegation_mcp_timeout_seconds <= 1800

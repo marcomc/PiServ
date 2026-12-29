@@ -28,17 +28,20 @@ ARTIFACTS = {
     WRAPPER: (0o755, b"# Managed by Ansible. This entry point"),
     SUDOERS: (0o440, b"# Managed by Ansible. Permit only the no-argument"),
     SSH: (0o644, b"# Managed by Ansible. Restrict this principal"),
+    ROOT / "hermes-delegation-provider.py": (0o755, b'"""Bounded OpenAI credential broker and relay for delegated Hermes."""'),
     ROOT / "hermes-delegation-mcp.py": (0o755, b"Bounded stdio MCP adapter"),
-    ROOT / "hermes-home-assistant-mcp-broker.py": (0o755, b"Proxy one stdio MCP"),
-    ROOT / "hermes-home-assistant-mcp-broker-client.py": (0o755, b"Connect one unprivileged Hermes"),
     ROOT / "hermes-home-assistant-mcp-broker-supervisor.py": (
-        0o755, b"Supervise one fixed credential broker per delegation turn"
+        0o755, b"Supervise independent credential brokers per delegation turn"
     ),
-    ROOT / "hermes-home-assistant-mcp-broker": (0o755, b"# Managed by Ansible. Called only"),
     MANAGED_DIR / "config.yaml": (
         0o640, b"# Managed by Ansible. Hermes delegation configuration"
     ),
     MANAGED_DIR / ".env": (0o640, b""),
+}
+HA_ARTIFACTS = {
+    ROOT / "hermes-home-assistant-mcp-broker.py": (0o755, b"Proxy one stdio MCP"),
+    ROOT / "hermes-home-assistant-mcp-broker-client.py": (0o755, b"Connect one unprivileged Hermes"),
+    ROOT / "hermes-home-assistant-mcp-broker": (0o755, b"# Managed by Ansible. Called only"),
 }
 LEGACY_ARTIFACTS = {
     pathlib.Path("/usr/local/lib/hermes-agent/.hermes-delegation-config.yaml"): (
@@ -116,7 +119,7 @@ def require_idle(account):
         raise RuntimeError("delegation account has active processes")
     units = run("/usr/bin/systemctl", "list-units", "--all", "--no-legend",
                 "--plain", "hermes-delegation-broker-*.service",
-                "hermes-delegation-adapter-*.service")
+                "hermes-delegation-provider-*.service", "hermes-delegation-adapter-*.service")
     if units.strip():
         raise RuntimeError("delegation broker units remain")
 
@@ -157,7 +160,11 @@ def main():
             or key.st_gid != group.gr_gid or stat.S_IMODE(key.st_mode) != 0o600
             or key.st_nlink != 1):
         raise RuntimeError("unexpected authorized keys")
-    for path, (mode, marker) in ARTIFACTS.items():
+    installed = dict(ARTIFACTS)
+    for path, spec in HA_ARTIFACTS.items():
+        if path.exists() or path.is_symlink():
+            installed[path] = spec
+    for path, (mode, marker) in installed.items():
         authenticate(path, mode, marker, grp.getgrnam("hermes-agent").gr_gid if mode == 0o640 else 0)
     hermes_group = grp.getgrnam("hermes-agent").gr_gid
     managed_info = MANAGED_DIR.lstat()
@@ -232,7 +239,7 @@ def main():
     run("/usr/sbin/userdel", USER)
     if any(g.gr_name == USER for g in grp.getgrall()):
         run("/usr/sbin/groupdel", USER)
-    for path in ARTIFACTS:
+    for path in installed:
         path.unlink()
     MANAGED_DIR.rmdir()
     for path in installed_legacy_artifacts:

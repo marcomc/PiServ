@@ -15,6 +15,8 @@
 
 ### Hermes Agent preflight and role CI
 
+- Keep automatic upstream release selection for Hermes and UniFi MCP.
+  Privileged installation trusts the upstream publishers and release channels.
 - Fetch the official messaging plugin once per immutable revision during a run,
   retry transient upstream failures and publish the inspected bytes directly.
 - Batch managed path and inode checks on the target. Check for collisions
@@ -209,17 +211,18 @@
   stateless MCP callbacks. A delegation-only config bypasses non-interactive
   approval staging without changing dashboard or conversations policy.
 - Run delegated turns through a separate persistent Hermes named profile and
-  gateway, with root-managed config and provider credentials, one shared root
-  OAuth authority, cross-process turn serialization, per-turn gateway cleanup,
-  and a separate inference audit.
+  gateway with a root-managed policy, serialized turns, per-turn gateway
+  cleanup and a separate inference audit.
+- Preserve delegated shell and file tools in a private process, filesystem
+  and network environment. Broker GPT-6 Luna inference outside that environment
+  without exposing the API key or the ordinary profile's OAuth store.
 - Keep the infrastructure-only profile out of the ordinary host gateway and
   integrated WebUI picker with exact native standalone and visibility controls.
 - Launch the delegated turn through the role-resolved Python environment and
   `hermes_cli.main`, avoiding profile-dependent package-manager discovery.
 - Kept the existing `hermes-piserv` messaging bridge bound to the installed
   `hermes mcp-serve` plugin command; delegation uses a separate client entry
-  without adding a network listener, shell access, general sudo, or credential
-  output.
+  without granting SSH shell access or general sudo.
 - Isolated the Home Assistant token in a root-supervised, fixed-target broker
   for each delegation turn. Cancellation waits for broker cleanup, and the
   sandbox retains `NoNewPrivileges`, `MemoryMax`, and `LimitAS`.

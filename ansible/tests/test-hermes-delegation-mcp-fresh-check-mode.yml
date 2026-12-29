@@ -77,6 +77,7 @@
           - >-
             piserv_hermes_delegation_mcp_deferred_artifacts | sort ==
             [
+              '/usr/local/libexec/hermes-agent/hermes-delegation-provider.py',
               piserv_hermes_delegation_mcp_adapter_path,
               piserv_hermes_delegation_mcp_broker_path,
               (piserv_hermes_delegation_mcp_broker_path | regex_replace('\.py$', '-supervisor.py')),
@@ -124,6 +125,7 @@
           - >-
             piserv_hermes_delegation_mcp_deferred_artifacts | sort ==
             [
+              '/usr/local/libexec/hermes-agent/hermes-delegation-provider.py',
               piserv_hermes_delegation_mcp_adapter_path,
               piserv_hermes_delegation_mcp_broker_path,
               (piserv_hermes_delegation_mcp_broker_path | regex_replace('\.py$', '-supervisor.py')),

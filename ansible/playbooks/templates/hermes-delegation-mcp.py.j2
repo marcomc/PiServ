@@ -5,8 +5,11 @@ from __future__ import annotations
 import contextlib
 import errno
 import fcntl
+import hashlib
 import json
 import os
+import re
+import select
 import socket
 import stat
 import subprocess
@@ -22,8 +25,8 @@ HERMES_COMMAND = (sys.executable, "-B", "-m", "hermes_cli.main")
 DELEGATION_HOME = {{ piserv_hermes_delegation_mcp_home | to_json }}
 DELEGATION_MANAGED_DIR = {{ piserv_hermes_delegation_mcp_managed_dir | to_json }}
 PROFILE_CONTROL_FILES = {
-    "config.yaml": {{ lookup('ansible.builtin.file', playbook_dir ~ '/../playbooks/files/hermes-delegation-profile-config.yaml', rstrip=false) | to_json }}.encode("utf-8"),
-    "profile.yaml": {{ lookup('ansible.builtin.file', playbook_dir ~ '/../playbooks/files/hermes-delegation-profile-metadata.yaml', rstrip=false) | to_json }}.encode("utf-8"),
+    "config.yaml": b{{ lookup('ansible.builtin.file', playbook_dir ~ '/../playbooks/files/hermes-delegation-profile-config.yaml', rstrip=false) | to_json }},
+    "profile.yaml": b{{ lookup('ansible.builtin.file', playbook_dir ~ '/../playbooks/files/hermes-delegation-profile-metadata.yaml', rstrip=false) | to_json }},
 }
 MAX_TURNS = {{ piserv_hermes_delegation_mcp_max_turns | int }}
 TIMEOUT_SECONDS = {{ piserv_hermes_delegation_mcp_timeout_seconds | int }}
@@ -147,6 +150,61 @@ def _require_profile_control(managed_name: str, expected_content: bytes) -> None
         raise ToolError("Hermes delegation profile controls are unavailable")
 
 
+RELAY_KEY = "delegated-local"
+
+
+def _discard_relay_cache():
+    """Under the turn lock, discard only Hermes's metadata for our expired relay."""
+    path = os.path.join(DELEGATION_HOME, "auth.json")
+    error = "Hermes delegation profile contains unmanaged settings"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise ToolError(error) from exc
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600
+                or info.st_size > 4096):
+            raise ToolError(error)
+        try:
+            def unique_fields(pairs):
+                result = dict(pairs)
+                if len(result) != len(pairs):
+                    raise ToolError(error)
+                return result
+
+            data = json.loads(source.read(4097), object_pairs_hook=unique_fields)
+            row, = data["credential_pool"]["openai-api"]
+            if not isinstance(row, dict):
+                raise ToolError(error)
+            fingerprint = "sha256:" + hashlib.sha256(RELAY_KEY.encode()).hexdigest()[:16]
+            if not (
+                data.keys() == {"version", "providers", "updated_at", "credential_pool"}
+                and type(data["version"]) is int and data["version"] == 1 and data["providers"] == {}
+                and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,6})?[+]00:00",
+                                 data["updated_at"])
+                and re.fullmatch(r"[0-9a-f]{6}", row["id"])
+                and type(row["priority"]) is int and row["priority"] == 0
+                and type(row["request_count"]) is int and row["request_count"] >= 0
+                and all(v is None for k, v in row.items() if k.startswith("last_"))
+                and data["credential_pool"].keys() == {"openai-api"}
+                and row["source"] == "env:OPENAI_API_KEY" and row["auth_type"] == "api_key"
+                and row["secret_fingerprint"] == fingerprint and row["label"] == "OPENAI_API_KEY"
+                and re.fullmatch(r"http://127[.]0[.]0[.]1:[0-9]{1,5}/v1", row["base_url"])
+                and row.keys() <= {"id", "label", "auth_type", "priority", "source", "last_status",
+                                   "last_status_at", "last_error_code", "last_error_reason", "last_error_message",
+                                   "last_error_reset_at", "base_url", "request_count", "secret_fingerprint"}
+                and os.path.samestat(info, os.lstat(path))
+            ):
+                raise ToolError(error)
+        except (ValueError, KeyError, TypeError, RecursionError) as exc:
+            raise ToolError(error) from exc
+        os.unlink(path)
+
+
 @contextlib.contextmanager
 def _delegation_home_turn():
     """Own the dedicated Hermes gateway home for exactly one turn."""
@@ -160,7 +218,7 @@ def _delegation_home_turn():
     home_info = os.lstat(DELEGATION_HOME)
     if (
         not stat.S_ISDIR(profile_root_info.st_mode)
-        or profile_root_info.st_uid != os.geteuid()
+        or profile_root_info.st_uid not in (0, os.geteuid())
         or stat.S_IMODE(profile_root_info.st_mode) & 0o700 != 0o700
         or stat.S_IMODE(profile_root_info.st_mode) & 0o022
         or not stat.S_ISDIR(home_info.st_mode)
@@ -170,12 +228,6 @@ def _delegation_home_turn():
         raise ToolError("Hermes delegation home is unavailable")
     for managed_name, expected_content in PROFILE_CONTROL_FILES.items():
         _require_profile_control(managed_name, expected_content)
-    for unmanaged_name in (".env", "auth.json"):
-        try:
-            os.lstat(os.path.join(DELEGATION_HOME, unmanaged_name))
-        except FileNotFoundError:
-            continue
-        raise ToolError("Hermes delegation profile contains unmanaged settings")
     gateway_lock = os.path.join(DELEGATION_HOME, "gateway.lock")
     try:
         gateway_info = os.lstat(gateway_lock)
@@ -212,15 +264,43 @@ def _delegation_home_turn():
                     "Hermes delegation is already processing another task"
                 ) from error
             raise ToolError("Hermes delegation lock is unavailable") from error
-        yield
+        if os.path.lexists(os.path.join(DELEGATION_HOME, ".env")):
+            raise ToolError("Hermes delegation profile contains unmanaged settings")
+        _discard_relay_cache()
+        try:
+            yield
+        finally:
+            _discard_relay_cache()
     finally:
         os.close(lock_fd)
 
 
 @contextlib.contextmanager
+def _provider_relay(path):
+    """Bridge the private loopback HTTP client to the per-turn UNIX socket."""
+    with subprocess.Popen(
+        ["/usr/bin/python3", "-I", "-B", "/usr/local/libexec/hermes-agent/hermes-delegation-provider.py",
+         "relay", path],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    ) as relay:
+        try:
+            if not select.select([relay.stdout], [], [], 12)[0]:
+                raise ToolError("Provider relay startup timed out")
+            port = int(relay.stdout.readline(8))
+            if not 1024 <= port <= 65535:
+                raise ToolError("Provider relay is unavailable")
+            yield f"http://127.0.0.1:{port}/v1"
+        finally:
+            relay.terminate()
+            try:
+                relay.wait(timeout=TERMINATE_GRACE_SECONDS)
+            except subprocess.TimeoutExpired:
+                relay.kill()
+
+
+@contextlib.contextmanager
 def _broker_turn():
     """Acquire a broker for this turn and wait for its stop acknowledgement."""
-{% if piserv_hermes_agent_manage_home_assistant_mcp | bool %}
     path = os.environ.get("HERMES_DELEGATION_CONTROL_SOCKET", "")
     if not path or os.path.realpath(path) != path:
         raise ToolError("Hermes broker supervisor is unavailable")
@@ -234,18 +314,19 @@ def _broker_turn():
             control.sendall(b"start\n")
             reply = response.readline(256)
             try:
-                broker_socket = json.loads(reply)["socket"]
+                endpoints = json.loads(reply)
+                broker_socket = endpoints["socket"]
+                provider_socket = endpoints["provider"]
             except (ValueError, KeyError, TypeError) as error:
                 raise ToolError("Hermes broker could not start") from error
             try:
-                yield broker_socket
+                with _provider_relay(provider_socket) as base_url:
+                    yield broker_socket, base_url
             finally:
                 control.sendall(b"stop\n")
                 if response.readline(256) != b"ok\n":
                     raise ToolError("Hermes broker cleanup was not confirmed")
-{% else %}
-    yield None
-{% endif %}
+
 
 
 def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
@@ -257,7 +338,7 @@ def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
     try:
         with (
             _delegation_home_turn(),
-            _broker_turn() as broker_socket,
+            _broker_turn() as (broker_socket, base_url),
             tempfile.TemporaryFile() as stdout_file,
             tempfile.TemporaryFile() as stderr_file,
             tempfile.TemporaryFile() as completion,
@@ -269,6 +350,8 @@ def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
             child_env.pop("HERMES_TUI_GATEWAY_URL", None)
             child_env["HERMES_HOME"] = DELEGATION_HOME
             child_env["HERMES_MANAGED_DIR"] = DELEGATION_MANAGED_DIR
+            child_env["OPENAI_API_KEY"] = RELAY_KEY
+            child_env["OPENAI_BASE_URL"] = base_url
             if broker_socket:
                 child_env["HERMES_DELEGATION_BROKER_SOCKET"] = broker_socket
             process = subprocess.Popen(
@@ -367,7 +450,7 @@ async def delegate_task(prompt: str) -> str:
     def run_turn() -> None:
         try:
             outcome.append(_run_hermes(prompt, cancelled))
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - re-raised on the async caller after cleanup
             outcome.append(error)
         finally:
             done.set()

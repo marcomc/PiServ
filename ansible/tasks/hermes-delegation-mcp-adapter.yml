@@ -51,6 +51,7 @@
       - "{{ piserv_hermes_delegation_mcp_managed_dir }}"
       - "{{ piserv_hermes_delegation_mcp_config_path }}"
       - "{{ piserv_hermes_delegation_mcp_environment_path }}"
+      - /usr/local/libexec/hermes-agent/hermes-delegation-provider.py
       - "{{ piserv_hermes_delegation_mcp_adapter_path }}"
       - "{{ piserv_hermes_delegation_mcp_broker_path }}"
       - "{{ piserv_hermes_delegation_mcp_broker_path | regex_replace('[.]py$', '-supervisor.py') }}"
@@ -198,35 +199,12 @@
       the delegation profile.
   when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
 
-- name: Read the managed Hermes provider environment for delegation
-  ansible.builtin.slurp:
-    src: "{{ hermes_agent_home }}/.env"
-  register: piserv_hermes_delegation_mcp_base_environment_content
-  changed_when: false
-  check_mode: false
-  no_log: true
-  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
-
-- name: Select the delegation provider credential
-  ansible.builtin.set_fact:
-    piserv_hermes_delegation_mcp_provider_environment_lines: >-
-      {{ (piserv_hermes_delegation_mcp_base_environment_content.content |
-      b64decode).splitlines() | select('match', '^OPENAI_API_KEY=') | list }}
-  no_log: true
-  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
-
-- name: Require a singular delegation provider credential
+- name: Require the supported brokered API route
   ansible.builtin.assert:
     that:
-      - >-
-        piserv_hermes_delegation_mcp_provider_environment_lines | length <= 1
-      - >-
-        piserv_hermes_delegation_mcp_base_config.model.provider != 'openai-api' or
-        piserv_hermes_delegation_mcp_provider_environment_lines | length == 1
-    fail_msg: >-
-      The delegation profile requires one managed OpenAI API credential when
-      the selected provider uses the OpenAI API.
-  no_log: true
+      - piserv_hermes_delegation_mcp_base_config.model.provider == 'openai-api'
+      - piserv_hermes_delegation_mcp_base_config.model.default == 'gpt-6-luna'
+    fail_msg: The delegation broker requires the supported OpenAI API model.
   when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
 
 - name: Inspect the isolated Hermes delegation provider environment
@@ -442,6 +420,53 @@
     - not piserv_hermes_delegation_mcp_is_fresh_check_mode
     - not piserv_hermes_delegation_mcp_parent_state.stat.exists
 
+- name: Install the provider broker and shared per-turn supervisor
+  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+  block:
+    - name: Inspect the provider broker destination
+      ansible.builtin.stat:
+        path: /usr/local/libexec/hermes-agent/hermes-delegation-provider.py
+        follow: false
+      register: delegation_provider_target
+      check_mode: false
+
+    - name: Check existing provider code ownership
+      when: delegation_provider_target.stat.exists
+      block:
+        - name: Require a canonical root-owned provider helper
+          ansible.builtin.assert:
+            that:
+              - delegation_provider_target.stat.isreg and delegation_provider_target.stat.nlink == 1
+              - delegation_provider_target.stat.uid == 0 and delegation_provider_target.stat.gid == 0
+              - delegation_provider_target.stat.mode == '0755'
+
+        - name: Read the existing provider helper
+          ansible.builtin.slurp:
+            src: /usr/local/libexec/hermes-agent/hermes-delegation-provider.py
+          register: delegation_provider_source
+          no_log: true
+
+        - name: Reject unrelated provider code
+          ansible.builtin.assert:
+            that: >-
+              (delegation_provider_source.content | b64decode).startswith('"""Bounded OpenAI credential broker')
+
+    - name: Publish the isolated credentials infrastructure
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/templates/{{ item.source }}"
+        dest: "{{ item.path }}"
+        owner: root
+        group: root
+        mode: "0755"
+        validate: >-
+          /usr/bin/python3 -I -B -c
+          "import pathlib,sys; compile(pathlib.Path(sys.argv[1]).read_bytes(),sys.argv[1],'exec')" %s
+      loop:
+        - source: hermes-delegation-provider.py.j2
+          path: /usr/local/libexec/hermes-agent/hermes-delegation-provider.py
+        - source: hermes-delegation-broker-supervisor.py.j2
+          path: "{{ piserv_hermes_delegation_mcp_broker_path | regex_replace('[.]py$', '-supervisor.py') }}"
+
 - name: Manage the isolated Home Assistant MCP credential broker
   ansible.builtin.include_tasks: hermes-delegation-mcp-home-assistant-broker.yml
   when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
@@ -525,6 +550,8 @@
 - name: Require the isolated write-capable Hermes delegation policy
   ansible.builtin.assert:
     that:
+      - piserv_hermes_delegation_mcp_config.fallback_providers == []
+      - piserv_hermes_delegation_mcp_config.model_aliases == {}
       - >-
         piserv_hermes_delegation_mcp_config.dashboard is not defined
       - >-
@@ -585,39 +612,19 @@
           '--property=User=' ~ hermes_agent_user,
           '--property=Group=' ~ hermes_agent_group,
           '--property=WorkingDirectory=' ~ hermes_agent_home ~ '/workspace',
-          '--setenv=HOME=' ~ hermes_agent_home,
+          '--setenv=HOME=' ~ piserv_hermes_delegation_mcp_home,
           '--setenv=HERMES_HOME=' ~ piserv_hermes_delegation_mcp_home,
           '--setenv=HERMES_MANAGED_DIR=' ~ piserv_hermes_delegation_mcp_managed_dir,
-          '--setenv=CODEX_HOME=' ~ hermes_agent_codex_home,
+          '--setenv=CODEX_HOME=' ~ piserv_hermes_delegation_mcp_home ~ '/codex',
           '--setenv=PYTHONUNBUFFERED=1',
           '--setenv=PYTHONWARNINGS=ignore',
           '--setenv=PATH=/usr/local/bin:/usr/bin:/bin',
           '--property=MemoryMax=' ~ piserv_hermes_delegation_mcp_memory_max_bytes,
           '--property=LimitAS=' ~ piserv_hermes_delegation_mcp_limit_as_bytes
         ] +
-        (
-          [
-            '--property=InaccessiblePaths=' ~ hermes_agent_home_assistant_mcp_token_env_file,
-            '--property=UnsetEnvironment=' ~ hermes_agent_home_assistant_mcp_token_env_var
-          ]
-          if (piserv_hermes_agent_manage_home_assistant_mcp | bool) else []
-        ) +
+        (lookup('ansible.builtin.template', playbook_dir ~ '/../playbooks/templates/hermes-delegation-sandbox.json.j2') |
+         from_json | map('regex_replace', '^', '--property=') | list) +
         [
-          '--property=NoNewPrivileges=true',
-          '--property=PrivateTmp=true',
-          '--property=ProtectSystem=strict',
-          '--property=ProtectHome=true',
-          '--property=ReadWritePaths=' ~ hermes_agent_home,
-          '--property=UnsetEnvironment=HERMES_TUI_GATEWAY_URL',
-          '--property=BindReadOnlyPaths=/etc/hermes-agent/policies/smart-home-AGENTS.md:' ~ hermes_agent_home ~ '/workspace/AGENTS.md',
-          '--property=ProtectKernelTunables=true',
-          '--property=ProtectKernelModules=true',
-          '--property=ProtectControlGroups=true',
-          '--property=RestrictSUIDSGID=true',
-          '--property=LockPersonality=true',
-          '--property=CapabilityBoundingSet=',
-          '--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6',
-          '--property=UMask=0077',
           '--',
           piserv_hermes_delegation_mcp_python_path,
           '-B',

@@ -35,10 +35,11 @@ configured Home Assistant `/api/mcp` target
 
 Delegated turns use `/var/lib/hermes-agent/profiles/delegation` for their
 gateway lock, state database, sessions, memory, skills, logs, plugins, and
-inference audit. The named-profile layout retains Hermes's supported
-root-`auth.json` fallback, so configured OAuth fallback routes share the
-ordinary profile's single rotating credential authority without copying token
-material. The ordinary Hermes gateway continues to use
+inference audit. The service mounts a private view of the agent home. It exposes
+the delegation profile for writes, the required runtime and workspace policy
+for reads, and no global OAuth store. It has private process and network
+namespaces. Shell commands run inside this boundary without direct LAN or
+internet access. The ordinary Hermes gateway continues to use
 `/var/lib/hermes-agent` and is never attached to or stopped by delegation. The
 adapter does not filter Home
 Assistant tools or add confirmations. Home Assistant's exposed entities and
@@ -55,8 +56,8 @@ configured `home-assistant-assist` MCP toolset.
 
 The wrapper sets `HERMES_MANAGED_DIR` to the root-controlled
 `/usr/local/lib/hermes-agent/delegation`. Ansible derives its `config.yaml`
-from the authenticated managed config, copies only the managed provider
-credential into its `.env`, removes the seven required native toolsets from
+from the authenticated managed config, writes a credential-free marker
+to replace the old managed `.env`, removes the seven required native toolsets from
 the global deny-list, disables memory and skill write staging, and omits
 dashboard credentials. The named profile's local `config.yaml` contains only
 Hermes's native `gateway.standalone: true` setting, while `profile.yaml` marks
@@ -64,10 +65,11 @@ the infrastructure-only profile invisible to the integrated WebUI picker;
 Hermes CLI inventory still lists the profile. Both files are exact,
 authenticated service-owned controls: Ansible creates only absent files and
 refuses unknown content. An existing service-owned shared `profiles/` parent
-keeps its non-writable mode; delegation-owned directories remain `0700`. Any
-local `.env` or `auth.json` makes the adapter fail closed because
-it could shadow the managed provider environment or shared root credential
-authority. The managed provenance plugin is
+keeps its non-writable mode; delegation-owned directories remain `0700`. The
+adapter refuses local `.env` files and unknown `auth.json` content. Under the
+turn lock it discards only the private, single-link cache for the expired
+loopback relay, identified by its dummy-key fingerprint, local address,
+provider and metadata schema. The managed provenance plugin is
 rendered from the same role templates into the delegation profile. The
 configuration replaces the Home Assistant MCP server with an unprivileged
 socket client and explicitly forwards its per-turn socket variable. The broker
@@ -79,8 +81,21 @@ launcher discovery in the isolated profile and never lets root execute through
 a service-replaceable runtime path.
 
 The root SSH wrapper starts an endpoint-local supervisor. The
-adapter requests a fresh broker for each turn through a peer-authenticated
-control socket. The broker validates the socket directory and forwards
+adapter requests a separate provider service for every turn. A loopback
+relay inside the sandbox uses a dummy key and a private Unix socket. Only the
+external service reads the OpenAI key from the ordinary agent's private
+`.env`. It accepts bounded GPT-6 Luna requests for the fixed OpenAI API
+destination. Request headers are rebuilt, redirects are rejected and errors
+are sanitized. Responses requests always disable storage. All workers share
+one per-turn request budget (`piserv_hermes_delegation_mcp_max_turns`),
+including direct socket calls by the same service identity. Delegation has
+no OAuth fallback. An authorized caller can still consume paid inference and
+use the exposed Home Assistant tools. Disabling Home Assistant leaves the
+provider broker, supervisor and delegated shell available.
+
+When Home Assistant is enabled the supervisor also starts a fresh Home
+Assistant broker through the same authenticated control socket.
+The broker validates the socket directory and forwards
 bounded JSON-RPC frames only to the configured target. It opens the canonical
 systemd credential without following links, validates its owner and mode, and
 parses one bounded assignment as data. `LoadCredential` copies the fixed
@@ -104,7 +119,7 @@ non-interactive endpoint has no approval callback. This policy exists only
 inside the transient delegation service; the dashboard and conversations MCP
 remain unchanged.
 
-The broker uses a private Unix socket and has no network listener. The SSH account is password-locked and
+The Home Assistant broker uses only a private Unix socket. The SSH account is password-locked and
 cannot obtain a shell, PTY, forwarding, arbitrary remote command, or general
 sudo access. Its wrapper reuses the hardened conversations-MCP transient
 systemd sandbox, including `ProtectSystem=strict`, `NoNewPrivileges`, private
@@ -357,6 +372,16 @@ matrix row. Record the command, observed result, and any follow-up in this
 runbook after each live acceptance.
 
 ## Recorded Acceptance
+
+On 2026-12-29, `ansible-playbook ansible/playbooks/hermes-agent.yml` deployed
+the separate provider service. The first read revealed that Hermes caches
+its dummy-key fingerprint between turns. After applying the cache handling
+under the turn lock, `scripts/test-hermes-delegation-mcp.py` confirmed
+`id -un` returned `hermes-agent` and the Home Assistant tool returned
+`Lampadina Salotto` on with brightness value 38. Direct state matched. The
+ordinary Gateway PID stayed unchanged, the tool sessions appeared only in
+the delegation profile, and the per-turn units stopped. Repeat both reads
+after provider or Hermes updates. No state-changing action was requested.
 
 On 2026-08-14, `ansible-playbook ansible/playbooks/hermes-agent.yml` completed
 with `failed=0`. The raw MCP harness completed a read-only Home Assistant
