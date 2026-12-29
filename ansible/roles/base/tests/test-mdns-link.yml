@@ -1,0 +1,55 @@
+---
+- name: Verify mDNS link preflight against synthetic snapshots
+  hosts: localhost
+  gather_facts: false
+  vars:
+    base_mdns_interface: eth0
+    base_mdns_expected_ipv4_cidrs: [192.0.2.0/24]
+    base_mdns_links:
+      - ifname: eth0
+        operstate: UP
+        flags: [UP, LOWER_UP]
+        addr_info:
+          - family: inet
+            scope: global
+            local: 192.0.2.10
+  tasks:
+    - name: Accept the operational link on the intended network
+      ansible.builtin.import_tasks: ../tasks/mdns-link-validate.yml
+
+    - name: Verify rejected link snapshots
+      ansible.builtin.include_tasks: assert-invalid-mdns-link.yml
+      loop:
+        - []
+        - - ifname: eth0
+            operstate: DOWN
+            flags: [UP]
+            addr_info: []
+        - - ifname: eth0
+            operstate: UP
+            flags: [UP, LOWER_UP]
+            addr_info:
+              - family: inet
+                scope: global
+                local: 198.51.100.10
+        - - ifname: eth0
+            operstate: UP
+            flags: [UP, LOWER_UP]
+            addr_info:
+              - family: inet6
+                scope: link
+                local: fe80::1
+      loop_control:
+        loop_var: base_test_invalid_mdns_links
+
+    - name: Verify rejected network policies
+      ansible.builtin.include_tasks: assert-invalid-mdns-link.yml
+      vars:
+        base_mdns_expected_ipv4_cidrs: "{{ base_test_invalid_mdns_cidrs }}"
+      loop:
+        - []
+        - ['0.0.0.0/0']
+        - ['192.0.2.10/24']
+        - ['not-a-network']
+      loop_control:
+        loop_var: base_test_invalid_mdns_cidrs

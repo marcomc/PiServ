@@ -27,6 +27,7 @@
     - role: base
       vars:
         base_mdns_interface: "{{ piserv_mdns_interface }}"
+        base_mdns_expected_ipv4_cidrs: "{{ piserv_mdns_expected_ipv4_cidrs }}"
         base_ssh_dropin_comment: "Managed by PiServ hardening."
         base_manage_kernel_reboot_mode: true
         base_kernel_reboot_mode: cold

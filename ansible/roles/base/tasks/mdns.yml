@@ -8,16 +8,23 @@
       - base_mdns_interface != 'lo'
     fail_msg: Specify one network interface name for mDNS.
 
-- name: Check that the selected network interface exists
+- name: Read the selected network interface and its addresses
   ansible.builtin.command:
     argv:
       - /usr/sbin/ip
-      - link
+      - -json
+      - address
       - show
       - dev
       - "{{ base_mdns_interface }}"
   changed_when: false
   check_mode: false
+  register: base_mdns_link_snapshot
+
+- name: Validate the selected mDNS link before changing Avahi
+  ansible.builtin.import_tasks: mdns-link-validate.yml
+  vars:
+    base_mdns_links: "{{ base_mdns_link_snapshot.stdout | from_json }}"
 
 - name: Install Avahi without starting it before configuration
   ansible.builtin.apt:

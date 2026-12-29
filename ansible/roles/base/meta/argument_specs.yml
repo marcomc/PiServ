@@ -14,6 +14,11 @@ argument_specs:
         type: str
         default: eth0
         description: Single network interface permitted for Avahi.
+      base_mdns_expected_ipv4_cidrs:
+        type: list
+        elements: str
+        default: []
+        description: Required IPv4 networks for the selected Avahi interface.
       base_mdns_config_path:
         type: path
         default: /etc/avahi/avahi-daemon.conf

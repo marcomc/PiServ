@@ -1,6 +1,7 @@
 ---
 base_manage_mdns: true
 base_mdns_interface: eth0
+base_mdns_expected_ipv4_cidrs: []
 base_mdns_config_path: /etc/avahi/avahi-daemon.conf
 
 base_manage_ssh: true

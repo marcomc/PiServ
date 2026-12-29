@@ -1,0 +1,19 @@
+---
+- name: Reject an invalid mDNS link snapshot
+  block:
+    - name: Validate invalid mDNS link
+      ansible.builtin.include_tasks: ../tasks/mdns-link-validate.yml
+      vars:
+        base_mdns_links: "{{ base_test_invalid_mdns_links }}"
+
+    - name: Fail if the invalid link was accepted
+      ansible.builtin.fail:
+        msg: Invalid link was accepted.
+  rescue:
+    - name: Require rejection by the link or address assertion
+      ansible.builtin.assert:
+        that:
+          - >-
+            ansible_failed_task.name in ['Validate the expected mDNS IPv4 networks',
+                                         'Require an operational mDNS link',
+                                         'Require a global IPv4 address on the intended mDNS network']

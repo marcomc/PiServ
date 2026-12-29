@@ -34,3 +34,10 @@
       ansible.builtin.import_tasks: ../tasks/firewall/resolve-recovery-policy.yml
       tags:
         - always
+
+    - name: Validate mDNS network policy before installation changes
+      ansible.builtin.import_tasks: ../roles/base/tasks/mdns-network-policy.yml
+      vars:
+        base_mdns_expected_ipv4_cidrs: "{{ piserv_mdns_expected_ipv4_cidrs }}"
+      tags:
+        - always

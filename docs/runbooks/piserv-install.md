@@ -36,6 +36,11 @@ and recovery network lists as JSON in `PISERV_TRUSTED_IPV4_CIDRS` and
 and validation requirements. The installation checks both lists before
 changing networking.
 
+For the full installer and base playbook, also set `PISERV_MDNS_IPV4_CIDRS` to a JSON array
+containing the intended Domotica IPv4 network CIDR(s). The selected
+`piserv_mdns_interface` must be up and have a global IPv4 address in one of
+these networks before Avahi is restricted to it.
+
 For a first installation, complete the required manual bootstrap before
 running the full entry point:
 

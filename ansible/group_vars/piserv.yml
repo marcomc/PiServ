@@ -1,6 +1,9 @@
 ---
 # Set this to the interface connected to the Domotica network for this host.
 piserv_mdns_interface: eth0
+piserv_mdns_expected_ipv4_cidrs: >-
+  {{ (lookup('ansible.builtin.env', 'PISERV_MDNS_IPV4_CIDRS')
+      | default('null', true)) | from_json }}
 
 # Freebox OS CLI release policy. Use an exact SemVer when a reproducible
 # controller-to-host installation is required; latest tracks the newest PyPI

@@ -134,6 +134,8 @@
 
 ### mDNS
 
+- Verify the selected interface is operational and has an IPv4 address in
+  the configured network before restricting Avahi discovery.
 - Manage Avahi on a single interface selected in PiServ group vars, defaulting
   to `eth0`. Preserve other Avahi settings and restart only on changes.
 
