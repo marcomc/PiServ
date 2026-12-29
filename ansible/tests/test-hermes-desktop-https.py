@@ -1,6 +1,7 @@
 """Isolated container regression tests for the operator-only Desktop playbook."""
 
 import hashlib
+import http.client
 import http.server
 import json
 import os
@@ -12,6 +13,8 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+
+import yaml
 
 PLAYBOOK = Path(__file__).resolve().parents[1] / "playbooks/hermes-desktop-https.yml"
 CADDY = Path("/etc/caddy")
@@ -53,6 +56,8 @@ class DesktopHttpsTests(unittest.TestCase):
             "#!/usr/bin/python3\n"
             "import sys, pathlib\n"
             f"state = pathlib.Path({str(UNIT_STATE)!r})\n"
+            "if '--property=MainPID' in sys.argv:\n"
+            "    print(0); sys.exit(0)\n"
             "name = sys.argv[2]\n"
             "active = state.exists() and name == state.read_text()\n"
             "installed = name == 'caddy.service' and pathlib.Path('/etc/caddy/Caddyfile').exists()\n"
@@ -134,6 +139,112 @@ class DesktopHttpsTests(unittest.TestCase):
                 self.assert_rejected(self.preview(hostname), "Require an explicit safe")
         self.assertFalse(CADDY.exists())
 
+    def test_webui_hostname_labels_and_length(self):
+        tasks = yaml.safe_load(
+            (PLAYBOOK.parents[1] / "tasks/hermes-desktop-preflight.yml").read_text()
+        )
+        task = next(item for item in tasks if item["name"] == "Validate the supplied LAN WebUI hostname")
+        play = [{"name": "Validate WebUI DNS name", "hosts": "localhost", "gather_facts": False,
+                 "vars": {"piserv_hermes_desktop_hostname": HOSTNAME}, "tasks": [task]}]
+        longest = ".".join(["a" * 63, "b" * 63, "c" * 63, "d" * 51, "home", "arpa"])
+        cases = [
+            ("webui.example.home.arpa", True),
+            ("a.1-x.home.arpa", True),
+            ("a" * 63 + ".home.arpa", True),
+            (longest, True),
+            ("webui..example.home.arpa", False),
+            ("webui-.example.home.arpa", False),
+            ("-webui.example.home.arpa", False),
+            ("a" * 64 + ".home.arpa", False),
+            ("x" + longest, False),
+            ("webui.example.home.arpa\n", False),
+            ("webui.example.home.arpa.evil", False),
+            ("webui.example.test", False),
+            ("WEBUI.example.home.arpa", False),
+            (HOSTNAME, False),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / "hostname.yml"
+            fixture.write_text(yaml.safe_dump(play), encoding="utf-8")
+            for name, valid in cases:
+                with self.subTest(name=name):
+                    result = subprocess.run(
+                        ["ansible-playbook", str(fixture), "-i", "localhost,", "-c", "local",
+                         "-e", json.dumps({"piserv_hermes_webui_lan_hostname": name})],
+                        text=True, capture_output=True, check=False,
+                    )
+                    self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
+
+    def test_webui_lan_rejects_an_unrelated_401_listener(self):
+        name = "webui.fixture.home.arpa"
+        with Path("/etc/hosts").open("a", encoding="utf-8") as hosts:
+            hosts.write(f"\n{self.address} {name}\n")
+
+        class WebHandler(http.server.BaseHTTPRequestHandler):
+            status = 200
+
+            def do_GET(self):  # pylint: disable=invalid-name
+                self.send_response(self.status)
+                self.end_headers()
+
+            def log_message(self, *_args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 8787), WebHandler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            args = ["ansible-playbook", str(PLAYBOOK), "-i", "piserv,", "-c", "local", "--check",
+                    "-e", json.dumps({"ansible_become": False,
+                                      "piserv_hermes_desktop_hostname": HOSTNAME,
+                                      "piserv_hermes_webui_lan_hostname": name})]
+            result = subprocess.run(args, text=True, capture_output=True, check=False)
+            self.assert_rejected(result, "Require the managed WebUI listener")
+            self.assertFalse(CADDY.exists())
+            WebHandler.status = 401
+            connection = http.client.HTTPConnection("127.0.0.1", 8787)
+            try:
+                connection.request("GET", "/api/sessions")
+                self.assertEqual(connection.getresponse().status, 401)
+            finally:
+                connection.close()
+            result = subprocess.run(args, text=True, capture_output=True, check=False)
+            self.assert_rejected(result, "Require the managed WebUI listener")
+            self.assertFalse(CADDY.exists())
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join()
+
+    def test_webui_dns_requires_exact_ipv4_set(self):
+        tasks = yaml.safe_load(
+            (PLAYBOOK.parents[1] / "tasks/hermes-desktop-preflight.yml").read_text()
+        )
+        block = next(item["block"] for item in tasks
+                     if item["name"] == "Validate the LAN WebUI endpoint before publication")
+        play = [{"name": "Validate WebUI DNS addresses", "hosts": "localhost", "gather_facts": False,
+                 "vars": {"piserv_hermes_desktop_bind": self.address}, "tasks": block[:2]}]
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / "dns.yml"
+            fixture.write_text(yaml.safe_dump(play), encoding="utf-8")
+            for name, addresses, valid in (
+                ("single.fixture.home.arpa", [self.address], True),
+                ("duplicate.fixture.home.arpa", [self.address, self.address], True),
+                ("multiple.fixture.home.arpa", [self.address, "192.0.2.89"], False),
+                ("wrong.fixture.home.arpa", ["192.0.2.89"], False),
+                ("missing.fixture.home.arpa", [], False),
+            ):
+                with self.subTest(name=name):
+                    with Path("/etc/hosts").open("a", encoding="utf-8") as hosts:
+                        for address in addresses:
+                            hosts.write(f"\n{address} {name}\n")
+                    result = subprocess.run(
+                        ["ansible-playbook", str(fixture), "-i", "localhost,", "-c", "local",
+                         "-e", json.dumps({"piserv_hermes_webui_lan_hostname": name})],
+                        text=True, capture_output=True, check=False,
+                    )
+                    self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
+
     def test_health_requires_boolean_and_no_redirects(self):
         for status, auth in ((200, "true"), (200, 1), (200, False), (302, True)):
             with self.subTest(status=status, auth=auth):
@@ -204,6 +315,7 @@ class DesktopHttpsTests(unittest.TestCase):
             fixture = Path(temporary)
             desired = {"apps": {"http": {"servers": {"desktop": {}}}}}
             previous = {"apps": {"http": {"servers": {"desktop": {"upstream": "9119"}}}}}
+            combined = {"apps": {"http": {"servers": {"desktop": {}, "webui": {}}}}}
             (fixture / "desired.json").write_text(json.dumps(desired), encoding="utf-8")
             (fixture / "state.json").write_text(
                 json.dumps({"config": desired, "served": "current"}), encoding="utf-8"
@@ -222,8 +334,26 @@ class DesktopHttpsTests(unittest.TestCase):
             def state():
                 return json.loads((fixture / "state.json").read_text(encoding="utf-8"))
 
-            def select_certificate(connection, _name, _context):
-                connection.context = current if state()["served"] == "current" else old
+            webui_name = "webui.fixture.home.arpa"
+            webui_tls = CADDY / "hermes-webui"
+            webui_tls.mkdir(mode=0o750)
+            subprocess.run(
+                ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-noenc",
+                 "-days", "365", "-subj", f"/CN={webui_name}",
+                 "-addext", f"subjectAltName=DNS:{webui_name}",
+                 "-keyout", str(webui_tls / "key.pem"), "-out", str(webui_tls / "cert.pem")],
+                check=True, capture_output=True,
+            )
+            webui_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            webui_context.load_cert_chain(webui_tls / "cert.pem", webui_tls / "key.pem")
+            with Path("/etc/hosts").open("a", encoding="utf-8") as hosts:
+                hosts.write(f"\n{self.address} {webui_name}\n")
+
+            def select_certificate(connection, name, _context):
+                if name == webui_name:
+                    connection.context = webui_context if state().get("webui_served", "current") == "current" else old
+                else:
+                    connection.context = current if state()["served"] == "current" else old
 
             current.set_servername_callback(select_certificate)
 
@@ -239,7 +369,15 @@ class DesktopHttpsTests(unittest.TestCase):
 
             class QuietHandler(http.server.BaseHTTPRequestHandler):
                 def handle(self):
-                    pass
+                    self.connection.settimeout(3)
+                    try:
+                        super().handle()
+                    except (TimeoutError, ConnectionError):
+                        pass
+
+                def do_GET(self):  # pylint: disable=invalid-name
+                    self.send_response(401)
+                    self.end_headers()
 
                 def log_message(self, *_args):
                     pass
@@ -262,7 +400,9 @@ class DesktopHttpsTests(unittest.TestCase):
                 "desired = json.loads((p / 'desired.json').read_text())\n"
                 "if sys.argv[1] == 'adapt':\n"
                 "    source = sys.stdin.read()\n"
-                "    print(json.dumps({'apps': {'http': {'servers': {'desktop': {'upstream': '9119'}}}}} if '9119' in source else desired))\n"
+                "    combined = {'apps': {'http': {'servers': {'desktop': {}, 'webui': {}}}}}\n"
+                "    previous = {'apps': {'http': {'servers': {'desktop': {'upstream': '9119'}}}}}\n"
+                "    print(json.dumps(combined if 'webui.fixture.home.arpa' in source else previous if '9119' in source else desired))\n"
                 "elif sys.argv[1] == 'reload' and '--force' in sys.argv:\n"
                 "    (p / 'state.json').write_text(json.dumps({'config': desired, 'served': 'current'}))\n"
                 "    (p / 'reloaded').write_text('yes')\n"
@@ -320,6 +460,7 @@ class DesktopHttpsTests(unittest.TestCase):
                 for config, served, should_reload in (
                     (desired, "current", False),
                     (previous, "current", True),
+                    (combined, "current", True),
                     (foreign, "current", None),
                     (desired, "old", True),
                     (foreign, "old", None),
@@ -336,6 +477,8 @@ class DesktopHttpsTests(unittest.TestCase):
                              "-e", json.dumps({"ansible_become": False,
                                  "piserv_hermes_desktop_hostname": HOSTNAME,
                                  "piserv_hermes_desktop_bind": self.address,
+                                 "piserv_hermes_webui_lan_hostname": "webui.fixture.home.arpa",
+                                 "piserv_hermes_webui_lan_enabled": False,
                                  "piserv_hermes_desktop_previous_caddy_config": "reverse_proxy 127.0.0.1:9119"})],
                             env=env, text=True, capture_output=True, check=False,
                         )
@@ -348,6 +491,31 @@ class DesktopHttpsTests(unittest.TestCase):
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                         self.assertEqual(marker.exists(), should_reload, result.stdout)
                         self.assertIn(f"changed={int(should_reload)}", result.stdout)
+
+                # The Desktop certificate is current while the WebUI certificate
+                # is stale. Reload once, then prove a second run converges.
+                (fixture / "desired.json").write_text(json.dumps(combined), encoding="utf-8")
+                (fixture / "state.json").write_text(
+                    json.dumps({"config": combined, "served": "current", "webui_served": "old"}),
+                    encoding="utf-8",
+                )
+                marker = fixture / "reloaded"
+                marker.unlink(missing_ok=True)
+                for should_reload in (True, False):
+                    result = subprocess.run(
+                        ["ansible-playbook", str(PLAYBOOK), "-i", "piserv,", "-c", "local",
+                         "--start-at-task", "Read the desired Caddy JSON as the service user",
+                         "-e", json.dumps({"ansible_become": False,
+                             "piserv_hermes_desktop_hostname": HOSTNAME,
+                             "piserv_hermes_desktop_bind": self.address,
+                             "piserv_hermes_webui_lan_hostname": webui_name,
+                             "piserv_hermes_desktop_previous_caddy_config": "reverse_proxy 127.0.0.1:9119"})],
+                        env=env, text=True, capture_output=True, check=False,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(marker.exists(), should_reload, result.stdout)
+                    self.assertIn(f"changed={int(should_reload)}", result.stdout)
+                    marker.unlink(missing_ok=True)
             finally:
                 caddy.unlink(missing_ok=True)
                 for server in servers:

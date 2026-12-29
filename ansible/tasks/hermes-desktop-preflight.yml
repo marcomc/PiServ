@@ -42,5 +42,68 @@
     piserv_hermes_desktop_probe_port: 9120
     piserv_hermes_desktop_probe_host: "{{ piserv_hermes_desktop_hostname }}"
 
+- name: Validate the supplied LAN WebUI hostname
+  when: piserv_hermes_webui_lan_hostname | default('') | length > 0
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_webui_lan_hostname != piserv_hermes_desktop_hostname
+      - piserv_hermes_webui_lan_hostname is string
+      - piserv_hermes_webui_lan_hostname | length <= 253
+      - piserv_hermes_webui_lan_hostname == (piserv_hermes_webui_lan_hostname | trim)
+      - >-
+        piserv_hermes_webui_lan_hostname is match(
+        '^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])+home[.]arpa\\Z')
+      - piserv_hermes_webui_lan_enabled | default(true) is boolean
+
 - name: Authenticate the Desktop listener and configuration before installation
   ansible.builtin.import_tasks: hermes-desktop-ownership.yml
+
+- name: Validate the LAN WebUI endpoint before publication
+  when:
+    - piserv_hermes_webui_lan_hostname | default('') | length > 0
+    - piserv_hermes_webui_lan_enabled | default(true) | bool
+  block:
+
+    - name: Resolve the WebUI name to the Desktop bind address
+      ansible.builtin.getent:
+        database: ahostsv4
+        key: "{{ piserv_hermes_webui_lan_hostname }}"
+      register: piserv_hermes_webui_lan_resolution
+      check_mode: false
+
+    - name: Require the WebUI DNS name to resolve to the intended interface
+      ansible.builtin.assert:
+        that:
+          - >-
+            piserv_hermes_webui_lan_resolution.ansible_facts.getent_ahostsv4.keys() | list | sort ==
+            [piserv_hermes_desktop_bind]
+
+    - name: Verify the WebUI service owns the listener and current policy mounts
+      ansible.builtin.script:
+        cmd: >-
+          {{ (playbook_dir ~ '/../roles/hermes_webui/files/inspect-service.py') | quote }}
+          hermes-webui.service /usr/local/lib/hermes-webui 8787
+          {{ piserv_hermes_webui_runtime_user | quote }} listener
+          {{ piserv_hermes_webui_hermes_home | quote }}
+          {{ (piserv_hermes_webui_hermes_agent_dir ~ '/.hermes-config.yaml') | quote }}
+          /etc/hermes-agent/policies/smart-home-AGENTS.md
+        executable: /usr/bin/python3
+      register: piserv_hermes_webui_listener
+      changed_when: false
+      check_mode: false
+
+    - name: Require the managed WebUI listener before publishing on LAN
+      ansible.builtin.assert:
+        that:
+          - piserv_hermes_webui_listener.stdout == 'current'
+        fail_msg: The WebUI listener, process environment or policy mounts are not current.
+
+    - name: Require WebUI authentication before publishing on LAN
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8787/api/sessions
+        status_code: 401
+        follow_redirects: none
+        use_proxy: false
+        use_netrc: false
+        timeout: 5
+      check_mode: false

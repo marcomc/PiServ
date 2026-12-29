@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## [0.8.0] - Unreleased
+
+- Support a separate authenticated LAN HTTPS hostname for Hermes WebUI,
+  alongside the Desktop backend. Document the external DNS prerequisites.
+
 ## [0.7.0] - 2026-12-29
 
 ### Hermes Desktop access

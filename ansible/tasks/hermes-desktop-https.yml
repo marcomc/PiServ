@@ -57,6 +57,12 @@
     - cert.pem
     - key.pem
 
+- name: Install LAN WebUI TLS material
+  ansible.builtin.include_tasks: hermes-webui-lan-tls.yml
+  when:
+    - piserv_hermes_webui_lan_hostname | default('') | length > 0
+    - piserv_hermes_webui_lan_enabled | default(true) | bool
+
 - name: Configure the LAN HTTPS listener for Desktop
   ansible.builtin.copy:
     dest: /etc/caddy/Caddyfile
@@ -89,29 +95,20 @@
   ansible.builtin.import_tasks: hermes-desktop-active.yml
 
 - name: Compare the certificate served at the LAN listener with the managed certificate
-  ansible.builtin.command:
-    argv: &desktop_tls_probe_argv
-      - /usr/bin/python3
-      - -c
-      - |
-        import hashlib, hmac, pathlib, socket, ssl, sys
-
-        address, hostname, certificate = sys.argv[1:]
-        expected = ssl.PEM_cert_to_DER_cert(pathlib.Path(certificate).read_text(encoding="ascii"))
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
-        try:
-            with socket.create_connection((address, 443), timeout=5) as connection:
-                with context.wrap_socket(connection, server_hostname=hostname) as tls:
-                    actual = tls.getpeercert(binary_form=True)
-        except OSError:
-            sys.exit(1)
-        sys.exit(0 if hmac.compare_digest(hashlib.sha256(actual).digest(),
-                                          hashlib.sha256(expected).digest()) else 1)
-      - "{{ piserv_hermes_desktop_bind }}"
-      - "{{ piserv_hermes_desktop_hostname }}"
-      - "{{ piserv_hermes_desktop_tls_dir }}/cert.pem"
+  # uri does not expose the peer certificate for an SNI-specific fingerprint check.
+  ansible.builtin.script:
+    cmd: &desktop_tls_probe >-
+      {{ (playbook_dir ~ '/../files/check-served-tls.py') | quote }}
+      {{ piserv_hermes_desktop_bind | quote }} 443
+      {{ item.hostname | quote }} {{ item.certificate | quote }}
+    executable: /usr/bin/python3
+  loop: &desktop_tls_targets >-
+    {{ [{'hostname': piserv_hermes_desktop_hostname,
+         'certificate': piserv_hermes_desktop_tls_dir ~ '/cert.pem'}] +
+       ([{'hostname': piserv_hermes_webui_lan_hostname,
+          'certificate': '/etc/caddy/hermes-webui/cert.pem'}]
+        if (piserv_hermes_webui_lan_hostname | default('') | length > 0 and
+            piserv_hermes_webui_lan_enabled | default(true) | bool) else []) }}
   register: piserv_hermes_desktop_served_tls
   changed_when: false
   failed_when: false
@@ -134,7 +131,7 @@
   changed_when: piserv_hermes_desktop_reloaded.rc == 0
   no_log: true
   when: >-
-    piserv_hermes_desktop_served_tls.rc | default(1) != 0 or
+    (piserv_hermes_desktop_served_tls.results | rejectattr('rc', 'equalto', 0) | list | length > 0) or
     piserv_hermes_desktop_loaded.json != (piserv_hermes_desktop_adapted.stdout | from_json)
 
 - name: Verify the loaded Caddy configuration after reconciliation
@@ -156,10 +153,30 @@
   no_log: true
 
 - name: Verify the managed certificate is served after reconciliation
-  ansible.builtin.command:
-    argv: *desktop_tls_probe_argv
+  ansible.builtin.script:
+    cmd: *desktop_tls_probe
+    executable: /usr/bin/python3
+  loop: *desktop_tls_targets
   register: piserv_hermes_desktop_verified_tls
   changed_when: false
   until: piserv_hermes_desktop_verified_tls.rc == 0
   retries: 5
   delay: 1
+
+- name: Verify the authenticated LAN WebUI endpoint with its managed certificate
+  ansible.builtin.uri:
+    url: "https://{{ piserv_hermes_webui_lan_hostname }}/api/sessions"
+    ca_path: /etc/caddy/hermes-webui/cert.pem
+    validate_certs: true
+    status_code: 401
+    follow_redirects: none
+    use_proxy: false
+    use_netrc: false
+    timeout: 5
+  register: piserv_webui_lan_https_check
+  until: piserv_webui_lan_https_check.status | default(0) == 401
+  retries: 5
+  delay: 1
+  when:
+    - piserv_hermes_webui_lan_hostname | default('') | length > 0
+    - piserv_hermes_webui_lan_enabled | default(true) | bool

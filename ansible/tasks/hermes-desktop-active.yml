@@ -49,6 +49,30 @@
   failed_when: false
   no_log: true
 
+- name: Read the dedicated Desktop-only 9120 Caddy JSON
+  become: true
+  become_user: caddy
+  ansible.builtin.command:
+    argv: [/usr/bin/caddy, adapt, --adapter, caddyfile, --config, /dev/stdin]
+    stdin: "{{ piserv_hermes_desktop_only_caddy_config }}"
+    stdin_add_newline: false
+  register: piserv_hermes_desktop_only_adapted
+  check_mode: false
+  changed_when: false
+  no_log: true
+
+- name: Read the dedicated Desktop and WebUI Caddy JSON
+  become: true
+  become_user: caddy
+  ansible.builtin.command:
+    argv: [/usr/bin/caddy, adapt, --adapter, caddyfile, --config, /dev/stdin]
+    stdin: "{{ piserv_hermes_desktop_webui_caddy_config }}"
+    stdin_add_newline: false
+  register: piserv_hermes_desktop_webui_adapted
+  check_mode: false
+  changed_when: false
+  no_log: true
+
 - name: Reject unrelated or unverifiable active Caddy routes before any reload
   ansible.builtin.assert:
     that:
@@ -56,5 +80,7 @@
       - piserv_hermes_desktop_loaded.json is defined
       - >-
         piserv_hermes_desktop_loaded.json == (piserv_hermes_desktop_adapted.stdout | from_json) or
-        piserv_hermes_desktop_loaded.json == (piserv_hermes_desktop_previous_adapted.stdout | from_json)
+        piserv_hermes_desktop_loaded.json == (piserv_hermes_desktop_previous_adapted.stdout | from_json) or
+        piserv_hermes_desktop_loaded.json == (piserv_hermes_desktop_only_adapted.stdout | from_json) or
+        piserv_hermes_desktop_loaded.json == (piserv_hermes_desktop_webui_adapted.stdout | from_json)
     fail_msg: The active Caddy configuration differs from the dedicated Desktop configuration. Review it before reloading.
