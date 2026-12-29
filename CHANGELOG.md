@@ -4,8 +4,12 @@
 
 ## [0.7.0] - 2026-12-29
 
-### Hermes Agent role CI
+### Hermes Agent preflight and role CI
 
+- Batch managed path and inode checks on the target. Check for collisions
+  without comparing every pair of outputs or reading file contents.
+- Enable Ansible pipelining for the essential Docker scenario to reduce
+  per-task file transfers while keeping all regression checks active.
 - Scope role CI to relevant pull requests and main pushes, avoiding duplicate
   release-branch push runs. Run lint and unit tests for role changes and the
   full essential Molecule scenario for runtime or CI configuration changes.

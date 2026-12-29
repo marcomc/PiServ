@@ -15,6 +15,8 @@ platforms:
 provisioner:
   name: ansible
   config_options:
+    connection:
+      pipelining: true
     defaults:
       remote_tmp: /tmp/.ansible/tmp
   playbooks:

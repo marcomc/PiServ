@@ -4,6 +4,9 @@ All notable changes to this role are documented here.
 
 ## [Unreleased]
 
+- Batch path resolution and inode checks during Codex preflight. Keep the
+  active link and its versioned executable as the only allowed output pair
+  with the same canonical path.
 - Stage private installer records in a sandboxed oneshot for unprivileged,
   verified backups. Preserve source metadata and retain prior archives on failure.
 - Add isolated restore and SQLite snapshot validation for scheduled archives.
