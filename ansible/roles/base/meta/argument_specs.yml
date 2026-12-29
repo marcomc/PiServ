@@ -65,7 +65,7 @@ argument_specs:
         description: Wayland output captured by VNC.
       base_vnc_control_socket_path:
         type: path
-        default: /tmp/wayvnc/wayvncctl.sock
+        default: /run/wayvnc/wayvncctl.sock
         description: wayvnc control socket path.
       base_vnc_output_selector_path:
         type: path

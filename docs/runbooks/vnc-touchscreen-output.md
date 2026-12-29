@@ -12,13 +12,18 @@ oneshot `piserv-wayvnc-output.service` runs after the vendor control service
 and selects Wayland output `DSI-1` through the control socket. It is tied to
 both vendor VNC services so it runs again after either one restarts.
 
+On 2026-12-29, WayVNC 0.10.2-1+rpt3 used the systemd runtime directory
+`/run/wayvnc`. The old socket under `/tmp` was absent. The output list
+below showed HDMI selected and the touchscreen available. Reapply the
+baseline when upgrading from the old socket path, then verify the selector.
+
 ## Verify
 
 Run:
 
 ```sh
 ssh admin@PiServ.local 'sudo systemctl is-active wayvnc.service'
-ssh admin@PiServ.local 'sudo wayvncctl -S /tmp/wayvnc/wayvncctl.sock output-list'
+ssh admin@PiServ.local 'sudo wayvncctl -S /run/wayvnc/wayvncctl.sock output-list'
 ssh admin@PiServ.local \
   'sudo systemctl show piserv-wayvnc-output.service -p Result --value'
 ```
@@ -40,7 +45,7 @@ For an immediate runtime switch during diagnosis:
 
 ```sh
 ssh admin@PiServ.local \
-  'sudo wayvncctl -S /tmp/wayvnc/wayvncctl.sock output-set DSI-1'
+  'sudo wayvncctl -S /run/wayvnc/wayvncctl.sock output-set DSI-1'
 ```
 
 ## Operator Access
@@ -117,7 +122,7 @@ known issue.
    ssh admin@PiServ.local \
      'sudo systemctl show wayvnc.service -p NRestarts --value'
    ssh admin@PiServ.local \
-     'sudo wayvncctl -S /tmp/wayvnc/wayvncctl.sock output-list'
+     'sudo wayvncctl -S /run/wayvnc/wayvncctl.sock output-list'
    ssh admin@PiServ.local 'nc -z -w 3 127.0.0.1 5900'
    ```
 

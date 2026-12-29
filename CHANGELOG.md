@@ -23,6 +23,13 @@
   cleanup errors, and preserve the original proof failure status.
 - Test cleanup side effects, failure status, and preservation of unrelated systemd drop-ins.
 
+### PiServ touchscreen and case
+
+- Use the WayVNC control socket in the systemd runtime directory for both
+  installation and boot-time touchscreen selection.
+- Render the Freenove task manager from its guarded Python entry point.
+  Preserve the signal diagnostic and run shutdown cleanup exactly once.
+
 ### Jackett trusted ingress
 
 - Apply the resolved trusted IPv4 network policy to Jackett's Docker ingress,
