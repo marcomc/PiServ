@@ -6,9 +6,10 @@
 
 ### Hermes Agent role CI
 
-- Run role lint, Python unit tests, and the fixture-based essential Molecule
-  scenario on pull requests and main or release branch pushes, avoiding duplicate
-  feature-branch runs; provide the fixture version to backup
+- Scope role CI to relevant pull requests and main pushes, avoiding duplicate
+  release-branch push runs. Run lint and unit tests for role changes and the
+  full essential Molecule scenario for runtime or CI configuration changes.
+  Retain manual dispatch for the full gate; provide the fixture version to backup
   preflight checks so they reach their intended assertions. Pin the Docker
   driver collections to upstream release commits for reproducible installation.
 

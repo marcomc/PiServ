@@ -348,9 +348,14 @@ supported local-model provider target.
 The embedded Molecule scenarios use local fixture artifacts. They do not fetch
 Hermes, Codex, or use a provider account. Docker must be running.
 
-The parent repository runs role lint, Python unit tests, and `essential` on
-pull requests and pushes to `main` and release branches. CI runs the unit tests
-as root on its disposable Linux runner to include ownership and access checks.
+The parent repository runs role lint and Python unit tests on pull requests
+and pushes to `main` that change the role, its workflow, or lint configuration.
+Release branches use the pull request run, avoiding a second push run.
+The `essential` scenario runs for changes to role code, fixtures, or the
+workflow and lint configuration. Markdown-only role changes skip `essential`.
+Use the workflow's manual dispatch to run the full gate on any branch.
+CI runs the unit tests as root on its disposable Linux runner to include
+ownership and access checks.
 `essential` is the required validation gate while the role is developed inside its parent repository. It
 remains deployment-agnostic and covers fresh check mode, convergence,
 idempotence, the fixture Hermes and Codex installation, the loopback dashboard
