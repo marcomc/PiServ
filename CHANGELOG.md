@@ -6,6 +6,12 @@
 
 - Support a separate authenticated LAN HTTPS hostname for Hermes WebUI,
   alongside the Desktop backend. Document the external DNS prerequisites.
+- Add an Ansible entry point for the two private Hermes Tailscale Service
+  routes, including authentication and conflict checks before publication.
+- Make full-install Tailnet publication opt-in and guard WebUI retirement
+  against active or persisted LAN routes and all Tailscale Service routes.
+- Check Caddy and LAN HTTPS listener ownership before retirement and require
+  exclusive Tailscale administration for legacy route changes.
 
 ## [0.7.0] - 2026-12-29
 

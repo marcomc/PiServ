@@ -1,0 +1,8 @@
+---
+# Copy to hermes-tailnet.local.yml to pin the expected Tailnet suffix.
+# Leave empty to derive it from the connected node.
+piserv_hermes_tailnet_suffix: ""
+# Enable for one run only after verifying the dedicated Services and client access.
+piserv_hermes_migrate_legacy_node_routes: false
+# Set true only for the bounded window in which no other client changes Serve or preferences.
+piserv_hermes_tailscale_exclusive_administration: false

@@ -8,6 +8,9 @@
     msg: Serve changes require a normal run and successful upstream validation before publication.
   changed_when: piserv_hermes_route_owned != piserv_hermes_publish
 
+- name: Guard legacy route mutations
+  ansible.builtin.import_tasks: hermes-tailnet-mutation-guard.yml
+
 - name: Reconcile only the selected Hermes HTTPS route
   when: not ansible_check_mode and piserv_hermes_route_owned != piserv_hermes_publish
   block:

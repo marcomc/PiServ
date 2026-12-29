@@ -31,6 +31,12 @@
   import_playbook: hermes-gateway.yml
 - name: Install Hermes WebUI
   import_playbook: hermes-webui.yml
+- name: Publish Hermes Tailscale Services
+  import_playbook: hermes-tailscale-services.yml
+  vars:
+    piserv_hermes_tailnet_optional: true
+- name: Configure Hermes LAN HTTPS
+  import_playbook: hermes-desktop-https.yml
 - name: Deploy Jackett Search
   import_playbook: jackett.yml
 - name: Install RaiPlaySound daily sync

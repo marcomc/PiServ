@@ -149,7 +149,7 @@ class Fixture(unittest.TestCase):
         )
 
     def test_native_lifecycle(self):
-        self.assertIn("pending Tailscale", self.play("hermes-webui", check=True))
+        self.play("hermes-webui", check=True)
         self.assertIn("pending Hermes Agent", self.play("hermes-gateway", check=True))
         self.play("hermes-gateway", error="Install Hermes Agent")
 
@@ -210,6 +210,9 @@ unit = Path('/etc/systemd/system') / service_name
 if args[0] == 'show':
     if '--property=MainPID' in args:
         print(pid_file.read_text() if pid_file.exists() else '0')
+        sys.exit()
+    if '--property=ActiveState' in args:
+        print('active' if Path('/tmp', service_name).exists() else 'inactive')
         sys.exit()
     print('DropInPaths=')
     print('FragmentPath=' + (str(unit) if unit.exists() else ''))
@@ -276,7 +279,7 @@ import sys
 from pathlib import Path
 route = Path('/tmp/hermes-fixture-route.json')
 if sys.argv[1:] == ['status', '--json']:
-    print('{"BackendState":"Running","Self":{"DNSName":"fixture.example.ts.net."}}')
+    print('{"BackendState":"Running","Self":{"DNSName":"fixture.example.ts.net.","Tags":["tag:piserv"]},"CurrentTailnet":{"MagicDNSSuffix":"example.ts.net"}}')
 elif sys.argv[1:] == ['serve', 'status', '--json']:
     print(route.read_text() if route.exists() else '{}')
 elif sys.argv[1:3] == ['serve', '--bg']:
@@ -300,6 +303,37 @@ else:
     sys.exit(2)
 """,
         )
+        import socketserver
+
+        class LocalAPI(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/localapi/v0/serve-config":
+                    payload = json.loads(ROUTE.read_text()) if ROUTE.exists() else {}
+                elif self.path == "/localapi/v0/prefs":
+                    payload = {"AdvertiseServices": []}
+                else:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(payload).encode())
+
+        api_path = Path("/var/run/tailscale/tailscaled.sock")
+        api_path.parent.mkdir(parents=True, exist_ok=True)
+        api = socketserver.ThreadingUnixStreamServer(str(api_path), LocalAPI)
+        api_thread = threading.Thread(target=api.serve_forever)
+        api_thread.start()
+
+        def close_api():
+            api.shutdown()
+            api_thread.join()
+            api.server_close()
+            api_path.unlink(missing_ok=True)
+
+        self.addCleanup(close_api)
         with tempfile.TemporaryDirectory(
             prefix="hermes-source-", dir="/usr/local/lib"
         ) as fixture:
@@ -564,32 +598,11 @@ if (install / 'venv/rebuild').exists():
         self.play("hermes-webui", settings, check=True)
         self.assertFalse(WORKSPACE.exists())
         self.assertFalse(PASSWORD.exists())
+        # WebUI convergence leaves unrelated node-level routes untouched.
         self.set_route(handler={"Proxy": "http://127.0.0.1:9000"})
-        self.play(
-            "hermes-webui",
-            {**settings, "hermes_webui_service_started": True},
-            error="configuration conflicts",
-        )
-        self.set_route(funnel=True)
-        self.play(
-            "hermes-webui",
-            {**settings, "hermes_webui_service_started": True},
-            error="configuration conflicts",
-        )
-        for root in ({}, {"/": PROXY}):
-            self.set_route()
-            config = json.loads(ROUTE.read_text())
-            config["Web"][HTTPS]["Handlers"] = {
-                **root,
-                "/api/": {"Proxy": "http://127.0.0.1:9000"},
-            }
-            ROUTE.write_text(json.dumps(config))
-            self.play(
-                "hermes-webui",
-                {**settings, "hermes_webui_service_started": True},
-                error="configuration conflicts",
-            )
-            self.assertEqual(json.loads(ROUTE.read_text()), config)
+        original_route = ROUTE.read_text()
+        self.play("hermes-webui", settings, check=True)
+        self.assertEqual(ROUTE.read_text(), original_route)
         self.assertFalse(PASSWORD.exists())
         ROUTE.unlink()
         self.play("hermes-webui", settings)
@@ -687,6 +700,8 @@ if (install / 'venv/rebuild').exists():
                 self.wfile.write(json.dumps({"auth_required": self.auth}).encode())
 
         live = {**settings, "hermes_webui_service_started": True}
+        legacy = {"piserv_hermes_desktop_tailnet_enabled": True,
+                  "piserv_hermes_tailscale_exclusive_administration": True}
         endpoint = "fixture.example.ts.net:8443"
         with ThreadingHTTPServer(("127.0.0.1", 9119), Desktop) as desktop:
             worker = threading.Thread(target=desktop.serve_forever)
@@ -698,26 +713,24 @@ if (install / 'venv/rebuild').exists():
                     error="Require anonymous sessions to be rejected",
                 )
                 self.assertFalse(ROUTE.exists())
-                self.play("hermes-desktop-tailnet", error="auth_required true")
+                self.play("hermes-desktop-tailnet", legacy, error="auth_required true")
                 Desktop.auth = "true"
-                self.play("hermes-desktop-tailnet", error="auth_required true")
+                self.play("hermes-desktop-tailnet", legacy, error="auth_required true")
                 Desktop.auth = True
                 (HOME / "require-auth").touch()
-                self.play("hermes-desktop-tailnet")
+                self.play("hermes-desktop-tailnet", legacy)
                 desktop_config = json.loads(ROUTE.read_text())
                 self.assertEqual(
                     desktop_config["Web"][endpoint]["Handlers"]["/"]["Proxy"],
                     "http://127.0.0.1:9119",
                 )
                 self.play("hermes-webui", live)
-                self.assertEqual(
-                    json.loads(ROUTE.read_text())["Web"][HTTPS]["Handlers"]["/"], PROXY
-                )
+                self.assertEqual(json.loads(ROUTE.read_text()), desktop_config)
                 self.assertEqual(
                     (HOME / "test-logouts").read_text().splitlines(), ["logout"]
                 )
                 self.assertIn("changed=0", self.play("hermes-webui", live))
-                self.assertIn("changed=0", self.play("hermes-desktop-tailnet"))
+                self.assertIn("changed=0", self.play("hermes-desktop-tailnet", legacy))
                 self.assertEqual(
                     (HOME / "test-logouts").read_text().splitlines(),
                     ["logout", "logout"],
@@ -747,13 +760,23 @@ if (install / 'venv/rebuild').exists():
                 self.assertFalse(Path("/tmp/hermes-webui.service").exists())
                 self.play(
                     "hermes-desktop-tailnet",
-                    {"piserv_hermes_desktop_tailnet_enabled": False},
+                    {"piserv_hermes_desktop_tailnet_enabled": False,
+                     "piserv_hermes_tailscale_exclusive_administration": True},
                 )
                 self.assertFalse(ROUTE.exists())
             finally:
                 desktop.shutdown()
                 worker.join()
 
+        # A stopped listener still cannot be retired while its route exists.
+        self.set_route()
+        self.play(
+            "hermes-webui", settings,
+            {"piserv_hermes_webui_state": "absent"},
+            error="censored",
+        )
+        self.assertTrue(ROUTE.exists())
+        ROUTE.unlink()
         self.check_gateway()
         self.play("hermes-webui", settings)
         self.assertIn(
@@ -774,9 +797,7 @@ if (install / 'venv/rebuild').exists():
             error="unmanaged WebUI service",
         )
         self.assertIn("foreign", service.read_text())
-        self.assertEqual(
-            json.loads(ROUTE.read_text())["Web"][HTTPS]["Handlers"]["/"], PROXY
-        )
+        self.assertFalse(ROUTE.exists())
         service.write_bytes(managed)
         self.play("hermes-webui", settings, {"piserv_hermes_webui_state": "absent"})
         self.assertFalse(ROUTE.exists())
