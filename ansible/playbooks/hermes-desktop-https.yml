@@ -12,7 +12,7 @@
       https://{{ piserv_hermes_desktop_hostname }} {
         bind {{ piserv_hermes_desktop_bind }}
         tls {{ piserv_hermes_desktop_tls_dir }}/cert.pem {{ piserv_hermes_desktop_tls_dir }}/key.pem
-        reverse_proxy 127.0.0.1:9119
+        reverse_proxy 127.0.0.1:9120
       }
   tasks:
     - name: Check the Desktop HTTPS prerequisites
@@ -26,8 +26,10 @@
           'Caddy configuration is pending. ' }}Installation, certificate creation and service reload
           are performed only during a normal run.
       changed_when: >-
-        not piserv_hermes_desktop_managed or
-        'ActiveState=inactive' in piserv_hermes_desktop_units.results[0].stdout_lines
+        not piserv_hermes_desktop_current or
+        'ActiveState=inactive' in piserv_hermes_desktop_units.results[0].stdout_lines or
+        (piserv_hermes_desktop_loaded.json | default({})) !=
+        (piserv_hermes_desktop_adapted.stdout | default('{}') | from_json)
 
     - name: Apply the Desktop HTTPS lifecycle
       ansible.builtin.import_tasks: ../tasks/hermes-desktop-https.yml

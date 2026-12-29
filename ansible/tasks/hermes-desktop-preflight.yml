@@ -38,6 +38,9 @@
 
 - name: Validate the Desktop upstream before LAN publication
   ansible.builtin.import_tasks: hermes-desktop-upstream.yml
+  vars:
+    piserv_hermes_desktop_probe_port: 9120
+    piserv_hermes_desktop_probe_host: "{{ piserv_hermes_desktop_hostname }}"
 
 - name: Authenticate the Desktop listener and configuration before installation
   ansible.builtin.import_tasks: hermes-desktop-ownership.yml

@@ -1,9 +1,15 @@
 ---
+- name: Detect the optional second authenticated dashboard
+  ansible.builtin.stat:
+    path: /etc/systemd/system/hermes-agent-dashboard-lan.service
+    follow: false
+  register: hermes_unifi_secondary_unit
+
 - name: Define the managed Hermes service units
   ansible.builtin.set_fact:
-    hermes_unifi_unit_paths:
-      - /etc/systemd/system/hermes-gateway.service
-      - /etc/systemd/system/hermes-agent-dashboard.service
+    hermes_unifi_unit_paths: >-
+      {{ ['/etc/systemd/system/hermes-gateway.service', '/etc/systemd/system/hermes-agent-dashboard.service'] +
+         (['/etc/systemd/system/hermes-agent-dashboard-lan.service'] if hermes_unifi_secondary_unit.stat.exists else []) }}
     hermes_unifi_unit_mask: InaccessiblePaths=-/etc/unifi-network-mcp
 
 - name: Inspect the managed Hermes service units

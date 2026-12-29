@@ -116,7 +116,7 @@
   changed_when: false
   failed_when: false
 
-- name: Reload the dedicated Desktop configuration only for stale TLS material
+- name: Reload the dedicated Desktop configuration for a migration or stale TLS material
   become: true
   become_user: caddy
   ansible.builtin.command:
@@ -133,7 +133,9 @@
   register: piserv_hermes_desktop_reloaded
   changed_when: piserv_hermes_desktop_reloaded.rc == 0
   no_log: true
-  when: piserv_hermes_desktop_served_tls.rc | default(1) != 0
+  when: >-
+    piserv_hermes_desktop_served_tls.rc | default(1) != 0 or
+    piserv_hermes_desktop_loaded.json != (piserv_hermes_desktop_adapted.stdout | from_json)
 
 - name: Verify the loaded Caddy configuration after reconciliation
   ansible.builtin.uri:

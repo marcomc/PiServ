@@ -149,6 +149,7 @@ Until then, include the local role by its role directory name:
 | `hermes_agent_enabled_toolsets` | `memory`, `skills` | Explicit CLI allowlist. |
 | `hermes_agent_disabled_toolsets` | role list | Explicitly disabled bundled toolsets. |
 | `hermes_agent_dashboard_public_url` | Empty | Canonical HTTPS origin for a reverse proxy. Requires managed dashboard authentication. |
+| `hermes_agent_dashboard_secondary_url` | Empty | Optional independent HTTPS origin without a port. Requires loopback, managed authentication and `ss`. Shares the main dashboard policy and home on port 9120. |
 | `hermes_agent_dashboard_host` | `127.0.0.1` | Dashboard bind address. |
 | `hermes_agent_dashboard_port` | `9119` | Dashboard port. |
 | `hermes_agent_dashboard_service_name` | `hermes-agent-dashboard.service` | Role-marked dashboard systemd unit target. |

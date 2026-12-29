@@ -1,0 +1,4 @@
+{% with secondary_dashboard=true, hermes_agent_dashboard_host='127.0.0.1', hermes_agent_dashboard_port=9120,
+        hermes_agent_dashboard_public_url=hermes_agent_dashboard_secondary_url %}
+{% include 'hermes-agent-dashboard.service.j2' %}
+{% endwith %}

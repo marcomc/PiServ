@@ -99,6 +99,10 @@
 - name: Configure Hermes Agent state and services
   ansible.builtin.import_tasks: configure.yml
 
+- name: Configure the second authenticated dashboard
+  ansible.builtin.include_tasks: secondary-dashboard.yml
+  when: hermes_agent_dashboard_secondary_url != ''
+
 - name: Reconcile the messaging MCP HTTP launcher
   ansible.builtin.import_tasks: configure-mcp-http.yml
   when:

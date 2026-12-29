@@ -106,6 +106,7 @@ hermes_agent_disabled_toolsets: >-
 hermes_agent_dashboard_host: 127.0.0.1
 hermes_agent_dashboard_port: 9119
 hermes_agent_dashboard_public_url: ""
+hermes_agent_dashboard_secondary_url: ""
 hermes_agent_dashboard_service_name: hermes-agent-dashboard.service
 hermes_agent_dashboard_service_managed_state_file: >-
   /etc/systemd/system/.hermes-agent-dashboard-managed.yml

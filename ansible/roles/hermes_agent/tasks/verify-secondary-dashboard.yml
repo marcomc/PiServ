@@ -1,0 +1,23 @@
+---
+- name: Reconcile the secondary runtime and policy mounts
+  ansible.builtin.include_tasks: reconcile-service-policy.yml
+  vars:
+    hermes_agent_policy_unit: hermes-agent-dashboard-lan.service
+    hermes_agent_policy_handler: Restart secondary Hermes dashboard
+
+- name: Read the effective secondary process after restarts
+  ansible.builtin.command:
+    argv: [systemctl, show, hermes-agent-dashboard-lan.service, --property=MainPID]
+  changed_when: false
+  register: hermes_agent_secondary_state
+
+- name: Verify the secondary socket
+  ansible.builtin.import_tasks: check-secondary-socket.yml
+  vars:
+    hermes_agent_secondary_starting: true
+
+- name: Verify authenticated LAN dashboard access
+  ansible.builtin.include_tasks: validate-dashboard-access.yml
+  vars:
+    hermes_agent_dashboard_port: 9120
+    hermes_agent_dashboard_public_url: "{{ hermes_agent_dashboard_secondary_url }}"

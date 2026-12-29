@@ -20,6 +20,8 @@
     - name: Validate Desktop authentication before publishing
       when: piserv_hermes_publish
       ansible.builtin.include_tasks: ../tasks/hermes-desktop-upstream.yml
+      vars:
+        piserv_hermes_desktop_probe_host: "{{ piserv_hermes_endpoint }}"
 
     - name: Manage the Desktop route independently of WebUI
       ansible.builtin.import_tasks: ../tasks/hermes-tailnet-route.yml

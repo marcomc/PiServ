@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Hermex on iPhone | `https://<node>.<tailnet>.ts.net/` | WebUI on `127.0.0.1:8787` |
 | Hermes Agent on Mac | `https://<node>.<tailnet>.ts.net:8443` | Authenticated dashboard on port 9119 |
-| Desktop on LAN, optional | `https://<desktop-hostname>/` | Same dashboard through Caddy |
+| Desktop on LAN, optional | `https://<desktop-hostname>/` | Caddy to authenticated dashboard on port 9120 |
 
 Use the node DNS name reported by `sudo tailscale serve status`. Connect the
 iPhone to the same Tailnet and use the WebUI password. In Desktop, select
@@ -154,7 +154,17 @@ Pass `-e '{"piserv_hermes_desktop_tailnet_enabled":false}'` to withdraw that
 route alone. Keep Hermex on port 443.
 
 For the LAN endpoint, arrange one private DNS name resolving to a local
-address. Use this playbook only on a host with a dedicated Caddyfile.
+address. In the ignored `ansible/vars/hermes-agent.yml`, set
+`piserv_hermes_desktop_hostname` to that bare DNS name and run
+`ansible-playbook ansible/playbooks/hermes-agent.yml --limit piserv01`
+before publishing the LAN endpoint. Use that same name below. The Agent
+role runs `hermes-agent-dashboard-lan.service` on `127.0.0.1:9120` with
+its own public origin. Both instances use the same credentials, workspace,
+policy and history. Only one Gateway runs scheduled jobs.
+
+Use this playbook only on a host with a dedicated Caddyfile. The existing
+single-host route to port 9119 can migrate to 9120 with the certificate
+intact. An interrupted reload can be retried with the same command.
 A fresh or interrupted install can replace Debian's unmodified Caddyfile
 only when the packaged service is inactive and its sockets are free. The
 playbook binds the LAN address, preserves existing TLS material and checks the
@@ -174,6 +184,12 @@ Compare the public certificate fingerprint against
 on the Mac. The private key stays on the server. Plan renewal before the
 365-day certificate expires. If the app rejects the LAN certificate, keep
 using Desktop's Tailnet HTTPS endpoint.
+
+To retire LAN access, withdraw the dedicated Caddy route first. Stop and
+disable `hermes-agent-dashboard-lan.service`, verify ownership and remove
+only that unit file from `/etc/systemd/system`, then run `systemctl
+daemon-reload`. Clear `piserv_hermes_desktop_hostname` only after removal.
+The role rejects implicit retirement while the secondary unit exists.
 
 ## Operator verification
 

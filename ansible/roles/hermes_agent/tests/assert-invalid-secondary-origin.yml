@@ -1,0 +1,19 @@
+---
+- name: Reject an invalid secondary dashboard before publication
+  vars:
+    hermes_agent_dashboard_public_url: https://dashboard.example.test
+    hermes_agent_dashboard_secondary_url: "{{ item[0] }}"
+    hermes_agent_dashboard_manage_basic_auth: "{{ item[1] }}"
+    hermes_agent_dashboard_port: "{{ item[2] }}"
+  block:
+    - name: Exercise secondary dashboard validation
+      ansible.builtin.include_tasks: ../tasks/validate-secondary-origin.yml
+
+    - name: Reject unexpected acceptance of a secondary listener
+      ansible.builtin.fail:
+        msg: Invalid secondary listener was accepted
+  rescue:
+    - name: Check the secondary guard rejected the configuration
+      ansible.builtin.assert:
+        that: >-
+          ansible_failed_task.name == 'Require a distinct authenticated LAN dashboard with a dedicated loopback port'

@@ -9,8 +9,28 @@
       - --adapter
       - caddyfile
       - --config
-      - /etc/caddy/Caddyfile
+      - /dev/stdin
+    stdin: "{{ piserv_hermes_desktop_caddy_config }}"
+    stdin_add_newline: false
   register: piserv_hermes_desktop_adapted
+  check_mode: false
+  changed_when: false
+  no_log: true
+
+- name: Read the previous dedicated Caddy JSON as the service user
+  become: true
+  become_user: caddy
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/caddy
+      - adapt
+      - --adapter
+      - caddyfile
+      - --config
+      - /dev/stdin
+    stdin: "{{ piserv_hermes_desktop_previous_caddy_config }}"
+    stdin_add_newline: false
+  register: piserv_hermes_desktop_previous_adapted
   check_mode: false
   changed_when: false
   no_log: true
@@ -34,5 +54,7 @@
     that:
       - piserv_hermes_desktop_loaded.status | default(0) == 200
       - piserv_hermes_desktop_loaded.json is defined
-      - piserv_hermes_desktop_loaded.json == (piserv_hermes_desktop_adapted.stdout | from_json)
+      - >-
+        piserv_hermes_desktop_loaded.json == (piserv_hermes_desktop_adapted.stdout | from_json) or
+        piserv_hermes_desktop_loaded.json == (piserv_hermes_desktop_previous_adapted.stdout | from_json)
     fail_msg: The active Caddy configuration differs from the dedicated Desktop configuration. Review it before reloading.

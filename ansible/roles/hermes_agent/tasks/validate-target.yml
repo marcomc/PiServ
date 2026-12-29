@@ -8,6 +8,9 @@
 - name: Validate the dashboard HTTPS origin before changing the host
   ansible.builtin.import_tasks: validate-dashboard-origin.yml
 
+- name: Validate the optional second dashboard before any service changes
+  ansible.builtin.import_tasks: preflight-secondary-dashboard.yml
+
 - name: Assert supported Hermes Agent target platform
   ansible.builtin.assert:
     that:

@@ -44,3 +44,36 @@
         - [https://user@dashboard.example.test, true]
         - [https://dashboard.example.test/path, true]
         - ["https://dashboard.example.test\nOther=value", true]
+
+    - name: Render both instances with separate proxy origins
+      vars:
+        hermes_agent_dashboard_manage_basic_auth: true
+        hermes_agent_dashboard_public_url: https://dashboard.example.test:8443
+        hermes_agent_dashboard_secondary_url: https://lan.example.test
+        secondary_unit: >-
+          {{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/hermes-agent-dashboard-lan.service.j2') }}
+      block:
+        - name: Exercise secondary dashboard preconditions
+          ansible.builtin.import_tasks: ../tasks/validate-secondary-origin.yml
+
+        - name: Check both listeners and compare their runtime policy
+          ansible.builtin.assert:
+            that:
+              - "'Environment=HERMES_DASHBOARD_PUBLIC_URL=https://lan.example.test' in secondary_unit.splitlines()"
+              - "'--host 127.0.0.1 --port 9120 ' in secondary_unit"
+              - "'--host 127.0.0.1 --port 9119 ' in rendered_unit"
+              - "'--isolated' in secondary_unit and '--isolated' not in rendered_unit"
+              - "'PartOf=hermes-agent-dashboard.service' in secondary_unit.splitlines()"
+              - "'PartOf=' not in rendered_unit"
+              - "'Wants=hermes-agent-dashboard-lan.service' in rendered_unit.splitlines()"
+              - >-
+                secondary_unit.splitlines() | reject('match', '^(PartOf=|After=hermes-|Environment=HERMES_DASHBOARD_PUBLIC_URL=|ExecStart=)') | list
+                == rendered_unit.splitlines() | reject('match', '^(Wants=hermes-|Environment=HERMES_DASHBOARD_PUBLIC_URL=|ExecStart=)') | list
+
+    - name: Reject a conflicting or unprotected secondary listener
+      ansible.builtin.include_tasks: assert-invalid-secondary-origin.yml
+      loop:
+        - [https://lan.example.test, false, 9119]
+        - [https://lan.example.test, true, 9120]
+        - [https://lan.example.test:8080, true, 9119]
+        - [https://dashboard.example.test, true, 9119]

@@ -1,0 +1,66 @@
+---
+- name: Inspect the optional LAN dashboard unit
+  ansible.builtin.stat:
+    path: /etc/systemd/system/hermes-agent-dashboard-lan.service
+    follow: false
+  register: hermes_agent_secondary_unit
+
+- name: Refuse implicit abandonment of an installed LAN dashboard
+  ansible.builtin.assert:
+    that: hermes_agent_dashboard_secondary_url != '' or not hermes_agent_secondary_unit.stat.exists
+    fail_msg: Retire the reverse proxy and secondary service before removing the secondary URL.
+
+- name: Authenticate the secondary dashboard target
+  when: hermes_agent_dashboard_secondary_url != ''
+  block:
+    - name: Validate the independent dashboard origin
+      ansible.builtin.import_tasks: validate-secondary-origin.yml
+
+    - name: Inspect the effective secondary dashboard service
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - hermes-agent-dashboard-lan.service
+          - --property=FragmentPath,DropInPaths,LoadState,MainPID
+      register: hermes_agent_secondary_state
+      check_mode: false
+      changed_when: false
+
+    - name: Reject foreign secondary dashboard fragments and overrides
+      ansible.builtin.assert:
+        that:
+          - "'DropInPaths=' in hermes_agent_secondary_state.stdout_lines"
+          - >-
+            'LoadState=not-found' in hermes_agent_secondary_state.stdout_lines or
+            (hermes_agent_secondary_unit.stat.exists and
+             'FragmentPath=/etc/systemd/system/hermes-agent-dashboard-lan.service' in hermes_agent_secondary_state.stdout_lines)
+
+    - name: Authenticate any existing LAN dashboard
+      when: hermes_agent_secondary_unit.stat.exists
+      block:
+        - name: Require a protected secondary unit
+          ansible.builtin.assert:
+            that:
+              - hermes_agent_secondary_unit.stat.isreg and hermes_agent_secondary_unit.stat.nlink == 1
+              - hermes_agent_secondary_unit.stat.uid == 0 and hermes_agent_secondary_unit.stat.gid == 0
+              - hermes_agent_secondary_unit.stat.mode == '0644'
+
+        - name: Read the current LAN unit
+          ansible.builtin.slurp:
+            src: /etc/systemd/system/hermes-agent-dashboard-lan.service
+          register: hermes_agent_secondary_content
+          no_log: true
+
+        - name: Reject unmanaged secondary services
+          vars:
+            unit: "{{ hermes_agent_secondary_content.content | b64decode }}"
+          ansible.builtin.assert:
+            that:
+              - unit.startswith('# Managed by marcomc.hermes_agent\n')
+              - "('PartOf=' ~ hermes_agent_dashboard_service_name) in unit.splitlines()"
+
+    - name: Check for conflicting local listeners
+      ansible.builtin.import_tasks: check-secondary-socket.yml
+      vars:
+        hermes_agent_secondary_starting: false

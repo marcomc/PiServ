@@ -44,6 +44,7 @@
   ansible.builtin.assert:
     that:
       - hermes_agent_mcp_plugin_download is not changed
+      - hermes_agent_mcp_fetch is skipped
 
 - name: Create the legacy launcher directory in the fixture
   ansible.builtin.file:

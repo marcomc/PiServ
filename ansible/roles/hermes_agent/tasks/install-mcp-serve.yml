@@ -29,25 +29,39 @@
         hermes_agent_mcp_plugin_files | sort ==
         ['__init__.py', 'bridge.py', 'cli.py', 'hermes_tools.py', 'plugin.yaml'] | sort
 
-- name: Read official plugin files from the selected revision
-  ansible.builtin.uri:
-    url: >-
-      https://raw.githubusercontent.com/NousResearch/hermes-official-plugins/{{ hermes_agent_mcp_plugin_effective_revision }}/mcp-serve/{{ item }}
-    return_content: true
-  loop: "{{ hermes_agent_mcp_plugin_files }}"
-  delegate_to: localhost
-  become: false
-  register: hermes_agent_mcp_plugin_content
-  changed_when: false
-  check_mode: false
+- name: Fetch each immutable plugin revision once per host and playbook run
+  when: >-
+    hermes_agent_mcp_fetched_revision | default('') != hermes_agent_mcp_plugin_effective_revision or
+    hermes_agent_mcp_plugin_content.results | default([]) | map(attribute='item') | list != hermes_agent_mcp_plugin_files
+  block:
+    - name: Read official plugin files from the selected revision
+      ansible.builtin.uri:
+        url: >-
+          https://raw.githubusercontent.com/NousResearch/hermes-official-plugins/{{ hermes_agent_mcp_plugin_effective_revision }}/mcp-serve/{{ item }}
+        return_content: true
+      loop: "{{ hermes_agent_mcp_plugin_files }}"
+      delegate_to: localhost
+      become: false
+      register: hermes_agent_mcp_fetch
+      until: hermes_agent_mcp_fetch.status | default(-1) not in [429, 502, 503, 504]
+      retries: 3
+      delay: 10
+      changed_when: false
+      check_mode: false
 
-- name: Require nonempty official messaging plugin files
-  ansible.builtin.assert:
-    that:
-      - item.content | length > 0
-  loop: "{{ hermes_agent_mcp_plugin_content.results }}"
-  loop_control:
-    label: "{{ item.item }}"
+    - name: Require nonempty official messaging plugin files
+      ansible.builtin.assert:
+        that:
+          - item.content | length > 0
+      loop: "{{ hermes_agent_mcp_fetch.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Retain the verified revision and file bytes together for subsequent checks
+      ansible.builtin.set_fact:
+        hermes_agent_mcp_fetched_revision: "{{ hermes_agent_mcp_plugin_effective_revision }}"
+        hermes_agent_mcp_plugin_content: "{{ hermes_agent_mcp_fetch }}"
+      no_log: true
 
 - name: Inspect bundled plugin directory
   ansible.builtin.stat:
@@ -188,12 +202,10 @@
 
 - name: Install verified official messaging plugin files
   block:
-    - name: Download the official messaging plugin files
-      ansible.builtin.get_url:
-        url: >-
-          https://raw.githubusercontent.com/NousResearch/hermes-official-plugins/{{ hermes_agent_mcp_plugin_effective_revision }}/mcp-serve/{{ item.item }}
+    - name: Publish the exact official plugin bytes inspected on the controller
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
         dest: "{{ hermes_agent_install_dir }}/plugins/mcp-serve/{{ item.item }}"
-        checksum: "sha256:{{ item.content | hash('sha256') }}"
         owner: root
         group: root
         mode: "0644"

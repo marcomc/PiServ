@@ -9,8 +9,14 @@
 - Declare the canonical authenticated HTTPS origin on the loopback dashboard
   so Desktop can sign in and request WebSocket tickets through Tailscale Serve.
 
+- Support independent LAN HTTPS access through Caddy on a second authenticated
+  loopback listener. Preserve the existing certificate, shared chats and
+  credentials, the single scheduling Gateway and both Tailscale URLs.
+
 ### Hermes Agent preflight and role CI
 
+- Fetch the official messaging plugin once per immutable revision during a run,
+  retry transient upstream failures and publish the inspected bytes directly.
 - Batch managed path and inode checks on the target. Check for collisions
   without comparing every pair of outputs or reading file contents.
 - Enable Ansible pipelining for the essential Docker scenario to reduce

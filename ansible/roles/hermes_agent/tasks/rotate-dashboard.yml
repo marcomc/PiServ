@@ -2,6 +2,13 @@
 - name: Validate the rotation request
   ansible.builtin.include_tasks: validate-dashboard-rotation-request.yml
 
+- name: Authenticate any secondary dashboard before changing credentials
+  ansible.builtin.include_tasks: preflight-secondary-dashboard.yml
+
+- name: Require the configured LAN dashboard to be installed before rotation
+  ansible.builtin.assert:
+    that: hermes_agent_dashboard_secondary_url == '' or hermes_agent_secondary_unit.stat.exists
+
 - name: Validate the installed runtime
   ansible.builtin.include_tasks: resolve-installed-runtime.yml
 

@@ -3,6 +3,12 @@
 Description=Hermes Agent private dashboard
 After=network-online.target
 Wants=network-online.target
+{% if secondary_dashboard | default(false) %}
+PartOf={{ hermes_agent_dashboard_service_name }}
+After={{ hermes_agent_dashboard_service_name }}
+{% elif hermes_agent_dashboard_secondary_url | default('') %}
+Wants=hermes-agent-dashboard-lan.service
+{% endif %}
 
 [Service]
 Type=simple
@@ -25,7 +31,7 @@ Environment=HERMES_TUI_DIR={{ hermes_agent_dashboard_tui_runtime_dir }}
 EnvironmentFile={{ hermes_agent_home_assistant_mcp_token_env_file }}
 {% endif %}
 WorkingDirectory={{ hermes_agent_home }}/workspace
-ExecStart={{ hermes_agent_binary_path }} dashboard --host {{ hermes_agent_dashboard_host }} --port {{ hermes_agent_dashboard_port }} --no-open --skip-build
+ExecStart={{ hermes_agent_binary_path }} dashboard --host {{ hermes_agent_dashboard_host }} --port {{ hermes_agent_dashboard_port }} --no-open --skip-build{{ ' --isolated' if secondary_dashboard | default(false) else '' }}
 Restart=on-failure
 RestartSec=10
 {% with hermes_agent_service_lock_personality=true %}{% include 'hermes-service-hardening.j2' %}{% endwith %}

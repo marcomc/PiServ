@@ -150,7 +150,7 @@ Active implementation tracks:
 | Track | Purpose |
 | --- | --- |
 | [pCloud `pcloudcc` podcast storage](docs/tracks/pcloudcc-podcast-storage.md) | Build, validate, and automate the pCloud mount for scheduled podcast output |
-| [Hermes WebUI and Gateway](docs/runbooks/hermes-webui.md) | Access shared conversations through Hermex and manage scheduled jobs |
+| [Hermes WebUI and Gateway](docs/runbooks/hermes-webui.md) | Use Desktop over LAN or Tailscale HTTPS, share chats with Hermex and manage scheduled jobs |
 | [External SSD storage](docs/runbooks/external-storage.md) | Operate the PiServ-owned ext4 volume for shared data and backups |
 | [Wi-Fi connectivity watchdog](docs/runbooks/wifi-connectivity-watchdog.md) | Recover Wi-Fi after access-point or mesh outages |
 | [Hermes Agent](docs/tracks/hermes-agent-framework-research.md) | Run the persistent agent with an [SSH-only messaging bridge](docs/runbooks/hermes-mcp-ssh.md) and separate [agent delegation MCP](docs/runbooks/hermes-delegation-mcp-ssh.md) |

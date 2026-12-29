@@ -26,7 +26,7 @@ class HealthHandler(http.server.BaseHTTPRequestHandler):
     auth = True
 
     def do_GET(self):  # pylint: disable=invalid-name
-        self.send_response(self.status)
+        self.send_response(self.status if self.headers.get("Host") == HOSTNAME else 400)
         if self.status == 302:
             self.send_header("Location", "/api/health")
         self.send_header("Content-Type", "application/json")
@@ -71,7 +71,7 @@ class DesktopHttpsTests(unittest.TestCase):
             raise RuntimeError("The container needs a private IPv4 address")
         with Path("/etc/hosts").open("a", encoding="utf-8") as hosts:
             hosts.write(f"\n{cls.address} {HOSTNAME}\n")
-        cls.server = http.server.HTTPServer(("127.0.0.1", 9119), HealthHandler)
+        cls.server = http.server.HTTPServer(("127.0.0.1", 9120), HealthHandler)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
 
@@ -116,12 +116,12 @@ class DesktopHttpsTests(unittest.TestCase):
             check=True, capture_output=True,
         )
 
-    def create_config(self):
+    def create_config(self, port=9120):
         (CADDY / "Caddyfile").write_text(
             "{\n  auto_https disable_redirects\n}\n"
             f"https://{HOSTNAME} {{\n  bind {self.address}\n"
             f"  tls {TLS}/cert.pem {TLS}/key.pem\n"
-            "  reverse_proxy 127.0.0.1:9119\n}\n",
+            f"  reverse_proxy 127.0.0.1:{port}\n}}\n",
             encoding="utf-8",
         )
 
@@ -203,6 +203,7 @@ class DesktopHttpsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             fixture = Path(temporary)
             desired = {"apps": {"http": {"servers": {"desktop": {}}}}}
+            previous = {"apps": {"http": {"servers": {"desktop": {"upstream": "9119"}}}}}
             (fixture / "desired.json").write_text(json.dumps(desired), encoding="utf-8")
             (fixture / "state.json").write_text(
                 json.dumps({"config": desired, "served": "current"}), encoding="utf-8"
@@ -260,7 +261,8 @@ class DesktopHttpsTests(unittest.TestCase):
                 "p = pathlib.Path(os.environ['DESKTOP_FIXTURE'])\n"
                 "desired = json.loads((p / 'desired.json').read_text())\n"
                 "if sys.argv[1] == 'adapt':\n"
-                "    print(json.dumps(desired))\n"
+                "    source = sys.stdin.read()\n"
+                "    print(json.dumps({'apps': {'http': {'servers': {'desktop': {'upstream': '9119'}}}}} if '9119' in source else desired))\n"
                 "elif sys.argv[1] == 'reload' and '--force' in sys.argv:\n"
                 "    (p / 'state.json').write_text(json.dumps({'config': desired, 'served': 'current'}))\n"
                 "    (p / 'reloaded').write_text('yes')\n"
@@ -294,8 +296,30 @@ class DesktopHttpsTests(unittest.TestCase):
                             self.assert_rejected(result, "The active Caddy configuration differs")
                         self.assertEqual(state()["config"], config)
                         self.assertFalse((fixture / "reloaded").exists())
+                # Both the original disk state and an interrupted copy must be
+                # recognized without altering the certificate during check mode.
+                for port in (9119, 9120):
+                    with self.subTest(disk_port=port):
+                        self.create_config(port)
+                        (fixture / "state.json").write_text(
+                            json.dumps({"config": previous, "served": "current"}), encoding="utf-8"
+                        )
+                        before = [path.read_bytes() for path in (TLS / "cert.pem", TLS / "key.pem")]
+                        result = self.preview(env=env)
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertIn("changed=1", result.stdout)
+                        self.assertEqual(before, [path.read_bytes() for path in (TLS / "cert.pem", TLS / "key.pem")])
+                        self.assertIn(f"127.0.0.1:{port}", (CADDY / "Caddyfile").read_text())
+                with (CADDY / "Caddyfile").open("a", encoding="utf-8") as config_file:
+                    config_file.write("# unrelated route\n")
+                self.assert_rejected(self.preview(env=env), "Refusing an active Caddy")
+                UNIT_STATE.unlink()
+                self.assert_rejected(self.preview(env=env), "Refuse to replace an unrelated")
+                UNIT_STATE.write_text("caddy.service")
+                self.create_config()
                 for config, served, should_reload in (
                     (desired, "current", False),
+                    (previous, "current", True),
                     (foreign, "current", None),
                     (desired, "old", True),
                     (foreign, "old", None),
@@ -311,7 +335,8 @@ class DesktopHttpsTests(unittest.TestCase):
                              "--start-at-task", "Read the desired Caddy JSON as the service user",
                              "-e", json.dumps({"ansible_become": False,
                                  "piserv_hermes_desktop_hostname": HOSTNAME,
-                                 "piserv_hermes_desktop_bind": self.address})],
+                                 "piserv_hermes_desktop_bind": self.address,
+                                 "piserv_hermes_desktop_previous_caddy_config": "reverse_proxy 127.0.0.1:9119"})],
                             env=env, text=True, capture_output=True, check=False,
                         )
                         if should_reload is None:

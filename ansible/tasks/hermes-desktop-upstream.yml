@@ -1,7 +1,9 @@
 ---
 - name: Check the authenticated Desktop upstream without following redirects
   ansible.builtin.uri:
-    url: http://127.0.0.1:9119/api/health
+    url: "http://127.0.0.1:{{ piserv_hermes_desktop_probe_port | default(9119) }}/api/health"
+    headers:
+      Host: "{{ piserv_hermes_desktop_probe_host | default('127.0.0.1') }}"
     use_proxy: false
     use_netrc: false
     timeout: 5

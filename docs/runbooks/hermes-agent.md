@@ -38,7 +38,7 @@ Live state observed on 2026-07-31:
 | Enabled toolsets | `memory`, `skills`, `terminal`, `cronjob` |
 | Write gates | Memory and skill writes require approval; smart-home writes follow the managed activity policy |
 | Disabled toolsets | File, browser, code execution, built-in Home Assistant, and all other bundled toolsets |
-| Dashboard | Authenticated on LAN and Tailnet, port `9119` |
+| Dashboard | Authenticated HTTPS via Tailscale Serve and an optional separate LAN listener |
 | Dashboard chat | Prebuilt terminal UI bundle; no runtime `npm install` |
 | Backups | Daily full archive on `/mnt/external-data/backups/hermes-agent` |
 
@@ -587,10 +587,9 @@ ssh admin@<piserv-host> \
   'sudo rm /root/hermes-agent-dashboard-bootstrap-password'
 ```
 
-Open either `http://<piserv-lan-ip>:9119` on the trusted LAN or
-`http://<piserv-tailnet-name>:9119` through Tailnet. Tailscale encrypts its
-transport; direct LAN HTTP does not. Use only a trusted LAN until a separate
-TLS reverse-proxy deployment is approved.
+Follow [Desktop HTTPS](hermes-webui.md#desktop-https) for Tailscale and
+LAN access. Keep both upstream ports on loopback. The LAN instance follows
+primary service restarts, including dashboard credential rotation.
 
 The username is a deployment variable. Hermes stores an scrypt hash and
 session-signing secret in its private state. To rotate only the dashboard password,

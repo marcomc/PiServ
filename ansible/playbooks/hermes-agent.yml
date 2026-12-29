@@ -165,6 +165,8 @@
         hermes_agent_manage_dashboard_chat: true
         hermes_agent_dashboard_public_url: >-
           {{ piserv_hermes_agent_dashboard_public_url | default('') }}
+        hermes_agent_dashboard_secondary_url: >-
+          {{ 'https://' ~ piserv_hermes_desktop_hostname if piserv_hermes_desktop_hostname | default('') else '' }}
         hermes_agent_dashboard_host: >-
           {{ piserv_hermes_agent_dashboard_host }}
         hermes_agent_dashboard_manage_basic_auth: >-

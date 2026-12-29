@@ -207,6 +207,10 @@ argument_specs:
         type: str
         default: ""
         description: Optional canonical HTTPS origin for an authenticated reverse proxy.
+      hermes_agent_dashboard_secondary_url:
+        type: str
+        default: ""
+        description: Optional second authenticated HTTPS origin served on IPv4 loopback port 9120.
       hermes_agent_dashboard_port:
         type: int
         default: 9119
