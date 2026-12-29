@@ -224,7 +224,12 @@ def snapshot_database(home, relative, output):
     try:
         with sqlite3.connect(uri, uri=True, timeout=5) as source:
             with sqlite3.connect(output) as target:
+                # Keep the same read snapshot across batches. Reopening the WAL
+                # view on a read-only mount can restart every batch at page one.
+                source.execute("BEGIN")
+                source.execute("SELECT COUNT(*) FROM sqlite_schema").fetchone()
                 source.backup(target, pages=128, progress=progress, sleep=0.1)
+                source.rollback()
                 if target.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                     raise ValueError(f"SQLite integrity check failed: {relative}")
     except sqlite3.Error as exc:

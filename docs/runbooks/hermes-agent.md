@@ -726,7 +726,9 @@ unchanged. Unexpected unreadable files fail the backup.
 The writer verifies every payload against its SHA-256 inventory before atomic
 publication. Failed runs remove their partial archive and leave prior archives
 and retention untouched. SQLite databases are copied through the online backup
-API and checked for integrity. Regenerable runtime trees, caches, database
+API in one read transaction per database and checked for integrity. This keeps
+a consistent view of committed WAL data across batches on a read-only mount.
+Regenerable runtime trees, caches, database
 sidecars and Unix sockets are excluded.
 
 Use the role's restore helper for new archives. It restores recorded ownership,

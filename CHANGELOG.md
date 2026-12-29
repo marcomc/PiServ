@@ -57,6 +57,8 @@
 
 ### Hermes scheduled backups
 
+- Hold one SQLite read snapshot across page batches so delegated sessions
+  can be backed up on a read-only mount without restarting the copy.
 - Preserve the Agent role's existing backup group membership across storage
   runs. The storage playbook does not grant access to new accounts.
 - Stage only private installer records in a sandboxed oneshot and archive them

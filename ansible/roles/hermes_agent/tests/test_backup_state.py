@@ -112,6 +112,35 @@ class BackupStateTests(unittest.TestCase):
                              [("committed",)])
         restored.close()
 
+    def test_multistep_snapshot_keeps_one_wal_generation(self):
+        """A commit between page batches must not restart or mix the snapshot."""
+        live = self.home / "state.db"
+        writer = sqlite3.connect(live)
+        self.addCleanup(writer.close)
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE fixture (value BLOB)")
+        writer.execute("INSERT INTO fixture VALUES (zeroblob(1048576))")
+        writer.commit()
+        self.assertGreater(writer.execute("PRAGMA page_count").fetchone()[0], 128)
+        snapshot = self.root / "snapshot.db"
+        attempts = 0
+
+        def clock():
+            nonlocal attempts
+            attempts += 1
+            if attempts == 2:  # First progress callback after the initial deadline.
+                writer.execute("INSERT INTO fixture VALUES ('new generation')")
+                writer.commit()
+            return attempts
+
+        with mock.patch.object(BACKUP.time, "monotonic", side_effect=clock):
+            BACKUP.snapshot_database(self.home, "state.db", snapshot)
+        self.assertGreater(attempts, 2)
+        self.assertEqual(writer.execute("SELECT COUNT(*) FROM fixture").fetchone()[0], 2)
+        restored = sqlite3.connect(snapshot)
+        self.addCleanup(restored.close)
+        self.assertEqual(restored.execute("SELECT COUNT(*) FROM fixture").fetchone()[0], 1)
+
     def test_dormant_wal_database(self):
         """Snapshot a WAL-mode database after its sidecars have disappeared."""
         db = sqlite3.connect(self.home / "dormant.db")
