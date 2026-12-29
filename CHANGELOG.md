@@ -104,6 +104,9 @@
   Check the running service, authenticated sessions and private HTTPS route.
 - Run scheduled jobs in the Agent Gateway with the installed Hermes Python
   environment. Repair writable runtime paths without changing saved backups.
+- Preserve UniFi access for scheduled jobs when the installed Agent policy
+  enables it. Verify credential visibility and readability before reporting
+  Gateway readiness and restore isolation when UniFi is disabled.
 - Recover interrupted Agent upgrades by comparing the running services with
   the installed Hermes revision and Python environment. Prevent standalone
   deployments from accepting an unfinished installation or dependencies

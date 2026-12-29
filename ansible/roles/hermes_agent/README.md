@@ -255,6 +255,13 @@ entry point validates this shared runtime for a dependent WebUI without
 managing its service. Rerun dependent entry points after upgrades or changes
 to the shared policy, workspace bindings or service credentials.
 
+The Gateway follows the installed policy for the `unifi-network` CLI
+toolset. It masks `/etc/unifi-network-mcp` when the integration is disabled.
+When enabled, it runs the installed UniFi launcher's `--check-credentials`
+probe in the Gateway mount namespace with the service UID, GID and groups.
+Upgrade the UniFi role first. Its launcher checks the configured API key and
+any required session password without reading their contents.
+
 The installer withdraws the previous runtime record before modifying the
 checkout. It publishes the replacement only after verifying the revision,
 interpreter and dependencies. The Agent, Gateway and WebUI use the same

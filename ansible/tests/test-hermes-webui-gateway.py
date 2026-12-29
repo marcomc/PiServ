@@ -1,6 +1,6 @@
 """Run from the repository root in a disposable Debian container as root.
 
-Use SYS_PTRACE for cross-user metadata and SYS_ADMIN for isolated read-only bind mounts.
+Boot systemd for installer isolation as described in docs/runbooks/hermes-webui.md.
 Install Ansible, python3-yaml, python3-venv, Git, ACL and sudo. The fixture emulates systemd
 and Tailscale, uses a local Git repository, and never contacts a real host.
 """
@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import yaml
+from jinja2 import Environment, StrictUndefined
 
 ROOT = Path.cwd()
 PYTHON = Path("/usr/bin/python3")
@@ -243,6 +244,9 @@ elif args[0] in ('start', 'restart'):
                 source, target = value.split(':')
                 subprocess.run(['mount', '--bind', source, target], check=True)
                 subprocess.run(['mount', '-o', 'remount,bind,ro', target], check=True)
+            elif key == 'InaccessiblePaths' and value == '-/etc/unifi-network-mcp':
+                if Path(value[1:]).is_dir():
+                    subprocess.run(['mount', '-t', 'tmpfs', '-o', 'mode=000', 'tmpfs', value[1:]], check=True)
             elif key == 'EnvironmentFile':
                 env.update(line.split('=', 1) for line in Path(value).read_text().splitlines())
             elif key == 'Environment':
@@ -517,7 +521,9 @@ if (install / 'venv/rebuild').exists():
             self.assertTrue(drift.exists())
         drift.unlink()
         self.play(
-            play, variables, error="Require the requested checkout before refreshing the environment"
+            play,
+            variables,
+            error="Require the requested checkout before refreshing the environment",
         )
         self.assertFalse(RECORD.exists())
         self.play(play, variables, error="Restore a verified checkout")
@@ -888,6 +894,72 @@ if (install / 'venv/rebuild').exists():
         )
         self.assertIn("changed=0", self.play(service, settings))
 
+    def check_gateway_unifi(self, unit):
+        mask = "InaccessiblePaths=-/etc/unifi-network-mcp"
+        self.assertIn(mask, unit.read_text())
+        original = MANAGED.read_bytes()
+        directory = Path("/etc/unifi-network-mcp")
+        directory.mkdir(mode=0o750)
+        shutil.chown(directory, group="hermes-agent")
+        for name in ("api-key", "password"):
+            path = directory / name
+            path.write_text("fixture")
+            path.chmod(0o640)
+            shutil.chown(path, group="hermes-agent")
+        role = ROOT / "ansible/roles/unifi_network_mcp"
+        defaults = yaml.safe_load((role / "defaults/main.yml").read_text())
+        launcher = Path("/usr/local/bin/unifi-network-mcp")
+        environment = Environment(undefined=StrictUndefined)
+        environment.filters["to_json"] = json.dumps
+        environment.filters["bool"] = bool
+        template = environment.from_string(
+            (role / "templates/unifi-network-mcp.py.j2").read_text()
+        )
+        defaults.update(unifi_network_mcp_host="fixture.invalid")
+        launcher.write_text(
+            template.render(defaults, unifi_network_mcp_username="fixture")
+        )
+        launcher.chmod(0o755)
+        policy = yaml.safe_load(original)
+        policy["mcp_servers"] = {
+            "unifi-network": {"command": "/usr/local/bin/unifi-network-mcp"}
+        }
+        policy["platform_toolsets"]["cli"].append("unifi-network")
+        for path in (MANAGED, CONFIG):
+            path.write_text(yaml.safe_dump(policy))
+        self.play("hermes-gateway")
+        self.assertNotIn(mask, unit.read_text())
+        self.assertIn("changed=0", self.play("hermes-gateway"))
+        self.assertIn("changed=0", self.play("hermes-gateway", check=True))
+
+        # A previous unit was restarted with the mask, then replaced without a restart.
+        enabled = unit.read_text()
+        unit.write_text(enabled.replace("[Service]", "[Service]\n" + mask))
+        self.command("systemctl", "restart", "hermes-gateway.service")
+        unit.write_text(enabled)
+        self.assertIn("RUNNING HANDLER", self.play("hermes-gateway"))
+        self.assertIn("changed=0", self.play("hermes-gateway"))
+        password = directory / "password"
+        password.chmod(0o600)
+        api_only = {
+            "piserv_unifi_network_mcp_username": "",
+            "piserv_unifi_network_mcp_allow_writes": False,
+        }
+        # Stale inventory must not override a password-backed installed launcher.
+        self.play(
+            "hermes-gateway",
+            api_only,
+            error="Gateway cannot read a required UniFi credential",
+        )
+        launcher.write_text(template.render(defaults))
+        self.assertIn("changed=0", self.play("hermes-gateway"))
+        password.chmod(0o640)
+        for path in (MANAGED, CONFIG):
+            path.write_bytes(original)
+        self.play("hermes-gateway")
+        self.assertIn(mask, unit.read_text())
+        self.assertIn("changed=0", self.play("hermes-gateway"))
+
     def check_gateway(self):
         self.assertEqual(WORKSPACE.read_text(), "Preserve local workspace contents")
         self.assertEqual(WORKSPACE.stat().st_mode & 0o777, 0o644)
@@ -934,6 +1006,7 @@ if (install / 'venv/rebuild').exists():
         for path in (MANAGED, CONFIG):
             self.assertEqual(path.read_bytes(), before)
         self.assertTrue(Path("/tmp/hermes-gateway.service.enabled").exists())
+        self.check_gateway_unifi(unit)
         self.assertIn("changed=0", self.play("hermes-gateway"))
         self.assertIn("changed=0", self.play("hermes-gateway", check=True))
         previous = unit.read_text()

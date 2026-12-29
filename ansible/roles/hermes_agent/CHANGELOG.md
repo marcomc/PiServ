@@ -4,6 +4,8 @@ All notable changes to this role are documented here.
 
 ## [Unreleased]
 
+- Derive the Gateway's UniFi credential mask from the installed Agent policy.
+  Reconcile stale mounts and verify access under the running service identity.
 - Batch path resolution and inode checks during Codex preflight. Keep the
   active link and its versioned executable as the only allowed output pair
   with the same canonical path.

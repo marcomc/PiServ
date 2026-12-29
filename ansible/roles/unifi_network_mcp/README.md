@@ -21,6 +21,11 @@ with that group and mode `0640`. For session operations also provide
 `password` with the same metadata and set `unifi_network_mcp_username`.
 The role checks access without reading or changing the secret contents.
 
+Run `/usr/local/bin/unifi-network-mcp --check-credentials` as the runtime
+user to check the installed launcher's credential paths. The probe opens
+each required file, validates its metadata and closes it without reading it.
+It prints `credentials-ok` on success and never starts MCP or contacts UniFi.
+
 ## Usage
 
 Pass `unifi_network_mcp_host` as a hostname or IPv4 address without a scheme,

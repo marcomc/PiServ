@@ -9,6 +9,7 @@
       - "{{ hermes_agent_user }}"
       - "{{ hermes_agent_runtime_generation }}"
       - "{{ hermes_agent_policy_python | default('') }}"
+      - "{{ hermes_agent_policy_unifi | default('') }}"
     stdin: >-
       {{ ([{'source': hermes_agent_managed_config_path, 'destination': hermes_agent_home ~ '/config.yaml'}]
           + hermes_agent_dashboard_bind_read_only_paths) | to_json }}

@@ -95,7 +95,8 @@
           {{ lookup('ansible.builtin.template',
           playbook_dir ~ '/../roles/hermes_agent/templates/' ~ item[0],
           template_vars={
-            'hermes_agent_manage_unifi_network_mcp': item[1],
+            'hermes_agent_manage_unifi_network_mcp': item[1] if item[0] == 'hermes-agent-dashboard.service.j2' else not item[1],
+            'hermes_agent_gateway_uses_unifi': item[1],
             'hermes_agent_runtime_generation': 'fixture',
             'hermes_agent_service_uses_ha': false,
             'hermes_agent_service_config': {'stat': {'checksum': 'fixture'}},

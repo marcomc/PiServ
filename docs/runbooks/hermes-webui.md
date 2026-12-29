@@ -106,7 +106,12 @@ or expose a wildcard listener.
 
 The Agent playbook enables the `cronjob` tool. The separate Gateway playbook
 validates that policy without rewriting it, enables the daemon and waits for
-a positive scheduler signal. Run the following on the host.
+a positive scheduler signal. If the installed Agent enables UniFi, the
+Gateway must be able to open the API key and any password required by the
+installed launcher. Upgrade the launcher with the Agent playbook before
+running the standalone Gateway playbook. The probe uses the Gateway mount
+namespace and service identity. It makes no controller requests.
+Run the following on the host.
 
 ```sh
 sudo systemctl is-enabled hermes-agent-dashboard hermes-gateway hermes-webui
@@ -174,19 +179,28 @@ does not establish chat or scheduler functionality.
 ## Local regression checks
 
 The Debian fixture uses a real loopback process, local Git and test doubles
-for systemd and Serve. Process verification needs access to a different
-user’s process metadata and private mount namespaces in this isolated
-test container. Keep both capabilities confined to the fixture. Run the following
-from the repository root.
+for service control and Serve. Installer isolation requires systemd as PID 1.
+Use a disposable Docker host for the privileged container. Stream tracked
+files from the repository root so local credentials stay outside the fixture.
 
 ```sh
-docker run --rm --cap-add=SYS_PTRACE --cap-add=SYS_ADMIN -v "$PWD:/repo:ro" -w /repo --entrypoint /bin/sh \
-  geerlingguy/docker-debian13-ansible:latest -ec '
+(
+  set -e
+  cid=$(docker run --rm -d --privileged --cgroupns=host \
+    -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+    geerlingguy/docker-debian13-ansible:latest /lib/systemd/systemd)
+  trap 'docker stop "$cid" >/dev/null' EXIT
+  git ls-files -z -- ansible ansible.cfg | tar -cf - --null -T - | docker exec -i "$cid" /bin/sh -ec '
+    mkdir /repo
+    cd /repo
+    tar -xf -
     apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git acl python3-venv python3-yaml
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git acl python3-venv python3-yaml python3-jinja2 sudo
     export ANSIBLE_ROLES_PATH=/repo/ansible/roles
     export ANSIBLE_LOCAL_TEMP=/tmp/ansible-controller
+    export ANSIBLE_PIPELINING=true
     /usr/bin/python3 -m unittest discover -s ansible/roles/hermes_webui/tests -v
     /usr/bin/python3 ansible/tests/test-hermes-webui-gateway.py -v
   '
+)
 ```
