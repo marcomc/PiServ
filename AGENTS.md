@@ -121,6 +121,12 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
 - For numeric role settings rendered into timeout, retry, or recovery logic,
   validate the uncast value and cross-setting ordering before applying an
   `int` filter; invalid input must not silently become zero.
+- Before an authorized SDIO Wi-Fi recovery, verify an independent management
+  path. If none exists, do not start remotely unless a viable out-of-band or
+  on-site recovery path is prepared. Inspect every bound SDIO function and
+  confirm no unrelated device is bound to the modules being reloaded; stop if
+  one is. Then verify firmware initialization, interface presence, association,
+  DHCP, and connectivity separately.
 - For boot-time services that deliver through an external DNS-dependent
   transport, treat `network-online.target` as insufficient readiness. Do not
   perform unbounded DNS or metadata work before the bounded delivery path; use

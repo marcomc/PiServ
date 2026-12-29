@@ -30,6 +30,16 @@ permission hardening have passed. Reboot recovery, external pCloud visibility,
 repeatable health-check automation, and scheduled workload integration have
 passed.
 
+On 2026-12-18, `findmnt --mountpoint /mnt/pcloud` found no mount while
+`systemctl --user status pcloudcc.service` reported the process running.
+The journal showed `BAD_LOGIN_TOKEN` from 2026-12-10 and a later reported
+upload queue of 3,011 files (5.03 GB). The service was stopped for recovery;
+its unmount stop command reported that no mount was present. A private,
+checksum-verified copy of the complete client state and cache was retained
+under the operator’s private state directory (about 11 GB).
+Recovery requires an interactive account login, followed by service and mount
+health checks. Preserve the recovery copy until the queued data is reconciled.
+
 ## Preconditions
 
 - PiServ is reachable as `admin@PiServ.local`.
