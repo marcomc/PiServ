@@ -4,6 +4,9 @@
 
 ## [0.8.0] - Unreleased
 
+- Load Debian PyYAML explicitly in the Hermes startup guard when the PM
+  environment does not provide it, without modifying the managed runtime.
+
 - Preserve user-managed Hermes models, plugins, MCP servers, skills and scheduled
   jobs across Ansible runs, backups and restoration.
 - Use Hermes-managed `uvx` for user-owned MCP servers. Preserve its tool store

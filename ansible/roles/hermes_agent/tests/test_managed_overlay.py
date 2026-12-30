@@ -246,6 +246,7 @@ class OverlayTests(unittest.TestCase):
             with zipfile.ZipFile(io.BytesIO(), "w") as archive, self.assertRaises(ValueError):
                 backup.write_overlay(archive, root, {})
 
+    @mock.patch.object(guard, "load_system_yaml", new=lambda: __import__("yaml"))
     def test_guard_rejects_fail_open_native_loader(self):
         policy = {"model": {}, "agent": {"disabled_toolsets": ["terminal"]},
                   "memory": {"write_approval": True},
@@ -486,6 +487,7 @@ class OverlayTests(unittest.TestCase):
         result = migration.migrate({}, {}, self.seed)
         self.assertEqual(result["mcp_servers"], {})
 
+    @mock.patch.object(guard, "load_system_yaml", new=lambda: __import__("yaml"))
     def test_guard_rejects_missing_required_dashboard_auth(self):
         policy = {"agent": {"disabled_toolsets": ["terminal"]},
                   "memory": {"write_approval": True},
@@ -585,10 +587,16 @@ class OverlayTests(unittest.TestCase):
     def test_user_plugin_toolsets_can_be_selected(self):
         config = {"platform_toolsets": {"cli": ["memory", "user_plugin"]}, "mcp_servers": {}}
         guard.check_selection(config, ["memory"], ["terminal"], ["user_plugin"])
-        with self.assertRaisesRegex(ValueError, "collides"):
-            guard.check_selection(config, ["memory"], ["terminal"], ["terminal"])
+        guard.check_selection(config, ["memory"], ["terminal"], ["user_plugin", "terminal"])
         with self.assertRaisesRegex(ValueError, "Unknown"):
             guard.check_selection(config, ["memory"], ["terminal"], [])
+
+    def test_discovered_denied_plugin_is_not_selected(self):
+        config = {"platform_toolsets": {"cli": ["memory"]}, "mcp_servers": {}}
+        guard.check_selection(config, ["memory"], ["a2a"], ["a2a"])
+        config["platform_toolsets"]["cli"].append("a2a")
+        with self.assertRaisesRegex(ValueError, "Denied toolset selected"):
+            guard.check_selection(config, ["memory"], ["a2a"], ["a2a"])
 
     def test_explicit_no_mcp_remains_available(self):
         guard.check_selection(

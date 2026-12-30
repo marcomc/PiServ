@@ -267,8 +267,9 @@ Memory and user-profile enablement are seeded in the user file, while approval
 requirements remain managed. Do not add MCP names to `platform_toolsets.cli`
 when all enabled connectors should be available. The startup guard rejects
 explicit MCP selections that would exclude future connectors. User-installed
-plugin toolsets can be selected independently. Hermes MCP-disable options
-still apply.
+plugin toolsets can be selected independently. A discovered plugin with a
+denied toolset name remains unavailable for selection. Hermes MCP-disable
+options still apply.
 
 On initial provisioning, `hermes_agent_manage_home_assistant_mcp` seeds an
 initially enabled Home Assistant connector. A durable
@@ -287,8 +288,11 @@ policy and installation defaults. A private `config.yaml.pre-overlay-*` copy
 preserves the original bytes. The legacy `.hermes-config.yaml` is retained for
 recovery. Complete any pending dashboard rotation before migration.
 
-The startup guard authenticates the managed path and checks the native loader's
-effective policy and built-in tool restrictions. A Hermes release without the
+The startup guard runs with the selected Hermes Python for native loader imports
+and loads PyYAML from the root-controlled Debian `python3-yaml` package. It does
+not add the system package directory to the venv search path or modify the PM
+environment. The guard authenticates the managed path and checks the native
+loader's effective policy and built-in tool restrictions. A Hermes release without the
 required managed-scope API fails startup. Restart services after policy changes.
 Additional service-specific credential masks can be supplied through
 `hermes_agent_service_inaccessible_paths` by the consuming deployment.
