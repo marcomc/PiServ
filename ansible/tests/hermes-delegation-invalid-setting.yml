@@ -1,0 +1,23 @@
+---
+- name: Reject each invalid delegation limit before rendering
+  block:
+    - name: Validate alternate Gateway settings
+      ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
+      vars:
+        piserv_hermes_delegation_mcp_adapter_path: >-
+          /usr/local/libexec/hermes-agent/{{ invalid_setting.filename | default('fixture.gateway.py') }}
+        piserv_hermes_delegation_mcp_timeout_seconds: "{{ invalid_setting.timeout | default(300) }}"
+        piserv_hermes_delegation_mcp_terminate_grace_seconds: "{{ invalid_setting.grace | default(5) }}"
+        piserv_hermes_delegation_mcp_runtime_max_seconds: "{{ invalid_setting.lifetime | default(3600) }}"
+        piserv_hermes_delegation_mcp_memory_max_bytes: "{{ invalid_setting.memory | default(1073741824) }}"
+        piserv_hermes_delegation_mcp_max_prompt_bytes: "{{ invalid_setting.prompt | default(32768) }}"
+        piserv_hermes_delegation_mcp_max_output_bytes: "{{ invalid_setting.output | default(1048576) }}"
+    - name: Fail if an invalid setting was accepted
+      ansible.builtin.fail:
+        msg: "Unexpected acceptance of {{ invalid_setting }}"
+  rescue:
+    - name: Require deliberate bounds rejection
+      ansible.builtin.assert:
+        that:
+          - ansible_failed_task.name == 'Require bounded Hermes Gateway delegation settings'
+          - ansible_failed_result.assertion is defined

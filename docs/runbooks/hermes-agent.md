@@ -297,16 +297,11 @@ file when the entry is enabled. Removing or disabling the entry removes that
 binding on the next configuration run.
 
 Set `piserv_hermes_agent_home_assistant_mcp_token_env_file` to select a
-private `.env` file directly inside the Hermes home. The delegation broker
-resolves `${NAME}` references in the configured URL and headers from that
-file only. Use plain, unquoted `NAME=value` assignments. The broker rejects
-duplicate names, control characters, quotes and backslashes in values.
-
-The broker accepts HTTP(S) targets with the `/api/mcp` path and reserves
-the HTTP transport headers it manages itself. Other headers must have string
-values. The generated broker is root-only because literal connector settings
-can contain secrets. The delegated process receives a socket and never receives
-the credential file or resolved headers.
+private environment file inside the Hermes home. The running Gateway loads
+the file for an enabled connector. Delegated tasks use the same Gateway and
+connector configuration as other Gateway sessions. Before replacing an older
+delegation installation, follow the external legacy-retirement preflight in
+[the delegation runbook](hermes-delegation-mcp-ssh.md).
 
 ## Configure the Home Assistant Token
 
@@ -562,8 +557,9 @@ The full installation entry point imports this playbook after external storage
 and the Home Assistant MQTT Agent.
 
 During an upgrade, the installer runs in a transient systemd service with an
-empty read-only view of the profiles directory. The managed delegated profiles
-remain on the host and are reconciled by Ansible. If the installer reuses the
+empty read-only view of the profiles directory. User profiles remain on the
+host. SSH delegation uses the primary Gateway without a separate profile.
+If the installer reuses the
 previous package environment, the role runs PM repair as the Hermes runtime
 identity against the verified checkout. It temporarily grants that identity
 write access to the PM generations directory and revokes access in the task's

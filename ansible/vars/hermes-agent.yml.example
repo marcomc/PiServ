@@ -62,10 +62,6 @@ piserv_hermes_mcp_ssh_source_authorized_keys_path: >-
 # intentionally shares Hermes's configured capabilities, including enabled
 # Home Assistant writes; Home Assistant exposure and credentials are the
 # capability boundary.
-# Required in the ignored host-local file when delegation is enabled.
-# Use [] only when no external credential paths need masking.
-# piserv_hermes_delegation_mcp_credential_paths:
-#   - /etc/example-service
 piserv_hermes_delegation_mcp_ssh_manage: true
 piserv_hermes_delegation_mcp_ssh_user: codex-hermes-delegate
 piserv_hermes_delegation_mcp_ssh_group: codex-hermes-delegate
@@ -90,30 +86,13 @@ piserv_hermes_delegation_mcp_ssh_source_user: admin
 piserv_hermes_delegation_mcp_ssh_source_authorized_keys_path: >-
   /home/admin/.ssh/authorized_keys
 piserv_hermes_delegation_mcp_adapter_path: >-
-  /usr/local/libexec/hermes-agent/hermes-delegation-mcp.py
+  /usr/local/libexec/hermes-agent/hermes-delegation-mcp.gateway.py
 piserv_hermes_delegation_mcp_python_path: >-
   {{ hermes_agent_runtime_venv }}/bin/python
 piserv_hermes_delegation_mcp_timeout_seconds: 300
+piserv_hermes_delegation_mcp_runtime_max_seconds: 3600
 piserv_hermes_delegation_mcp_terminate_grace_seconds: 5
 piserv_hermes_delegation_mcp_max_prompt_bytes: 32768
 piserv_hermes_delegation_mcp_max_output_bytes: 1048576
-piserv_hermes_delegation_mcp_max_turns: 50
-piserv_hermes_delegation_mcp_managed_dir: >-
-  /usr/local/lib/hermes-agent/delegation
-piserv_hermes_delegation_mcp_config_path: >-
-  {{ piserv_hermes_delegation_mcp_managed_dir }}/config.yaml
-piserv_hermes_delegation_mcp_environment_path: >-
-  {{ piserv_hermes_delegation_mcp_managed_dir }}/.env
-piserv_hermes_delegation_mcp_home: >-
-  {{ hermes_agent_home }}/profiles/delegation
-piserv_hermes_delegation_mcp_native_toolsets:
-  - delegation
-  - file
-  - memory
-  - session_search
-  - skills
-  - terminal
-  - todo
-piserv_hermes_delegation_mcp_integration_toolsets: >-
-  {{ [piserv_hermes_agent_home_assistant_mcp_name]
-  if (hermes_agent_service_uses_ha | default(piserv_hermes_agent_manage_home_assistant_mcp) | bool) else [] }}
+piserv_hermes_delegation_mcp_memory_max_bytes: 1073741824
+piserv_hermes_delegation_mcp_limit_as_bytes: 1073741824

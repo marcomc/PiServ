@@ -7,6 +7,8 @@
 - Release SQLite snapshot connections and omit transient Hermes downloader locks
   and native uv and pnpm caches from scheduled backups.
 
+- Route restricted SSH delegation to the existing Hermes Gateway using its effective policy.
+
 - Load Debian PyYAML explicitly in the Hermes startup guard when the PM
   environment does not provide it, without modifying the managed runtime.
 
@@ -17,7 +19,7 @@
 - Retire the UniFi-specific MCP installer while retaining existing installations,
   credentials and user configuration for migration.
 - Seed the Home Assistant connector by default while allowing its manual update
-  or removal. Keep delegation credential masks in private host-local settings.
+  or removal.
 
 - Support a separate authenticated LAN HTTPS hostname for Hermes WebUI,
   alongside the Desktop backend. Document the external DNS prerequisites.

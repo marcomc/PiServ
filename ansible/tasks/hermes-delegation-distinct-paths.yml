@@ -1,0 +1,57 @@
+---
+- name: Reject duplicate endpoint destination paths
+  ansible.builtin.assert:
+    that: delegation_checked_paths | unique | length == delegation_checked_paths | length
+    fail_msg: Hermes endpoint destinations must be distinct.
+
+- name: Reset endpoint destination inode identities
+  ansible.builtin.set_fact:
+    delegation_destination_inodes: []
+
+- name: Canonicalize SSH endpoint destinations
+  ansible.builtin.command:
+    argv:
+      - "{{ delegation_realpath }}"
+      - -m
+      - "{{ item }}"
+  loop: "{{ delegation_checked_paths }}"
+  register: delegation_canonical_destinations
+  changed_when: false
+  check_mode: false
+
+- name: Reject symlinked or noncanonical endpoint destinations
+  ansible.builtin.assert:
+    that:
+      - item.stdout == item.item
+    fail_msg: "Hermes endpoint destination is an alias: {{ item.item }}"
+  loop: "{{ delegation_canonical_destinations.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Inspect endpoint destination identities
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  loop: "{{ delegation_checked_paths }}"
+  register: delegation_destination_stats
+  check_mode: false
+
+- name: Record existing endpoint destination inode identities
+  ansible.builtin.set_fact:
+    delegation_destination_inodes: >-
+      {{ (delegation_destination_inodes | default([])) +
+      [item.stat.dev | string ~ ':' ~ item.stat.inode | string] }}
+  loop: "{{ delegation_destination_stats.results }}"
+  when: item.stat.exists
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Reject hard-linked endpoint destinations
+  ansible.builtin.assert:
+    that:
+      - >-
+        delegation_destination_inodes | default([]) | unique | length ==
+        delegation_destination_inodes | default([]) | length
+    fail_msg: Hermes endpoint destinations must not share an inode.

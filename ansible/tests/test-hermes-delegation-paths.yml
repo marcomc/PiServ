@@ -1,0 +1,96 @@
+---
+- name: Check delegation destination alias rejection
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Create a private fixture root
+      ansible.builtin.tempfile:
+        state: directory
+      register: delegation_fixture
+      check_mode: false
+    - name: Exercise path checks
+      block:
+        - name: Create first fixture file
+          ansible.builtin.copy:
+            content: fixture
+            dest: "{{ delegation_fixture.path }}/one"
+            mode: "0600"
+          check_mode: false
+        - name: Create hard link to first fixture
+          ansible.builtin.file:
+            src: "{{ delegation_fixture.path }}/one"
+            dest: "{{ delegation_fixture.path }}/hard"
+            state: hard
+            mode: "0600"
+          check_mode: false
+        - name: Create symlinked fixture parent
+          ansible.builtin.file:
+            src: "{{ delegation_fixture.path }}"
+            dest: "{{ delegation_fixture.path }}-link"
+            state: link
+          check_mode: false
+        - name: Accept separate canonical destinations
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-distinct-paths.yml
+          vars:
+            delegation_checked_paths:
+              - "{{ delegation_fixture.path }}/one"
+              - "{{ delegation_fixture.path }}/absent"
+            delegation_realpath: /usr/bin/realpath
+        - name: Reject duplicate destination
+          block:
+            - name: Check duplicate paths
+              ansible.builtin.include_tasks: ../tasks/hermes-delegation-distinct-paths.yml
+              vars:
+                delegation_checked_paths:
+                  - "{{ delegation_fixture.path }}/one"
+                  - "{{ delegation_fixture.path }}/one"
+                delegation_realpath: /usr/bin/realpath
+            - name: Fail on unexpected duplicate acceptance
+              ansible.builtin.fail:
+                msg: Unexpected duplicate acceptance
+          rescue:
+            - name: Require duplicate assertion failure
+              ansible.builtin.assert:
+                that: ansible_failed_task.name == 'Reject duplicate endpoint destination paths'
+        - name: Reject a hard-linked destination
+          block:
+            - name: Check hard links
+              ansible.builtin.include_tasks: ../tasks/hermes-delegation-distinct-paths.yml
+              vars:
+                delegation_checked_paths:
+                  - "{{ delegation_fixture.path }}/one"
+                  - "{{ delegation_fixture.path }}/hard"
+                delegation_realpath: /usr/bin/realpath
+            - name: Fail on unexpected hard-link acceptance
+              ansible.builtin.fail:
+                msg: Unexpected hard-link acceptance
+          rescue:
+            - name: Require hard-link assertion failure
+              ansible.builtin.assert:
+                that: ansible_failed_task.name == 'Reject hard-linked endpoint destinations'
+        - name: Reject a symlinked parent destination
+          block:
+            - name: Check symlinked parent
+              ansible.builtin.include_tasks: ../tasks/hermes-delegation-distinct-paths.yml
+              vars:
+                delegation_checked_paths:
+                  - "{{ delegation_fixture.path }}-link/absent"
+                delegation_realpath: /usr/bin/realpath
+            - name: Fail on unexpected symlink acceptance
+              ansible.builtin.fail:
+                msg: Unexpected symlink acceptance
+          rescue:
+            - name: Require canonical path assertion failure
+              ansible.builtin.assert:
+                that: ansible_failed_task.name == 'Reject symlinked or noncanonical endpoint destinations'
+      always:
+        - name: Remove fixture symlink
+          ansible.builtin.file:
+            path: "{{ delegation_fixture.path }}-link"
+            state: absent
+          check_mode: false
+        - name: Remove fixture root
+          ansible.builtin.file:
+            path: "{{ delegation_fixture.path }}"
+            state: absent
+          check_mode: false

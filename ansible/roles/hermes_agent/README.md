@@ -254,8 +254,8 @@ Hermes resolves bare `uvx` commands through its own package manager on
 supported platforms. Configure MCP commands and arguments in the private user
 configuration. Pin package versions when reproducibility is required.
 The role does not install or remove individual MCP packages or change their
-credentials. The network-isolated delegated profile retains its brokered
-connectors and cannot fetch remote packages.
+credentials. Clients that delegate to the active Gateway use its configured
+connectors, runtime identity and effective permissions.
 
 ## Native managed configuration
 
@@ -299,9 +299,8 @@ Additional service-specific credential masks can be supplied through
 
 Dependent clients must use the same effective configuration. WebUI versions
 that read raw YAML require an integration change to apply the native overlay
-for reads while writing only the user file. External integration tasks, SSH
-wrappers and delegation must adopt the new paths and remove full-file binds. Delegation
-must keep its separate managed scope and restricted identity.
+for reads while writing only the user file. External integration tasks and
+SSH wrappers must use the current paths and avoid full-file binds.
 
 Scheduled backups include the user home, the overlay, the startup guard and
 its tool policy and runtime provenance record.

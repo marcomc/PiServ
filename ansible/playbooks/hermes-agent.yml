@@ -52,19 +52,6 @@
       - ../vars/external-storage.yml
       - ../vars/external-storage.yml.example
   pre_tasks:
-    - name: Validate delegation credential paths
-      ansible.builtin.include_tasks: ../tasks/hermes-delegation-credential-paths.yml
-      when: piserv_hermes_delegation_mcp_ssh_manage | bool
-
-    - name: Validate the managed policy directory used by delegation
-      ansible.builtin.assert:
-        that:
-          - hermes_agent_managed_dir is defined
-          - hermes_agent_managed_dir is match('^/[A-Za-z0-9_./-]+/[.]hermes-managed$')
-          - "'/../' not in hermes_agent_managed_dir"
-          - "'/./' not in hermes_agent_managed_dir"
-      when: piserv_hermes_delegation_mcp_ssh_manage | bool
-
     - name: Validate concrete external backup storage identity and layout
       ansible.builtin.include_tasks: ../tasks/external-storage-preflight.yml
 
@@ -146,32 +133,35 @@
         - "'terminal' in (hermes_agent_effective_policy.platform_toolsets.cli | default([]))"
         - "'terminal' not in (hermes_agent_effective_policy.agent.disabled_toolsets | default([]))"
 
-    - name: Validate delegation destinations before configuring either SSH endpoint
-      ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
+    - name: Check delegation prerequisites before either endpoint changes
       when: piserv_hermes_delegation_mcp_ssh_manage | bool
+      block:
+        - name: Validate Gateway settings and destination identities
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-destinations.yml
+
+        - name: Verify the Hermes runtime and the installed Gateway adapter
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-preflight.yml
 
     - name: Reset predicted predecessor policies for this host
       ansible.builtin.set_fact:
         piserv_hermes_mcp_ssh_predicted_preceding_config_paths: []
 
-    - name: Configure restricted SSH access to the Hermes MCP server
-      ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh.yml
+    - name: Manage the messaging SSH endpoint
       when: piserv_hermes_mcp_ssh_manage | bool
+      block:
+        - name: Configure restricted SSH access to the Hermes MCP server
+          ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh.yml
 
-    - name: Record the messaging policy predicted during check mode
-      ansible.builtin.set_fact:
-        piserv_hermes_mcp_ssh_predicted_preceding_config_paths:
-          - "{{ piserv_hermes_mcp_ssh_sshd_config_path }}"
-      when:
-        - ansible_check_mode
-        - piserv_hermes_mcp_ssh_manage | bool
-        - piserv_hermes_mcp_ssh_forced_command_policy.changed
-
-    - name: Install the Hermes delegation MCP adapter
-      ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-adapter.yml
-      when: piserv_hermes_delegation_mcp_ssh_manage | bool
+        - name: Record the messaging policy predicted during check mode
+          ansible.builtin.set_fact:
+            piserv_hermes_mcp_ssh_predicted_preceding_config_paths:
+              - "{{ piserv_hermes_mcp_ssh_sshd_config_path }}"
+          when:
+            - ansible_check_mode
+            - piserv_hermes_mcp_ssh_forced_command_policy.changed
 
     - name: Configure restricted SSH access to Hermes delegation
+      when: piserv_hermes_delegation_mcp_ssh_manage | bool
       ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh.yml
       vars:
         piserv_hermes_mcp_ssh_user: "{{ piserv_hermes_delegation_mcp_ssh_user }}"
@@ -190,15 +180,13 @@
         piserv_hermes_mcp_ssh_state_path: >-
           {{ piserv_hermes_delegation_mcp_ssh_state_path }}
         piserv_hermes_mcp_ssh_trusted_preceding_match_configs: >-
-          {{ piserv_hermes_delegation_mcp_ssh_trusted_preceding_match_configs
-          if (piserv_hermes_mcp_ssh_manage | bool) else [] }}
+          {{ delegation_trusted_predecessors }}
         piserv_hermes_mcp_ssh_copy_admin_authorized_keys: >-
           {{ piserv_hermes_delegation_mcp_ssh_copy_admin_authorized_keys }}
         piserv_hermes_mcp_ssh_source_user: >-
           {{ piserv_hermes_delegation_mcp_ssh_source_user }}
         piserv_hermes_mcp_ssh_source_authorized_keys_path: >-
           {{ piserv_hermes_delegation_mcp_ssh_source_authorized_keys_path }}
-      when: piserv_hermes_delegation_mcp_ssh_manage | bool
 
   handlers:
     - name: Reload SSH service
