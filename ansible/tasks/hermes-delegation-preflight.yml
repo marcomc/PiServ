@@ -62,6 +62,15 @@
                 delegation_adapter_header.stdout_lines | first | default('') ==
                 '# Managed by Ansible. Hermes Gateway delegation adapter.'
 
+    - name: Report deferred Gateway import validation
+      ansible.builtin.debug:
+        msg: >-
+          The Hermes runtime or service dependencies are pending. Gateway imports
+          cannot be verified until bootstrap completes.
+      when:
+        - ansible_check_mode
+        - hermes_agent_runtime_preview_pending | default(false) | bool
+
     - name: Verify native Gateway imports as the Hermes service identity
       ansible.builtin.script:
         cmd: >-
@@ -76,3 +85,6 @@
         HERMES_MANAGED_DIR: "{{ hermes_agent_managed_dir | default(hermes_agent_install_dir ~ '/.hermes-managed') }}"
       changed_when: false
       check_mode: false
+      when: >-
+        not ansible_check_mode or
+        not (hermes_agent_runtime_preview_pending | default(false) | bool)

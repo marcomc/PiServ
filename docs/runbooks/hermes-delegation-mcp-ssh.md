@@ -43,8 +43,10 @@ After SSH policy and key checks it installs the validated Gateway adapter at
 its own path and atomically switches the delegation wrapper. An interrupted
 switch leaves the previous pair on disk. Check the key set, correct the
 failure and rerun the play. Retire the obsolete adapter separately after
-verifying the new endpoint. Fresh check mode defers imports until the runtime
-exists. The Gateway play starts the owner. With messaging management disabled,
+verifying the new endpoint. Check mode defers imports when the runtime is fresh
+or its installation or dependency bootstrap is pending. It still authenticates
+any existing adapter; apply and converged checks require the native imports.
+The Gateway play starts the owner. With messaging management disabled,
 an installed messaging policy must still match the configured predecessor.
 
 ## Configure a client

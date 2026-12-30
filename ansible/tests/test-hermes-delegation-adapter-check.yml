@@ -118,12 +118,32 @@
             - name: Require the adapter identity check to fail
               ansible.builtin.assert:
                 that: ansible_failed_task.name == 'Refuse to replace an unmanaged Gateway adapter'
+        - name: Reject an unrelated adapter even with a pending runtime
+          block:
+            - name: Inspect an unmarked adapter during a pending runtime preview
+              ansible.builtin.include_tasks: ../tasks/hermes-delegation-preflight.yml
+              vars:
+                hermes_agent_runtime_preview_pending: true
+            - name: Fail if a pending runtime allowed an unmarked adapter
+              ansible.builtin.fail:
+                msg: Runtime deferral must not bypass adapter authentication.
+          rescue:
+            - name: Require the pending preview to authenticate the adapter
+              ansible.builtin.assert:
+                that: ansible_failed_task.name == 'Refuse to replace an unmanaged Gateway adapter'
         - name: Prepare an earlier managed adapter
           ansible.builtin.copy:
             content: "# Managed by Ansible. Hermes Gateway delegation adapter.\n# fixture\n"
             dest: "{{ piserv_hermes_delegation_mcp_adapter_path }}"
             mode: "0755"
           check_mode: false
+        - name: Defer import probing for a pending runtime in check mode
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-preflight.yml
+          vars:
+            hermes_agent_runtime_preview_pending: true
+        - name: Require pending runtime preview to retain its existing-install classification
+          ansible.builtin.assert:
+            that: not delegation_fresh_preview | bool
         - name: Reject a runtime without native Gateway imports in check mode
           block:
             - name: Inspect an incompatible runtime
