@@ -65,7 +65,7 @@
 
 - name: Install Hermes Agent system packages
   ansible.builtin.apt:
-    name: "{{ hermes_agent_packages }}"
+    name: "{{ (hermes_agent_packages + ['python3-yaml']) | unique | list }}"
     state: present
     update_cache: true
     cache_valid_time: 3600

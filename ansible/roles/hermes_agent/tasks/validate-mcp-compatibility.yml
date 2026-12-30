@@ -137,7 +137,7 @@
   become_user: "{{ hermes_agent_user }}"
   ansible.builtin.command:
     argv:
-      - "{{ hermes_agent_runtime_venv }}/bin/python"
+      - /usr/bin/python3
       - -B
       - "{{ hermes_agent_install_dir }}/.hermes-migrate-user-config.py"
       - "{{ hermes_agent_home }}/config.yaml"

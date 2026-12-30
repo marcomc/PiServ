@@ -95,6 +95,25 @@ class OverlayTests(unittest.TestCase):
             "servers": {},
         }
 
+    def test_migration_invocations_use_system_python_and_apt_dependency(self):
+        import yaml
+
+        tasks = Path(__file__).resolve().parents[1] / "tasks"
+        for filename, task_name in (
+            ("configure-managed-overlay.yml", "Preserve writable configuration and existing MCP connectors before publication"),
+            ("validate-mcp-compatibility.yml", "Complete pending HA validation after discovery or manual removal"),
+        ):
+            with self.subTest(filename=filename):
+                entries = yaml.safe_load((tasks / filename).read_text())
+                task = next(item for item in entries if item["name"] == task_name)
+                self.assertEqual(task["ansible.builtin.command"]["argv"][:3], [
+                    "/usr/bin/python3", "-B",
+                    "{{ hermes_agent_install_dir }}/.hermes-migrate-user-config.py",
+                ])
+        entries = yaml.safe_load((tasks / "main.yml").read_text())
+        packages = next(item for item in entries if item["name"] == "Install Hermes Agent system packages")
+        self.assertIn("'python3-yaml'", packages["ansible.builtin.apt"]["name"])
+
     def test_preserves_user_connectors_and_restores_empty_legacy(self):
         user = {
             "telemetry": {"enabled": False},
