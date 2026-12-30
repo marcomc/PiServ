@@ -107,10 +107,57 @@ class BackupStateTests(unittest.TestCase):
                          "custom-mcp/.git/config", "tools/manual-mcp"):
                 self.assertEqual(archive.read(name), b"user-managed")
 
+    def test_user_state_and_profile_round_trip(self):
+        """Preserve editable user state and secrets in both home and profile."""
+        files = {
+            "config.yaml": b"mcp_servers: {manual: {command: uvx}}\n",
+            "auth.json": b'{"token": "fixture"}',
+            ".env": b"TOKEN=fixture\n",
+            "memories/MEMORY.md": b"remembered\n",
+            "skills/custom/SKILL.md": b"custom skill\n",
+            "plugins/custom/__init__.py": b"# user plugin\n",
+            "cron/jobs.json": b'[{"enabled": false}]',
+            "profiles/other/config.yaml": b"plugins: {disabled: [custom]}\n",
+            "profiles/other/auth.json": b'{"token": "profile fixture"}',
+            "profiles/other/memories/MEMORY.md": b"profile memory\n",
+            "profiles/other/skills/custom/SKILL.md": b"profile skill\n",
+            "profiles/other/cron/jobs.json": b"[]",
+        }
+        for name, content in files.items():
+            path = self.home / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            path.chmod(0o600)
+        db = sqlite3.connect(self.home / "profiles/other/state.db")
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower(), "wal")
+        db.execute("CREATE TABLE messages (text TEXT)")
+        db.execute("INSERT INTO messages VALUES ('profile history')")
+        db.commit()
+        self.assertGreater((self.home / "profiles/other/state.db-wal").stat().st_size, 0)
+        name, _ = BACKUP.backup(self.home, self.output, 30)
+        destination = self.root / "restore"
+        destination.mkdir(mode=0o700)
+        BACKUP.restore(self.output / name, destination)
+        for path, content in files.items():
+            restored = destination / path
+            self.assertEqual(restored.read_bytes(), content)
+            self.assertEqual(stat.S_IMODE(restored.stat().st_mode), 0o600)
+        self.assertFalse((destination / "profiles/other/state.db-wal").exists())
+        restored_db = sqlite3.connect(
+            (destination / "profiles/other/state.db").as_uri() + "?mode=ro&immutable=1", uri=True
+        )
+        self.addCleanup(restored_db.close)
+        self.assertEqual(restored_db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+        self.assertEqual(restored_db.execute("SELECT text FROM messages").fetchall(),
+                         [("profile history",)])
+
     def test_only_standard_uv_cache_is_reconstructed(self):
         """Exclude only uv cache directories while restoring user data and secrets."""
         files = {
             ".cache/uv/archive-v0/package/module.py": b"disposable",
+            "cache/uv/archive-v0/package/module.py": b"disposable",
+            "cache/pnpm/store/package": b"disposable",
             "profiles/delegation/.cache/uv/archive-v0/package/module.py": b"disposable",
             "profiles/other/.cache/uv/package": b"disposable",
             "profiles/delegation/.cache/other/token": b"profile private",
@@ -139,11 +186,32 @@ class BackupStateTests(unittest.TestCase):
         self.assertTrue((destination / "profiles/linked/.cache/uv").is_symlink())
         self.assertEqual(os.readlink(destination / "profiles/linked/.cache/uv"), "../../../cache/other")
         self.assertFalse((destination / ".cache/uv").exists())
+        self.assertFalse((destination / "cache/uv").exists())
+        self.assertFalse((destination / "cache/pnpm").exists())
         self.assertFalse((destination / "profiles/delegation/.cache/uv").exists())
         self.assertFalse((destination / "profiles/other/.cache/uv").exists())
         for path, content in files.items():
             if content != b"disposable":
                 self.assertEqual((destination / path).read_bytes(), content)
+
+    def test_pm_download_locks_are_excluded_but_other_cache_is_preserved(self):
+        """Transient PM locks may be root-owned and are recreated by Hermes."""
+        locks = self.home / "cache/partials/.locks"
+        locks.mkdir(parents=True)
+        (locks / ("a" * 64)).write_bytes(b"")
+        other = self.home / "cache/partials/download.part"
+        other.write_bytes(b"recoverable partial")
+        user_lock = self.home / "cache/other/.locks/user-data"
+        user_lock.parent.mkdir(parents=True)
+        user_lock.write_bytes(b"keep")
+        name, _ = BACKUP.backup(self.home, self.output, 30)
+        destination = self.root / "restore"
+        destination.mkdir(mode=0o700)
+        BACKUP.restore(self.output / name, destination)
+        self.assertFalse((destination / "cache/partials/.locks").exists())
+        self.assertEqual((destination / "cache/partials/download.part").read_bytes(),
+                         b"recoverable partial")
+        self.assertEqual((destination / "cache/other/.locks/user-data").read_bytes(), b"keep")
 
     def test_external_plugin_symlink_fails_without_publication(self):
         """An external user resource requires an explicit recovery plan."""
@@ -153,6 +221,40 @@ class BackupStateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside the backup home"):
             BACKUP.backup(self.home, self.output, 30)
         self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_snapshot_closes_connections_on_success_and_failure(self):
+        """Release SQLite handles after successful and failed snapshots."""
+        path = self.home / "state.db"
+        connection = sqlite3.connect(path)
+        connection.execute("CREATE TABLE fixture (value TEXT)")
+        connection.close()
+        original = sqlite3.connect
+
+        class FailedBackup(sqlite3.Connection):
+            def backup(self, *args, **kwargs):
+                raise sqlite3.OperationalError("fixture")
+
+        for fail in (False, True):
+            opened = []
+
+            def connect(*args, **kwargs):
+                if fail and not opened:
+                    kwargs["factory"] = FailedBackup
+                db = original(*args, **kwargs)
+                opened.append(db)
+                return db
+
+            with mock.patch.object(BACKUP.sqlite3, "connect", side_effect=connect):
+                output = self.root / ("fail.db" if fail else "ok.db")
+                if fail:
+                    with self.assertRaisesRegex(ValueError, "SQLite snapshot failed"):
+                        BACKUP.snapshot_database(self.home, "state.db", output)
+                else:
+                    BACKUP.snapshot_database(self.home, "state.db", output)
+            self.assertEqual(len(opened), 2)
+            for db in opened:
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    db.execute("SELECT 1")
 
     def test_sqlite_wal_snapshot(self):
         """Restore committed WAL data without copying live sidecars."""
@@ -208,7 +310,11 @@ class BackupStateTests(unittest.TestCase):
         db.execute("CREATE TABLE fixture (value TEXT)")
         db.execute("INSERT INTO fixture VALUES ('dormant')")
         db.commit()
+        self.assertEqual(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0], 0)
         db.close()
+        # Some SQLite builds retain empty WAL/SHM files after the last close.
+        for suffix in ("-wal", "-shm"):
+            Path(str(self.home / "dormant.db") + suffix).unlink(missing_ok=True)
         self.assertFalse((self.home / "dormant.db-wal").exists())
         name, _ = BACKUP.backup(self.home, self.output, 30)
         destination = self.root / "restore"

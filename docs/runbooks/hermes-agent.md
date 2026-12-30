@@ -810,7 +810,11 @@ publication. Failed runs remove their partial archive and leave prior archives
 and retention untouched. SQLite databases are copied through the online backup
 API in one read transaction per database and checked for integrity. This keeps
 a consistent view of committed WAL data across batches on a read-only mount.
-Hermes runtime installations under `installs`, backup snapshots, the standard `.cache/uv`
+Hermes downloader coordination locks under `cache/partials/.locks` are excluded
+and recreated by Hermes. Other downloader cache files remain in the archive.
+
+Hermes runtime installations under `installs`, backup snapshots, the native
+`cache/uv` and `cache/pnpm` directories, the standard `.cache/uv`
 directory and direct named-profile `.cache/uv` directories, database
 sidecars and Unix sockets are excluded. Other cache
 directories, user configuration and credentials remain in scope. The Hermes package
@@ -882,6 +886,35 @@ passed. The 33 existing archives were preserved.
 The timer remained enabled and active, and the staging directory was removed
 after the run. The next check is the scheduled service result and archive
 validation after the next timer activation.
+
+### User state and historical copies
+
+Run the disposable round-trip regression from the repository root:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
+  -s ansible/roles/hermes_agent/tests -p test_backup_state.py
+```
+
+It covers manual MCP configuration, credentials, memory, skills, plugins,
+jobs and a profile's committed SQLite history. A passing fixture does not
+prove that a live archive contains external resources or a working runtime.
+For live recovery, select a verified archive and use the isolated restore
+procedure above. Keep restored jobs and messaging inactive. Verify the
+registered external files, runtime revision and dependency fingerprint
+before starting any restored service.
+
+A scheduled home archive omits the installed runtime and host units. Keep a
+matching runtime recovery copy and verify it before relying on an archive for a
+complete host recovery.
+
+When reviewing historical copies, compare message fingerprints from consistent
+SQLite snapshots that include committed WAL data. Matching session IDs alone
+is insufficient. Compare configuration, skills and cron files separately by
+relative path and content. Preserve missing files and distinct historical
+versions in a private recovery copy before deduplicating identical content.
+Keep recovered cron jobs inactive during review and record the source snapshot
+for each retained version. Defer cleanup until the recovery copy is verified.
 
 ## Recovery
 
