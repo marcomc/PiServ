@@ -1,0 +1,75 @@
+---
+- name: Inspect Hermes runtime prerequisites for delegation
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: "{{ item != piserv_hermes_delegation_mcp_adapter_path }}"
+    get_checksum: false
+    get_mime: false
+  loop:
+    - "{{ piserv_hermes_delegation_mcp_python_path }}"
+    - "{{ hermes_agent_runtime_venv }}/pyvenv.cfg"
+    - "{{ piserv_hermes_delegation_mcp_adapter_path }}"
+  register: delegation_runtime_prerequisites
+  check_mode: false
+
+- name: Classify delegation runtime prerequisites
+  ansible.builtin.include_tasks: hermes-delegation-runtime-classify.yml
+  vars:
+    delegation_runtime_python_exists: "{{ delegation_runtime_prerequisites.results[0].stat.exists }}"
+    delegation_runtime_config_exists: "{{ delegation_runtime_prerequisites.results[1].stat.exists }}"
+    delegation_adapter_exists: "{{ delegation_runtime_prerequisites.results[2].stat.exists }}"
+
+- name: Report pending delegation bootstrap
+  ansible.builtin.debug:
+    msg: >-
+      Fresh check mode: the Hermes account and runtime will be provisioned first.
+      Adapter publication and runtime imports cannot be verified in this preview.
+  when: delegation_fresh_preview | bool
+
+- name: Check a provisioned delegation runtime
+  when: not delegation_fresh_preview | bool
+  block:
+    - name: Authenticate any existing delegation adapter before updating the SSH wrapper
+      ansible.builtin.assert:
+        that:
+          - >-
+            not adapter.exists or
+            (adapter.isreg and not adapter.islnk and adapter.uid == 0 and
+             adapter.gid == 0 and adapter.mode == '0755' and adapter.nlink == 1)
+        fail_msg: Refusing to replace an unsafe delegation adapter.
+      vars:
+        adapter: "{{ delegation_runtime_prerequisites.results[2].stat }}"
+
+    - name: Confirm ownership of an installed or staged Gateway adapter
+      when: delegation_runtime_prerequisites.results[2].stat.exists
+      block:
+        - name: Read the existing adapter marker
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/head
+              - -c
+              - "128"
+              - "{{ piserv_hermes_delegation_mcp_adapter_path }}"
+          register: delegation_adapter_header
+          check_mode: false
+          changed_when: false
+          no_log: true
+
+        - name: Refuse to replace an unmanaged Gateway adapter
+          ansible.builtin.assert:
+            that:
+              - >-
+                delegation_adapter_header.stdout_lines | first | default('') ==
+                '# Managed by Ansible. Hermes Gateway delegation adapter.'
+
+    - name: Verify native Gateway imports as the Hermes service identity
+      ansible.builtin.script:
+        cmd: "{{ playbook_dir }}/../playbooks/files/hermes-delegation-check.py"
+        executable: "{{ piserv_hermes_delegation_mcp_python_path | quote }} -I -B"
+      become: true
+      become_user: "{{ hermes_agent_user }}"
+      environment:
+        HOME: "{{ hermes_agent_home }}"
+        HERMES_HOME: "{{ hermes_agent_home }}"
+      changed_when: false
+      check_mode: false

@@ -116,9 +116,10 @@ and runtime until the replacement and a clean restore have been verified.
    Restart only the affected consumer if needed and authorized. Roll back the
    connector from the private copy if discovery or policy checks fail.
 
-The Hermes package manager owns its uv toolchain. The network-isolated
-delegated profile retains its brokered connector and cannot fetch remote
-MCP packages.
+The Hermes package manager owns its uv toolchain. Tasks delegated through the
+[SSH endpoint](hermes-delegation-mcp-ssh.md) run in the primary Gateway with
+its enabled connectors and permissions. Review authorized keys before
+enabling a connector that can change network state.
 
 For a clean-host restore, restore the private configuration and credential
 files with their recorded ownership and permissions, restore the Hermes
@@ -206,4 +207,5 @@ Review dashboard settings before applying the full playbook.
 The dedicated UniFi installer and its activation fixtures have been retired.
 The Agent managed-overlay tests retain user connector preservation and
 selection checks. The shared WebUI/Gateway fixture retains service policy
-checks. Existing credential paths remain protected from delegated services.
+checks. Verify a delegated read through the configured Gateway and match the
+requested resource to the recorded tool call before enabling writes.

@@ -1,0 +1,25 @@
+---
+- name: Reject an inconsistent delegation runtime
+  ansible.builtin.assert:
+    that:
+      - >-
+        (delegation_runtime_python_exists | bool) ==
+        (delegation_runtime_config_exists | bool)
+      - >-
+        not (delegation_runtime_python_exists | bool) or
+        (hermes_agent_runtime_user_available | default(false) | bool)
+      - >-
+        not (delegation_adapter_exists | bool) or
+        ((delegation_runtime_python_exists | bool) and
+         (hermes_agent_runtime_user_available | default(false) | bool))
+      - >-
+        ansible_check_mode or
+        ((delegation_runtime_python_exists | bool) and
+         (hermes_agent_runtime_user_available | default(false) | bool))
+    fail_msg: >-
+      Hermes delegation requires a complete runtime and service account;
+      repair the inconsistent installation before publishing.
+- name: Record pending delegation bootstrap in check mode
+  ansible.builtin.set_fact:
+    delegation_fresh_preview: >-
+      {{ ansible_check_mode and not (delegation_runtime_python_exists | bool) }}
