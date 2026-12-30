@@ -80,12 +80,37 @@
     - Restart Hermes Agent dashboard
     - Reload active Gateway after Agent configuration changes
 
+- name: Probe system PyYAML for the migration preview
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -I
+      - -B
+      - -c
+      - import yaml
+  register: hermes_agent_system_pyyaml_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: ansible_check_mode
+
+- name: Report deferred migration preview when system PyYAML is unavailable
+  ansible.builtin.debug:
+    msg: >-
+      Hermes configuration migration preview deferred because system PyYAML is
+      unavailable. The python3-yaml package will be installed during convergence.
+  register: hermes_agent_migration_preview_deferred
+  when:
+    - ansible_check_mode
+    - hermes_agent_system_pyyaml_probe.rc | default(1) != 0
+
 - name: Preserve writable configuration and existing MCP connectors before publication
   become: true
   become_user: "{{ hermes_agent_user }}"
   ansible.builtin.command:
     argv:
-      - "{{ hermes_agent_runtime_venv }}/bin/python"
+      - /usr/bin/python3
+      - -I
       - -B
       - "{{ hermes_agent_install_dir }}/.hermes-migrate-user-config.py"
       - "{{ hermes_agent_home }}/config.yaml"
@@ -129,6 +154,7 @@
   when:
     - not ansible_check_mode or (hermes_agent_checkout.stat.exists and
         hermes_agent_overlay_helpers.results[0].stat.exists)
+    - not ansible_check_mode or (hermes_agent_system_pyyaml_probe.rc | default(1) == 0)
 
 - name: Create the administrator-controlled managed directory
   ansible.builtin.file:

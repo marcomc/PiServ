@@ -7,6 +7,7 @@ import json
 import os
 import pwd
 import stat
+import subprocess
 import sys
 import tempfile
 import traceback
@@ -25,6 +26,8 @@ def load_module(name):
     return module
 
 
+# Capture before any test drops privileges. CI checkouts may be root-only.
+MIGRATION_SOURCE = (Path(__file__).resolve().parents[1] / "files/migrate-user-config.py").read_bytes()
 migration = load_module("migrate-user-config")
 guard = load_module("managed-guard")
 backup = load_module("backup-state")
@@ -95,6 +98,25 @@ class OverlayTests(unittest.TestCase):
             "servers": {},
         }
 
+    def test_migration_invocations_use_system_python_and_apt_dependency(self):
+        import yaml
+
+        tasks = Path(__file__).resolve().parents[1] / "tasks"
+        for filename, task_name in (
+            ("configure-managed-overlay.yml", "Preserve writable configuration and existing MCP connectors before publication"),
+            ("validate-mcp-compatibility.yml", "Complete pending HA validation after discovery or manual removal"),
+        ):
+            with self.subTest(filename=filename):
+                entries = yaml.safe_load((tasks / filename).read_text())
+                task = next(item for item in entries if item["name"] == task_name)
+                self.assertEqual(task["ansible.builtin.command"]["argv"][:4], [
+                    "/usr/bin/python3", "-I", "-B",
+                    "{{ hermes_agent_install_dir }}/.hermes-migrate-user-config.py",
+                ])
+        entries = yaml.safe_load((tasks / "main.yml").read_text())
+        packages = next(item for item in entries if item["name"] == "Install Hermes Agent system packages")
+        self.assertIn("'python3-yaml'", packages["ansible.builtin.apt"]["name"])
+
     def test_preserves_user_connectors_and_restores_empty_legacy(self):
         user = {
             "telemetry": {"enabled": False},
@@ -127,6 +149,31 @@ class OverlayTests(unittest.TestCase):
         }}
         self.assertTrue(guard.contains(effective, policy))
         self.assertIn("manual", effective["mcp_servers"])
+
+    @unprivileged_runtime
+    def test_isolated_migration_check_leaves_files_unchanged(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            home, shadow = root / "home", root / "shadow"
+            home.mkdir()
+            shadow.mkdir()
+            config = home / "config.yaml"
+            config.write_bytes(b"model: {default: existing}\n")
+            config.chmod(0o600)
+            (shadow / "yaml.py").write_text("raise RuntimeError('untrusted import')\n")
+            before = (config.read_bytes(), config.stat().st_mode, config.stat().st_mtime_ns)
+            payload = json.dumps({"initial": True, "legacy": {}, "seed": self.seed})
+            helper = root / "migrate-user-config.py"
+            helper.write_bytes(MIGRATION_SOURCE)
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", str(helper), str(config), "--check"],
+                input=payload, text=True, capture_output=True, check=False,
+                env={**os.environ, "PYTHONPATH": str(shadow)},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "changed")
+            self.assertEqual(list(home.iterdir()), [config])
+            self.assertEqual((config.read_bytes(), config.stat().st_mode, config.stat().st_mtime_ns), before)
 
     @unprivileged_runtime
     def test_migration_backs_up_exact_bytes_and_is_idempotent(self):
