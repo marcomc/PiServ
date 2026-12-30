@@ -319,7 +319,10 @@ so that the existing password is preserved.
 
 User data includes nested virtual environments, dependencies and Git metadata.
 Package-manager `installs/` trees, existing `backups/` snapshots and transient
-files are excluded. Runtime provenance records the revision and dependency
+files are excluded. Native `cache/uv`, `cache/pnpm` and downloader lock
+directories are regenerable and excluded, along with standard `.cache/uv`
+directories. Restoring those caches may require access to package sources.
+Runtime provenance records the revision and dependency
 fingerprint but does not contain all dependencies. Restore or reinstall the
 runtime separately and verify the revision and fingerprint before use.
 External paths are not automatically captured. Register individual external model or other artifact files using
