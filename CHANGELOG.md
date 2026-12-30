@@ -12,6 +12,7 @@
   its Hermes dependency generation changes.
 - Preview pending legacy PM transitions and reject incompatible package stores
   before replacing the Hermes runtime.
+- Defer delegation import checks while the Agent runtime is pending in check mode.
 
 - Release SQLite snapshot connections and omit transient Hermes downloader locks
   and native uv and pnpm caches from scheduled backups.
