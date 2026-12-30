@@ -28,6 +28,13 @@
       {{ hermes_agent_plugin_tool_catalog |
          regex_findall('(?m)^\s*\S+\s+(enabled|disabled)\s+([A-Za-z0-9_-]+)\s+.*$') }}
 
+- name: Parse MCP names for plugin collision checks
+  ansible.builtin.set_fact:
+    hermes_agent_catalog_mcp_names: >-
+      {{ (hermes_agent_tool_catalog_output.stdout.split('MCP servers:', 1)[1] |
+          regex_findall('(?m)^[ \t]*([A-Za-z0-9_-]+)[ \t]{2,}.*$'))
+         if 'MCP servers:' in hermes_agent_tool_catalog_output.stdout else [] }}
+
 - name: Identify the only supported hidden disabled toolset
   ansible.builtin.set_fact:
     hermes_agent_hidden_toolsets: >-
@@ -85,7 +92,11 @@
         hermes_agent_plugin_tool_catalog_rows | map(attribute=1) | unique | list | length
       - >-
         hermes_agent_plugin_tool_catalog_rows | map(attribute=1) | list |
-        intersect(hermes_agent_enabled_toolsets + hermes_agent_disabled_toolsets) | length == 0
+        intersect(hermes_agent_enabled_toolsets + hermes_agent_catalog_mcp_names) | length == 0
+      - >-
+        hermes_agent_plugin_tool_catalog_rows |
+        selectattr(0, 'equalto', 'enabled') | map(attribute=1) | list |
+        intersect(hermes_agent_disabled_toolsets) | length == 0
       - >-
         hermes_agent_plugin_tool_catalog.split('\n') | map('trim') | reject('equalto', '') | list | length ==
         hermes_agent_plugin_tool_catalog_rows | length

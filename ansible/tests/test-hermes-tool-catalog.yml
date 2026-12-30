@@ -8,6 +8,7 @@
       - memory
       - skills
     hermes_agent_disabled_toolsets:
+      - a2a
       - bfl
       - browser
       - clarify
@@ -35,6 +36,7 @@
       Built-in toolsets (cli):
         yes enabled  memory  Memory
         yes enabled  skills  Skills
+        no disabled  a2a  Agent-to-agent
         no disabled  bfl  BFL
         no disabled  browser  Browser
         no disabled  clarify  Clarify
@@ -76,7 +78,7 @@
           - skills
           - cronjob
         hermes_agent_disabled_toolsets: >-
-          {{ ['bfl', 'browser', 'clarify', 'code_execution', 'computer_use',
+          {{ ['a2a', 'bfl', 'browser', 'clarify', 'code_execution', 'computer_use',
               'context_engine', 'delegation', 'file', 'homeassistant',
               'image_gen', 'session_search', 'spotify', 'stt', 'terminal',
               'todo', 'tts', 'video', 'video_gen', 'vision', 'web',
@@ -85,9 +87,40 @@
           stdout: >-
             {{ valid_catalog | replace('no disabled  cronjob', 'yes enabled  cronjob') }}
 
+    - name: Accept a discovered disabled plugin with a denied name
+      ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/validate-tool-catalog-result.yml
+      vars:
+        hermes_agent_tool_catalog_output:
+          stdout: |
+            {{ valid_catalog }}Plugin toolsets (cli):
+              no disabled  a2a  Agent-to-agent
+              yes enabled  custom_plugin  Custom plugin
+            {{ mcp_catalog }}
+
     - name: Reject incomplete or ambiguous Hermes tool catalogs
       ansible.builtin.include_tasks: reject-hermes-tool-catalog.yml
       loop:
+        - name: enabled-denied-plugin
+          stdout: |
+            {{ valid_catalog }}Plugin toolsets (cli):
+              yes enabled  a2a  Agent-to-agent
+            {{ mcp_catalog }}
+        - name: duplicate-plugin
+          stdout: |
+            {{ valid_catalog }}Plugin toolsets (cli):
+              no disabled  a2a  Agent-to-agent
+              yes enabled  a2a  Duplicate
+            {{ mcp_catalog }}
+        - name: allowed-builtin-plugin-collision
+          stdout: |
+            {{ valid_catalog }}Plugin toolsets (cli):
+              no disabled  memory  Memory
+            {{ mcp_catalog }}
+        - name: mcp-plugin-collision
+          stdout: |
+            {{ valid_catalog }}Plugin toolsets (cli):
+              no disabled  home-assistant-assist  Collision
+            {{ mcp_catalog }}
         - name: unknown-enabled
           stdout: >-
             {{ valid_catalog }}  yes enabled  upstream_future_toolset  Future toolset
@@ -98,6 +131,7 @@
             Built-in toolsets (cli):
               yes enabled  memory  Memory
               yes enabled  skills  Skills
+              no disabled  a2a  Agent-to-agent
         - name: duplicate
           stdout: "{{ valid_catalog }}  yes enabled  memory  Memory again\n"
         - name: malformed-status
