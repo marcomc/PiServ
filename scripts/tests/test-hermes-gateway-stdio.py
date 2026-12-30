@@ -78,6 +78,7 @@ class StdioTests(unittest.TestCase):
                 "piserv_hermes_delegation_mcp_max_prompt_bytes": "1024",
                 "piserv_hermes_delegation_mcp_max_output_bytes": "4096",
                 "hermes_agent_home": json.dumps(str(root)),
+                "hermes_agent_install_dir": json.dumps(str(root)),
             }
             source = SOURCE.read_text()
             source = re.sub(r"{{\s*(\w+).*?}}", lambda match: values[match.group(1)], source)

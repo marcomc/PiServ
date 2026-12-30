@@ -12,3 +12,6 @@ scripts/__pycache__/
 
 # Local editor workspaces
 *.code-workspace
+
+# Python virtual environments
+.venv/

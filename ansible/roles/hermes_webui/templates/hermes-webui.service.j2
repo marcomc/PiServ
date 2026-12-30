@@ -13,7 +13,6 @@ User={{ hermes_webui_runtime_user }}
 Group={{ hermes_webui_runtime_group }}
 RuntimeDirectory=hermes-webui
 RuntimeDirectoryMode=0700
-Environment=HERMES_INSTALL_STATE_DIR=/run/hermes-webui/install-state
 EnvironmentFile={{ hermes_webui_repo_root }}/.env
 WorkingDirectory={{ hermes_webui_hermes_agent_dir }}
 ExecStart={{ hermes_webui_launcher_python }} -B {{ hermes_webui_repo_root }}/python/managed-overlay.py {{ hermes_webui_repo_root }}/source

@@ -43,14 +43,13 @@ by default. Provider authorization is performed by the operator.
 
 ## Security Posture
 
-The default CLI allowlist contains `memory` and `skills`. Their write paths
-still require operator approval. Terminal, file, browser, code execution, Home
-Assistant, and all other bundled toolsets are disabled.
+The initial CLI selection uses `hermes-cli` plus browser, code execution,
+delegation, session search, web and cron. Tool selection
+and memory and skill write preferences are editable by the runtime user.
 
-When enabled explicitly, the optional Home Assistant capability uses only the
-official Assist MCP endpoint. It does not enable Hermes' built-in Home
-Assistant toolset, which has direct service-call tools. The Home Assistant
-instance remains the authority for the exposed-entity policy.
+The optional Home Assistant Assist MCP connector and the optional native
+Home Assistant plugin are configured independently. The plugin can call
+Home Assistant services directly; provision its credentials separately.
 
 Hermes runs as the non-login `hermes-agent` system user. Its systemd services
 use a private state directory, `NoNewPrivileges`, a cleared capability set, and
@@ -153,8 +152,10 @@ Until then, include the local role by its role directory name:
 | `hermes_agent_home_assistant_mcp_token_env_var` | `HASS_MCP_TOKEN` | Token variable name referenced from the managed config. |
 | `hermes_agent_home_assistant_mcp_timeout` | `30` | Per-request MCP timeout in seconds (`1`-`300`). |
 | `hermes_agent_home_assistant_mcp_connect_timeout` | `15` | Initial MCP connection timeout in seconds (`1`-`60`, no greater than the request timeout). |
-| `hermes_agent_enabled_toolsets` | `memory`, `skills` | Allowed built-in CLI toolsets. |
-| `hermes_agent_disabled_toolsets` | role list | Explicitly disabled bundled toolsets. |
+| `hermes_agent_enabled_toolsets` | Native CLI composite and requested opt-ins | Initial CLI selection in the user configuration. |
+| `hermes_agent_disabled_toolsets` | `[]` | Initial disabled toolsets in the user configuration. |
+| `hermes_agent_bootstrap_plugins` | `[]` | Native catalog names to install and enable once, e.g. `[homeassistant]`. |
+| `hermes_agent_reseed_bootstrap_plugins` | `false` | Reinstall missing requested plugins for this run. Preserve disabled installations. |
 | `hermes_agent_dashboard_public_url` | Empty | Canonical HTTPS origin for a reverse proxy. Requires managed dashboard authentication. |
 | `hermes_agent_dashboard_secondary_url` | Empty | Optional independent HTTPS origin without a port. Requires loopback, managed authentication and `ss`. Shares the main dashboard policy and home on port 9120. |
 | `hermes_agent_dashboard_host` | `127.0.0.1` | Dashboard bind address. |
@@ -262,14 +263,34 @@ connectors, runtime identity and effective permissions.
 The dashboard and Gateway use the root-owned native overlay while
 `config.yaml` stays private and writable. Models, providers, fallbacks,
 plugins, connectors, skills and scheduled jobs belong to the user. The managed
-policy retains dashboard authentication and the built-in security restrictions.
-Memory and user-profile enablement are seeded in the user file, while approval
-requirements remain managed. Do not add MCP names to `platform_toolsets.cli`
-when all enabled connectors should be available. The startup guard rejects
-explicit MCP selections that would exclude future connectors. User-installed
-plugin toolsets can be selected independently. A discovered plugin with a
-denied toolset name remains unavailable for selection. Hermes MCP-disable
-options still apply.
+policy retains dashboard authentication. Models, toolsets, memory and skill
+approval settings are user preferences. Initial provisioning seeds memory and
+profile enablement, disables write approval for memory and skills, and enables
+the agent-created skill guard. Subsequent runs preserve user changes. Hermes
+expands its native CLI composite; MCP selections follow Hermes rules.
+When managed provenance is enabled, validation requires its plugin to be
+enabled in the user configuration and rejects an explicit disablement.
+
+The role accepts a list of native catalog names in
+`hermes_agent_bootstrap_plugins`. It installs and enables each missing plugin
+as the service user, including its declared dependencies. It adopts an
+existing installation without changing its enabled state. A private receipt
+preserves manual removal across deployments. To reinstall missing entries,
+use `hermes_agent_reseed_bootstrap_plugins: true` for one run. Resolve an
+interrupted installation with the native CLI before retrying if its
+registration is incomplete.
+
+The administrator owns the checkout and its separate installer home at
+`{{ hermes_agent_home }}-core`. The service group has read access to the
+core interpreter and install stamp. The service identity manages its own
+tools and package environments under the user home. Run plugin and package
+commands with that identity, the same `HOME` and `HERMES_HOME`, and the
+configured `HERMES_MANAGED_DIR`. Leave `HERMES_INSTALL_STATE_DIR` unset.
+The native launcher selects and leases the current dependency generation.
+Restart the dependent services after package changes to activate the new
+generation. Rerun the role to reconcile them with the current selection.
+The role adopts an existing valid user environment, initializes a fresh one
+and synchronizes packages on a core revision change.
 
 On initial provisioning, `hermes_agent_manage_home_assistant_mcp` seeds an
 initially enabled Home Assistant connector. A durable
@@ -292,7 +313,7 @@ The startup guard runs with the selected Hermes Python for native loader imports
 and loads PyYAML from the root-controlled Debian `python3-yaml` package. It does
 not add the system package directory to the venv search path or modify the PM
 environment. The guard authenticates the managed path and checks the native
-loader's effective policy and built-in tool restrictions. A Hermes release without the
+loader's effective dashboard authentication policy. A Hermes release without the
 required managed-scope API fails startup. Restart services after policy changes.
 Additional service-specific credential masks can be supplied through
 `hermes_agent_service_inaccessible_paths` by the consuming deployment.
@@ -317,13 +338,23 @@ to its original location. Restore the WebUI password and environment together
 so that the existing password is preserved.
 
 User data includes nested virtual environments, dependencies and Git metadata.
-Package-manager `installs/` trees, existing `backups/` snapshots and transient
-files are excluded. Native `cache/uv`, `cache/pnpm` and downloader lock
-directories are regenerable and excluded, along with standard `.cache/uv`
-directories. Restoring those caches may require access to package sources.
-Runtime provenance records the revision and dependency
-fingerprint but does not contain all dependencies. Restore or reinstall the
-runtime separately and verify the revision and fingerprint before use.
+Backups retain the selected native workspace and lockfile, package selection,
+optional-package preferences, tool store and bootstrap receipts. The writer
+uses both native publication locks until verification. A concurrent update
+can defer a backup. Generated environments, previous generations, nested
+backups, transient downloader locks and standard `cache/uv`, `cache/pnpm`
+and `.cache/uv` caches are excluded. Other cache data stays in scope.
+
+Extract into a private empty directory on disk. For recovery, provide the
+same UID/GID and install the recorded core revision at the original checkout
+path. With all consumers stopped, restore the home at its recorded location
+and run the role. The recovery marker binds the archived package inputs to
+the home, checkout and revision. The role verifies it before and after native
+`pm repair` and removes it only after accepting the new generation. Keep
+the archive until the restored configuration, plugins and services have been
+validated. Package sources must be reachable to rebuild missing dependencies.
+The archive does not include the separate administrator-owned core.
+
 External paths are not automatically captured. Register individual external model or other artifact files using
 `hermes_agent_backup_external_artifact_files`. The unprivileged backup service
 streams readable files directly into the archive and records their original
@@ -341,8 +372,9 @@ catalogs and a complete isolated restore before deployment.
 
 ## Scheduled jobs
 
-Add `cronjob` to `hermes_agent_enabled_toolsets` and enable it in the user CLI
-toolset when scheduled jobs should run. Include the role as root with
+Enable `cronjob` in the user CLI toolset when scheduled jobs should run. The
+role resolves the effective selection using the installed Hermes runtime.
+Include the role as root with
 `tasks_from: gateway.yml`. Pass the same home, installation directory, user,
 group and read-only workspace bindings used by the dashboard.
 

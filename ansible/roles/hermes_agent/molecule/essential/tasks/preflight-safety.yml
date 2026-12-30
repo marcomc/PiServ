@@ -27,6 +27,9 @@
     hermes_agent_codex_archive_checksum: >-
       sha256:{{ hermes_agent_essential_fixture_codex.stat.checksum }}
 
+- name: Check installer and recovery preflight boundaries
+  ansible.builtin.include_tasks: recovery-preflight.yml
+
 - name: Reject a systemd marker path aliased to another managed output
   block:
     - name: Prepare systemd marker alias validation state
@@ -584,6 +587,30 @@
         hermes_agent_essential_provenance_before_failed_rename.results |
         map(attribute='stat.checksum') | list
       - not hermes_agent_essential_provenance_after_failed_rename.results[4].stat.exists
+
+- name: Read the simulated user's configuration before selecting the renamed plugin
+  become: true
+  become_user: hermes-agent
+  ansible.builtin.slurp:
+    src: /var/lib/hermes-agent/config.yaml
+  register: hermes_agent_essential_user_config
+  no_log: true
+
+- name: Simulate the user selecting the renamed provenance plugin
+  become: true
+  become_user: hermes-agent
+  vars:
+    hermes_agent_essential_config: "{{ hermes_agent_essential_user_config.content | b64decode | from_yaml }}"
+    hermes_agent_essential_enabled: >-
+      {{ (hermes_agent_essential_config.plugins.enabled | reject('equalto', 'inference-provenance') | list) +
+         ['renamed-provenance-fixture'] }}
+  ansible.builtin.copy:
+    dest: /var/lib/hermes-agent/config.yaml
+    content: >-
+      {{ hermes_agent_essential_config |
+         combine({'plugins': {'enabled': hermes_agent_essential_enabled}}, recursive=true) | to_nice_yaml }}
+    mode: "0600"
+  no_log: true
 
 - name: Rename the managed inference provenance plugin
   ansible.builtin.include_role:

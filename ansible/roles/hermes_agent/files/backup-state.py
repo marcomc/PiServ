@@ -20,16 +20,17 @@ from urllib.parse import quote
 
 
 MANIFEST = ".hermes-backup-manifest.json"
+RECOVERY = ".hermes-pm-recovery.json"
 OVERLAY = ".hermes-managed-overlay"
 OVERLAY_MANIFEST = ".hermes-overlay-stage.json"
 EXTERNAL = ".hermes-external-files"
 EXTERNAL_MANIFEST = ".hermes-external-stage.json"
 ARTIFACTS = ".hermes-external-artifacts"
 ARCHIVE = re.compile(r"hermes-backup-\d{8}T\d{12}Z\.zip")
-# Package-manager installations can be restored by reinstalling the pinned runtime.
+# Only the active PM build inputs are admitted separately, never the generated environments.
 # Runtime backup snapshots are excluded to avoid recursively archiving backups.
 ROOT_EXCLUDED = {"installs", "backups"}
-# Only the standard uv cache is disposable. Other home caches may contain user data.
+# Standard uvx and Hermes PM package caches are disposable. Other caches may contain user data.
 UV_CACHE = ".cache/uv"
 PROFILE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 
@@ -37,7 +38,7 @@ PROFILE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 def uv_cache_directory(name):
     """Match only the configured home or direct named-profile uv cache."""
     parts = name.split("/")
-    return name == UV_CACHE or (
+    return name in (UV_CACHE, "cache/uv") or (
         len(parts) == 4 and parts[0] == "profiles"
         and PROFILE_ID.fullmatch(parts[1]) is not None
         and parts[2:] == [".cache", "uv"]
@@ -498,15 +499,18 @@ def snapshot_database(home, relative, output):
 
 def write_entry(archive, parent, name, relative, entries, stage, private, home, output, artifacts=()):
     """Archive an entry using directory descriptors and no-follow opens."""
-    if excluded(relative):
+    recovery = relative.startswith("installs/")
+    if not recovery and excluded(relative):
         return
-    if relative in (MANIFEST, OVERLAY, EXTERNAL, ARTIFACTS):
+    if relative in (MANIFEST, RECOVERY, OVERLAY, EXTERNAL, ARTIFACTS):
         raise ValueError("Source conflicts with reserved archive name")
     info = os.stat(name, dir_fd=parent, follow_symlinks=False)
-    if (uv_cache_directory(relative) or relative in {"cache/uv", "cache/pnpm"}) and stat.S_ISDIR(info.st_mode):
-        return  # Hermes and its package managers recreate these dedicated caches.
-    if relative == "cache/partials/.locks" and stat.S_ISDIR(info.st_mode):
-        return  # Hermes PM recreates its download coordination locks.
+    if recovery and not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+        raise ValueError(f"Unexpected entry in the locked PM workspace: {relative}")
+    if (uv_cache_directory(relative) or relative in {
+        "cache/pnpm", "cache/partials/.locks",
+    }) and stat.S_ISDIR(info.st_mode):
+        return  # Package managers recreate caches and download coordination locks.
     if stat.S_ISSOCK(info.st_mode):
         return  # Live Unix sockets cannot be restored.
     if stat.S_ISDIR(info.st_mode):
@@ -537,7 +541,7 @@ def write_entry(archive, parent, name, relative, entries, stage, private, home, 
                 raise ValueError(f"Source file changed: {relative}")
             record = private.get(relative, metadata(before, "file"))
             digest = hashlib.sha256()
-            if relative.endswith(".db") and relative not in private:
+            if not recovery and relative.endswith(".db") and relative not in private:
                 with tempfile.TemporaryDirectory(prefix=".sqlite-", dir=output) as temp:
                     snapshot = Path(temp) / "snapshot.db"
                     snapshot_database(home, relative, snapshot)
@@ -651,7 +655,157 @@ def prune(directory, keep, days):
             os.unlink(name, dir_fd=directory)
 
 
-def backup(home, output, days, stage=None, require_overlay=False, artifacts=()):
+def pm_state(checkout):
+    """Use the same canonical checkout key as native Hermes."""
+    if not checkout.is_absolute() or checkout.resolve() != checkout:
+        raise ValueError("Noncanonical Hermes checkout")
+    return "installs/" + hashlib.sha256(os.fsencode(checkout)).hexdigest()[:16]
+
+
+def selection_inputs(home, state, read):
+    """Validate native frozen replay paths and ignore only the generated UUID."""
+    facts = json.loads(read(f"{state}/facts.json"))
+    selection = facts["packages"]["venv"]
+    environment = selection.pop("environment")
+    generation = Path(environment).parent
+    workspace = generation / "workspace"
+    if (environment != str(generation / "venv") or generation.parent != home / state / "environments"
+            or not re.fullmatch(r"[a-f0-9]{32}", generation.name)
+            or selection.pop("resolved_lock") != str(workspace / "uv.lock")
+            or not isinstance(selection.get("extras"), list) or not selection.get("stamp")):
+        raise ValueError("Invalid native Hermes dependency selection")
+    return facts, str(workspace.relative_to(home))
+
+
+def plugin_input(name):
+    """Select dependency declarations and plugin settings for all local profiles."""
+    return re.fullmatch(
+        r"(?:profiles/[^/]+/)?(?:config\.yaml|plugins/(?:\.install-metadata\.json|"
+        r"(?:model-providers/)?[^/]+/(?:plugin\.ya?ml|pyproject\.toml|setup\.(?:cfg|py)|requirements[^/]*\.txt)))",
+        name,
+    )
+
+
+def recovery_binding(home, checkout, revision, read, entries):
+    """Record a replay contract without copying secrets or pinning a generation UUID."""
+    import yaml
+
+    state = pm_state(checkout)
+    facts, workspace = selection_inputs(home, state, read)
+    inputs = {}
+    for name, record in entries.items():
+        if name.startswith(workspace + "/"):
+            name = name[len(workspace):]
+        elif plugin_input(name):
+            if name.split("/")[-1] == "config.yaml":
+                config = yaml.safe_load(read(name)) or {}
+                memory = config.get("memory")
+                inputs[name] = {
+                    "plugins": config.get("plugins"),
+                    "memory.provider": memory.get("provider") if isinstance(memory, dict) else memory,
+                }
+                continue
+        elif name not in (f"{state}/declined-extras.json", f"{state}/declined-packages.json"):
+            continue
+        if record["kind"] == "file":
+            inputs[name] = record["sha256"]
+    digest = hashlib.sha256(json.dumps([facts, inputs], sort_keys=True).encode()).hexdigest()
+    return {"version": 1, "home": str(home), "checkout": str(checkout),
+            "revision": revision, "inputs": digest}
+
+
+def check_recovery(home, checkout, revision):
+    """Check a pending restore without running PM or modifying any files."""
+    private_directory(home)
+
+    def read(name):
+        with os.fdopen(os.open(home / name, FILE_FLAGS), "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError("Invalid Hermes recovery input")
+            return stream.read()
+
+    marker = json.loads(read(RECOVERY))
+    if (marker["home"], marker["checkout"], marker["revision"]) != (str(home), str(checkout), revision):
+        raise ValueError("Restore the original Hermes home and checkout at the archived revision")
+    state = pm_state(checkout)
+    _, workspace = selection_inputs(home, state, read)
+    entries = {}
+    roots = [home / workspace, home / "plugins", home / "profiles"]
+    paths = [home / "config.yaml", home / state / "declined-extras.json", home / state / "declined-packages.json"]
+    for root in roots:
+        paths.extend(path for path in root.rglob("*")
+                     if root == home / workspace or plugin_input(str(path.relative_to(home))))
+    for path in paths:
+        if path.is_symlink() or path.resolve() != path:
+            raise ValueError("Linked Hermes recovery input")
+        if path.exists() and not path.is_dir():
+            name = str(path.relative_to(home))
+            entries[name] = {"kind": "file", "sha256": hashlib.sha256(read(name)).hexdigest()}
+    if recovery_binding(home, checkout, revision, read, entries) != marker:
+        raise ValueError("Restored Hermes dependency inputs changed before replay")
+    return "verified"
+
+
+@contextlib.contextmanager
+def pm_snapshot(archive, source, home, checkout, entries, output):
+    """Copy the selected PM workspace under the same ordered locks as native publication."""
+    state = pm_state(checkout)
+    with contextlib.ExitStack() as stack:
+        def directory(name):
+            fd = open_directory(source, name.split("/"))
+            stack.callback(os.close, fd)
+            entries[name] = metadata(os.fstat(fd), "directory")
+            return fd
+
+        def control(parent, name):
+            fd = os.open(name, FILE_FLAGS, dir_fd=parent)
+            stack.callback(os.close, fd)
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_uid != os.geteuid() or info.st_size > CHUNK):
+                raise ValueError(f"Expected a private PM record: {name}")
+            return fd
+
+        directory("installs")
+        root = directory(state)
+        locks = open_directory(root, ["locks"])
+        stack.callback(os.close, locks)
+        # Match hermes_cli.runtime_state.install_lock_paths and pm.filesystem.moved_lock.
+        held = []
+        for parent, name in ((root, ".install.lock"), (locks, "install.lock")):
+            fd = control(parent, name)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held.append((parent, name, os.fstat(fd)))
+        names = set(os.listdir(root))
+        if "publication.json" in names:
+            raise ValueError("Hermes has an unfinished package publication")
+
+        revision = os.read(control(root, ".bootstrap-revision"), 42).decode("ascii").strip()
+        if not re.fullmatch(r"[a-f0-9]{40}", revision):
+            raise ValueError("Missing or invalid Hermes package bootstrap revision")
+        raw = os.read(control(root, "facts.json"), CHUNK + 1)
+        _, workspace = selection_inputs(home, state, lambda _: raw)
+        base = str(PurePosixPath(workspace).parent)
+        directory(f"{state}/environments")
+        selected = directory(base)
+        for name in sorted(names & {"facts.json", "declined-extras.json", "declined-packages.json"}):
+            if name != "facts.json":
+                control(root, name)
+            write_entry(archive, root, name, f"{state}/{name}", entries, None, {}, home, output)
+        if entries[f"{state}/facts.json"].get("sha256") != hashlib.sha256(raw).hexdigest():
+            raise ValueError("Hermes dependency selection changed during backup")
+        write_entry(archive, selected, "workspace", workspace, entries, None, {}, home, output)
+        for name in ("uv.lock", "pyproject.toml", "core-uv.lock"):
+            if not entries.get(f"{workspace}/{name}", {}).get("size"):
+                raise ValueError(f"Incomplete PM replay inputs: {name}")
+        yield revision
+        for parent, name, expected in held:
+            checked_stat(parent, name, expected)
+        if "publication.json" in os.listdir(root):
+            raise ValueError("Hermes package publication interrupted the snapshot")
+
+
+def backup(home, output, days, stage=None, require_overlay=False, artifacts=(), pm_checkout=None):
     """Create, verify and atomically publish a private backup."""
     if days < 1:
         raise ValueError("Retention must be at least one day")
@@ -685,9 +839,13 @@ def backup(home, output, days, stage=None, require_overlay=False, artifacts=()):
             temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
             0o600, dir_fd=directory,
         )
-        with os.fdopen(fd, "w+b") as staged:
+        with os.fdopen(fd, "w+b") as staged, contextlib.ExitStack() as snapshot:
             entries = {}
             with zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
+                if pm_checkout is not None:
+                    revision = snapshot.enter_context(
+                        pm_snapshot(archive, source, home, pm_checkout, entries, output)
+                    )
                 for name in sorted(os.listdir(source)):
                     write_entry(
                         archive, source, name, name, entries, stage, private, home, output, artifacts,
@@ -702,6 +860,12 @@ def backup(home, output, days, stage=None, require_overlay=False, artifacts=()):
                     raise ValueError("A staged private record is missing from the source")
                 if entries.get("config.yaml", {}).get("kind") != "file":
                     raise ValueError("Required config.yaml is missing or is not a regular file")
+                if pm_checkout is not None:
+                    binding = recovery_binding(home, pm_checkout, revision, archive.read, entries)
+                    payload = json.dumps(binding, sort_keys=True).encode()
+                    archive.writestr(RECOVERY, payload)
+                    entries[RECOVERY] = dict(metadata(root_info, "file"), mode=0o600,
+                                             size=len(payload), sha256=hashlib.sha256(payload).hexdigest())
                 manifest = {"version": 1, "root": metadata(root_info, "directory"), "entries": entries}
                 archive.writestr(MANIFEST, json.dumps(manifest, sort_keys=True))
             staged.flush()
@@ -777,6 +941,7 @@ def main():
     create.add_argument("home", type=Path)
     create.add_argument("output", type=Path)
     create.add_argument("--retention-days", type=int, required=True)
+    create.add_argument("--pm-checkout", type=Path)
     create.add_argument("--private-stage", action="store_true")
     create.add_argument("--managed-overlay-stage", action="store_true")
     create.add_argument("--external-artifact", type=Path, action="append", default=[])
@@ -790,6 +955,10 @@ def main():
     check_sources.add_argument("home", type=Path)
     check_sources.add_argument("kind", choices=("credential", "artifact"))
     check_sources.add_argument("paths", type=Path, nargs="+")
+    recovery = commands.add_parser("check-recovery")
+    recovery.add_argument("home", type=Path)
+    recovery.add_argument("checkout", type=Path)
+    recovery.add_argument("revision")
     extract = commands.add_parser("restore")
     extract.add_argument("archive", type=Path)
     extract.add_argument("destination", type=Path)
@@ -800,9 +969,13 @@ def main():
         name, count = backup(
             args.home, args.output, args.retention_days,
             private_stage(args.home) if args.private_stage else None,
-            args.managed_overlay_stage, args.external_artifact,
+            args.managed_overlay_stage, args.external_artifact, args.pm_checkout,
         )
         print(f"Published {name} with {count} entries")
+    elif args.command == "check-recovery":
+        if not os.geteuid():
+            raise SystemExit("Validate recovery as the Hermes runtime identity")
+        print(check_recovery(args.home, args.checkout, args.revision))
     elif args.command == "stage":
         if args.directory != private_stage(args.home):
             raise SystemExit("Unexpected staging directory")

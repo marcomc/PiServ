@@ -79,33 +79,32 @@
         src: "{{ hermes_agent_install_dir }}/.hermes-managed/tool-policy.json"
       register: hermes_agent_fixture_generic_tools
 
-    - name: Require scheduling disabled by the generic role defaults
+    - name: Require the managed contract to omit user tool policy
       vars:
         hermes_agent_fixture_tool_policy: "{{ hermes_agent_fixture_generic_tools.content | b64decode | from_json }}"
       ansible.builtin.assert:
         that:
-          - hermes_agent_fixture_tool_policy.allowed == ['memory', 'skills']
-          - "'cronjob' in hermes_agent_fixture_tool_policy.denied"
+          - hermes_agent_fixture_tool_policy.keys() | list == ['dashboard_auth_required']
 
-    - name: Converge with an explicit scheduled-job opt-in
+    - name: Converge with changed bootstrap tool defaults
       ansible.builtin.include_role:
         name: hermes_agent
         tasks_from: configure-managed-overlay.yml
       vars:
-        hermes_agent_enabled_toolsets: [memory, skills, cronjob]
+        hermes_agent_enabled_toolsets: [memory, skills]
 
-    - name: Read the explicitly configured toolset policy
+    - name: Read the user configuration after changing defaults
       ansible.builtin.slurp:
-        src: "{{ hermes_agent_install_dir }}/.hermes-managed/tool-policy.json"
+        src: "{{ hermes_agent_home }}/config.yaml"
       register: hermes_agent_fixture_opted_in_tools
 
-    - name: Require scheduling available after explicit opt-in
+    - name: Require existing user selection to remain unchanged
       vars:
-        hermes_agent_fixture_tool_policy: "{{ hermes_agent_fixture_opted_in_tools.content | b64decode | from_json }}"
+        hermes_agent_fixture_tool_policy: "{{ hermes_agent_fixture_opted_in_tools.content | b64decode | from_yaml }}"
       ansible.builtin.assert:
         that:
-          - "'cronjob' in hermes_agent_fixture_tool_policy.allowed"
-          - "'cronjob' not in hermes_agent_fixture_tool_policy.denied"
+          - "'cronjob' in hermes_agent_fixture_tool_policy.platform_toolsets.cli"
+          - hermes_agent_fixture_opted_in_tools.content == hermes_agent_fixture_initial.content
 
     - name: Disable the connector without provisioning a token
       ansible.builtin.copy:

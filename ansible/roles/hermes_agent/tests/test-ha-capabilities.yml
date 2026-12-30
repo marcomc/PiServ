@@ -3,6 +3,8 @@
   hosts: localhost
   gather_facts: false
   vars:
+    hermes_agent_resolved_cli_tools:
+      stdout: '{"tools": ["cronjob", "terminal"], "unknown": []}'
     hermes_agent_home_assistant_mcp_name: home-assistant
     hermes_agent_dashboard_bind_read_only_paths: []
     hermes_agent_service_inaccessible_paths: []
@@ -31,6 +33,34 @@
         home-assistant:
           enabled: false
   tasks:
+    - name: Validate an enabled provenance plugin
+      ansible.builtin.include_tasks: ../tasks/validate-provenance-selection.yml
+      vars:
+        hermes_agent_inference_provenance_plugin_name: inference-provenance
+        hermes_agent_effective_policy:
+          plugins:
+            enabled: [inference-provenance]
+
+    - name: Reject a disabled provenance plugin
+      block:
+        - name: Validate a disabled provenance plugin
+          ansible.builtin.include_tasks: ../tasks/validate-provenance-selection.yml
+          vars:
+            hermes_agent_inference_provenance_plugin_name: inference-provenance
+            hermes_agent_effective_policy:
+              plugins:
+                enabled: [inference-provenance]
+                disabled: [inference-provenance]
+
+        - name: Fail after unexpected provenance acceptance
+          ansible.builtin.fail:
+            msg: Disabled provenance was unexpectedly accepted.
+      rescue:
+        - name: Require the provenance selection rejection
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Require the managed provenance plugin to be enabled in the user configuration'
+
     - name: Derive capabilities for a disabled connector
       ansible.builtin.include_tasks: ../tasks/derive-service-capabilities.yml
 
@@ -42,6 +72,7 @@
       ansible.builtin.assert:
         that:
           - not hermes_agent_service_uses_ha
+          - hermes_agent_service_cron_enabled
           - "'EnvironmentFile=' not in hermes_agent_test_unit"
 
     - name: Select a deleted connector fixture

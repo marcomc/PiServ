@@ -15,6 +15,19 @@ def main_pid(unit):
     )
 
 
+def holds_generation(process, venv):
+    """Match the PM lease of the running process, not its shared Python executable."""
+    generation = Path(venv).parent
+    leases = generation.parent.parent / "leases" / "environments" / generation.name
+    for fd in (process / "fd").iterdir():
+        try:
+            if fd.readlink().parent == leases:
+                return True
+        except FileNotFoundError:
+            continue  # Short-lived descriptors may disappear between listing and reading.
+    return False
+
+
 def inspect(unit, user, generation, python, bindings):
     pid = main_pid(unit)
     if pid <= 1:
@@ -28,6 +41,8 @@ def inspect(unit, user, generation, python, bindings):
     if python and (process / "cmdline").read_bytes().split(b"\0", 1)[0] != os.fsencode(
         python
     ):
+        return "stale"
+    if bindings.get("user_venv") and not holds_generation(process, bindings["user_venv"]):
         return "stale"
     mounts = {}
     for line in (process / "mountinfo").read_text().splitlines():

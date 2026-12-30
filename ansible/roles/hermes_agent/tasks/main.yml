@@ -12,6 +12,15 @@
 - name: Validate Hermes Agent target and policy
   ansible.builtin.import_tasks: validate-target.yml
 
+- name: Validate the requested catalog plugins before changing the host
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_bootstrap_plugins is sequence and hermes_agent_bootstrap_plugins is not string
+      - hermes_agent_bootstrap_plugins | unique | length == hermes_agent_bootstrap_plugins | length
+      - hermes_agent_bootstrap_plugins | reject('match', '^[a-z][a-z0-9_-]*\\Z') | list | length == 0
+      - hermes_agent_inference_provenance_plugin_name not in hermes_agent_bootstrap_plugins
+      - "'mcp-serve' not in hermes_agent_bootstrap_plugins"
+
 - name: Validate Hermes Agent installer destination
   ansible.builtin.import_tasks: validate-installer-target.yml
 

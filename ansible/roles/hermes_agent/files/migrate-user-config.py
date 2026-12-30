@@ -55,7 +55,7 @@ def migrate(user, legacy, seed, reseed=False, initial=False):
         raise ValueError("Invalid CLI toolsets")
     # Hermes interprets an explicit MCP name in the CLI list as a selection
     # filter. Remove legacy server names so future enabled servers are included.
-    # Built-in toolsets remain explicit and the managed deny-list remains active.
+    # Built-in toolsets remain in the user's selection.
     if set(servers) & set(seed["cli"]):
         raise ValueError("MCP name collides with a built-in toolset")
     cli[:] = [name for name in cli if name not in servers]
@@ -101,6 +101,15 @@ def write_marker(marker, data, expected):
             Path(staged.name).unlink(missing_ok=True)
 
 
+def create_marker(marker, data):
+    """Create a private receipt without replacing an existing entry."""
+    fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
 def main():
     """Back up exact bytes before replacing the user file, without root writes."""
     path = Path(sys.argv[1])
@@ -114,6 +123,8 @@ def main():
         return
     payload = json.load(sys.stdin)
     original, info = read_user(path)
+    if info is None and not payload.get("initial", False):
+        raise ValueError("Existing user configuration is missing")
     parsed = yaml.safe_load(original)
     if parsed is None and not original.strip():
         user = {}
@@ -124,6 +135,22 @@ def main():
     result = (user if payload.get("verify_only", False) else
               migrate(user, payload["legacy"], payload["seed"], payload.get("reseed", False),
                       initial=payload.get("initial", False)))
+    preferences = payload.get("preferences")
+    preference_marker = path.parent / ".hermes-user-preferences-v1"
+    seed_preferences = False
+    if preferences is not None:
+        receipt, receipt_info = read_user(preference_marker)
+        if receipt_info is not None and receipt != b"completed-v1\n":
+            raise ValueError("Interrupted or invalid user preference bootstrap")
+        seed_preferences = receipt_info is None
+        if seed_preferences:
+            result = copy.deepcopy(result)
+            for section, values in preferences.items():
+                current = result.setdefault(section, {})
+                if not isinstance(current, dict):
+                    raise ValueError(f"Invalid user preference section: {section}")
+                for key, value in values.items():
+                    current.setdefault(key, copy.deepcopy(value))
     ha_name = payload["seed"].get("ha_name")
     initially_seeded = (
         not payload.get("verify_only", False)
@@ -147,6 +174,11 @@ def main():
     )
     pending_data = b"ha-validation-pending-v1\n"
     if result == user and marker_info is not None:
+        if seed_preferences:
+            if "--check" in sys.argv[2:]:
+                print("changed-ha-pending" if needs_validation else "changed")
+                return
+            create_marker(preference_marker, b"completed-v1\n")
         if needs_validation and marker_data != pending_data:
             if "--check" in sys.argv[2:]:
                 print("changed-ha-pending")
@@ -154,11 +186,13 @@ def main():
                 write_marker(marker, pending_data, marker_data)
                 print("changed-ha-pending")
         else:
-            print("current-ha-pending" if needs_validation else "current")
+            print("current-ha-pending" if needs_validation else "changed" if seed_preferences else "current")
         return
     if "--check" in sys.argv[2:]:
         print("changed-ha-pending" if needs_validation else "changed")
         return
+    if seed_preferences:
+        create_marker(preference_marker, b"pending-v1\n")
     if marker_info is not None and needs_validation and marker_data != pending_data:
         write_marker(marker, pending_data, marker_data)
     if marker_info is None:
@@ -191,6 +225,8 @@ def main():
             Path(staged.name).unlink(missing_ok=True)
     if marker_info is None:
         write_marker(marker, pending_data if needs_validation else b"completed-v1\n", b"pending-v1\n")
+    if seed_preferences:
+        write_marker(preference_marker, b"completed-v1\n", b"pending-v1\n")
     print("changed-ha-pending" if needs_validation else "changed")
 
 

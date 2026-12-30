@@ -3,6 +3,8 @@
   hosts: localhost
   gather_facts: false
   vars:
+    hermes_agent_resolved_cli_tools:
+      stdout: '{"tools": ["cronjob"], "unknown": []}'
     piserv_hermes_webui_hermes_home: /var/lib/hermes-agent
     piserv_hermes_agent_home_assistant_mcp_name: custom-ha
     piserv_hermes_agent_home_assistant_mcp_token_env_file: /var/lib/hermes-agent/custom-ha.env
@@ -56,6 +58,7 @@
     - name: Verify the actual playbook adds and deduplicates the HA file
       ansible.builtin.assert:
         that:
+          - hermes_agent_service_cron_enabled
           - webui_binding | length == 2
           - webui_binding[0] == '/var/lib/hermes-agent/custom-ha.env'
           - hermes_agent_service_ha_connector.url == 'https://corrected.example/api/mcp'
@@ -65,6 +68,8 @@
           - webui_binding[1] == '/var/lib/hermes-agent/extra.env'
     - name: Disable the customized connector while the default name remains present
       ansible.builtin.set_fact:
+        hermes_agent_resolved_cli_tools:
+          stdout: '{"tools": [], "unknown": []}'
         hermes_agent_effective_policy:
           mcp_servers:
             home-assistant-assist:
@@ -76,6 +81,7 @@
     - name: Require only the additional file for a disabled connector
       ansible.builtin.assert:
         that:
+          - not hermes_agent_service_cron_enabled
           - not hermes_agent_service_uses_ha
           - webui_binding == ['/var/lib/hermes-agent/extra.env', '/var/lib/hermes-agent/custom-ha.env']
     - name: Set a manually removed connector

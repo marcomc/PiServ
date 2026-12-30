@@ -1,15 +1,8 @@
 ---
-- name: Identify scheduler and Home Assistant capabilities
-  vars:
-    policy: "{{ hermes_agent_effective_policy }}"
+- name: Identify the scheduler capability
   ansible.builtin.set_fact:
     hermes_agent_service_cron_enabled: >-
-      {{ policy.platform_toolsets is defined and policy.platform_toolsets.cli is defined
-         and policy.platform_toolsets.cli is sequence and policy.platform_toolsets.cli is not string
-         and policy.platform_toolsets.cli is not mapping and 'cronjob' in policy.platform_toolsets.cli
-         and policy.agent is defined and policy.agent.disabled_toolsets is defined
-         and policy.agent.disabled_toolsets is sequence and policy.agent.disabled_toolsets is not string
-         and policy.agent.disabled_toolsets is not mapping and 'cronjob' not in policy.agent.disabled_toolsets }}
+      {{ 'cronjob' in (hermes_agent_resolved_cli_tools.stdout | from_json).tools }}
   no_log: true
 
 - name: Select the effective Home Assistant connector

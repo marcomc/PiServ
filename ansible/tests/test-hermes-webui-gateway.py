@@ -23,6 +23,7 @@ ROOT = Path.cwd()
 PYTHON = Path("/usr/bin/python3")
 AGENT = Path("/usr/local/lib/hermes-agent")
 HOME = Path("/var/lib/hermes-agent")
+CORE = HOME.with_name(HOME.name + "-core")
 WEB = Path("/usr/local/lib/hermes-webui")
 PASSWORD = WEB / ".hermes-webui-password"
 CONFIG = HOME / "config.yaml"
@@ -216,12 +217,28 @@ import yaml
 def load_managed_config(strict=False):
     return yaml.safe_load((Path(os.environ["HERMES_MANAGED_DIR"]) / "config.yaml").read_text())
 """)
+        shutil.copy2(ROOT / "ansible/roles/hermes_agent/files/resolve-cli-tools.py",
+                     AGENT / ".hermes-resolve-cli-tools.py")
+        (cli / "config.py").write_text("""
+import os
+from pathlib import Path
+import yaml
+from hermes_cli.managed_scope import load_managed_config
+def load_config():
+    home = Path(os.environ["HERMES_HOME"])
+    return yaml.safe_load((home / "config.yaml").read_text()) | load_managed_config()
+""")
+        (AGENT / "tools").mkdir()
+        (AGENT / "tools/toolsets.py").write_text("""
+def get_all_toolsets():
+    return ["cronjob", "browser", "memory"]
+def _get_platform_tools(config, platform, include_default_mcp_servers):
+    return set(config["platform_toolsets"][platform]) - set(config["agent"]["disabled_toolsets"])
+""")
         (cli / "main.py").write_text("""
 import os
 import sys
-if sys.argv[1:] == ['cron', 'status'] and os.environ.get(
-    'HERMES_INSTALL_STATE_DIR'
-) == '/run/hermes-gateway/install-state':
+if sys.argv[1:] == ['cron', 'status'] and not os.environ.get('HERMES_INSTALL_STATE_DIR'):
     print('Gateway is running - cron jobs will fire automatically')
 elif sys.argv[1:] == ['gateway', 'run']:
     import signal
@@ -580,7 +597,7 @@ if (install / 'venv/rebuild').exists():
     def check_package_runtime(self, play, variables):
         """Neither an unverified selection nor a no-op installer can certify PM."""
         key = sha256(str(AGENT).encode()).hexdigest()[:16]
-        state = HOME / "installs" / key
+        state = CORE / "installs" / key
         venv = state / "environments" / ("b" * 32) / "venv"
         venv.mkdir(parents=True)
         (venv / "pyvenv.cfg").touch()
@@ -1025,10 +1042,12 @@ if (install / 'venv/rebuild').exists():
         self.check_interrupted_runtime("hermes-gateway", {}, unit)
 
         install_key = sha256(str(AGENT.resolve()).encode()).hexdigest()[:16]
-        state = HOME / "installs" / install_key
+        state = CORE / "installs" / install_key
         environment = state / "environments" / ("a" * 32) / "venv"
         self.environment = environment
-        self.command(str(PYTHON), "-m", "venv", "--without-pip", str(environment))
+        self.command(
+            str(PYTHON), "-m", "venv", "--without-pip", "--system-site-packages", str(environment)
+        )
         (state / "facts.json").write_text(
             json.dumps(
                 {
@@ -1042,8 +1061,30 @@ if (install / 'venv/rebuild').exists():
         self.play("hermes-webui", check=True, error="repair the incomplete runtime")
         (environment / "bin/python.bak").rename(environment / "bin/python")
         self.certify_runtime(environment)
+        self.play("hermes-gateway", check=True, error="Initialize the user package environment")
+        service_state = HOME / "installs" / install_key
+        service_venv = service_state / "environments" / ("c" * 32) / "venv"
+        service_venv.mkdir(parents=True)
+        (service_venv / "pyvenv.cfg").touch()
+        (service_state / "facts.json").write_text(json.dumps({
+            "packages": {"venv": {"environment": str(service_venv)}},
+        }))
+        lease = service_state / "leases/environments" / service_venv.parent.name / "fixture"
+        lease.parent.mkdir(parents=True)
+        lease.touch()
+        self.command("chown", "-R", "hermes-agent:hermes-agent", HOME / "installs")
+        self.executable(
+            Path("/usr/local/bin/hermes"),
+            f"""
+import os
+import sys
+lease = open({str(lease)!r}, 'rb')
+os.set_inheritable(lease.fileno(), True)
+os.execv({str(PYTHON)!r}, ['python3', '-B', '-m', 'hermes_cli.main', *sys.argv[1:]])
+""",
+        )
         self.play("hermes-gateway")
-        self.assertIn(f"ExecStart={environment}/bin/python ", unit.read_text())
+        self.assertIn("ExecStart=/usr/local/bin/hermes gateway run", unit.read_text())
         self.assertIn("changed=0", self.play("hermes-gateway"))
 
 

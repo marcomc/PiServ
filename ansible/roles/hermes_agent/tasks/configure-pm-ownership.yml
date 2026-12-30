@@ -1,14 +1,36 @@
 ---
-- name: Reconcile PM ownership without following runtime-controlled links
+- name: Inspect the install stamp used by the native launcher
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_install_dir }}/install-stamp.json"
+    follow: false
+    get_checksum: false
+  register: hermes_agent_install_stamp
+
+- name: Authenticate the root-owned install stamp
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_install_stamp.stat.exists
+      - hermes_agent_install_stamp.stat.isreg and hermes_agent_install_stamp.stat.nlink == 1
+      - hermes_agent_install_stamp.stat.uid == 0
+      - hermes_agent_install_stamp.stat.mode in ['0600', '0640', '0644']
+
+- name: Enforce root ownership of the core package environment
   ansible.builtin.script:
     cmd: >-
       configure-pm-ownership.py
-      {{ hermes_agent_home | quote }}
+      {{ hermes_agent_core_home | quote }}
       {{ hermes_agent_install_dir | quote }}
       {{ hermes_agent_runtime_venv | quote }}
-      {{ hermes_agent_user | quote }}
       {{ hermes_agent_group | quote }}
-      {{ '--allow-service-generation' if hermes_agent_pm_refresh_required | default(false) | bool else '' }}
     executable: /usr/bin/python3
   register: hermes_agent_pm_ownership
   changed_when: hermes_agent_pm_ownership.stdout | trim == 'changed'
+
+- name: Permit the service to read the install stamp
+  ansible.builtin.file:
+    path: "{{ hermes_agent_install_dir }}/install-stamp.json"
+    owner: root
+    group: "{{ hermes_agent_group }}"
+    mode: "0640"
+    follow: false
+  register: hermes_agent_stamp_access

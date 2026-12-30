@@ -26,7 +26,7 @@ sessions, and audit data; Codex is the initial inference provider.
 
 ## Current State
 
-Live state observed on 2026-07-31:
+Historical live state observed on 2026-07-31:
 
 | Item | State |
 | --- | --- |
@@ -75,6 +75,58 @@ after provisioning the Hermes identity and private token file. Set
 `piserv_homeassistant_cli_server`, and optionally
 `piserv_homeassistant_cli_token_env_file` and
 `piserv_homeassistant_cli_token_env_var`, for that entry point.
+
+## User configuration and plugin bootstrap
+
+The role keeps dashboard authentication in the root-owned overlay. The runtime
+user owns models, providers, tool selection, memory and skill write preferences,
+MCP definitions and plugins. Initial provisioning seeds the native `hermes-cli`
+selection and browser, code execution, delegation, session search, web and cron
+toolsets, turns off memory and skill write approval and enables the
+agent-created skill guard. Existing user settings remain authoritative.
+When the project provenance plugin is managed, service validation requires it
+to be enabled and not disabled in the user configuration. During transition,
+check that selection explicitly before starting services that require audit records.
+
+PiServ requests the optional `homeassistant` catalog plugin independently of
+the Assist MCP connector. Its REST and WebSocket credentials are separate;
+configure `HASS_TOKEN` and, if needed, `HASS_URL` in the private Hermes environment.
+The plugin can call Home Assistant services directly. Review its access before
+enabling it.
+
+The reusable role defaults to an empty plugin list. PiServ selects
+`homeassistant`. To override that list for an installation, set
+`HERMES_BOOTSTRAP_PLUGINS='["homeassistant"]'` or use `'[]'` to opt out.
+The values are catalog names. The role adopts an existing installation or
+installs and enables it once. Later updates, disablement and removal remain
+under user control. To reinstall a missing baseline plugin, pass
+`-e '{"hermes_agent_reseed_bootstrap_plugins":true}'` for one run.
+
+Use the native Hermes CLI as the service account for manual changes. Leave
+`HERMES_INSTALL_STATE_DIR` unset so Hermes can publish and select the new
+environment. Keep the existing provider settings when adding dependencies.
+
+```sh
+sudo -u hermes-agent -H env HERMES_HOME=/var/lib/hermes-agent \
+  HERMES_MANAGED_DIR=/usr/local/lib/hermes-agent/.hermes-managed \
+  /usr/local/bin/hermes plugins list --json
+```
+
+For an optional native extra, use the same command prefix with
+`hermes pm install --extra voice`. Voice dependencies, the model download
+and provider selection are separate operations. The plugin bootstrap leaves
+all three to the operator. Run `hermes pm repair` only to reconstruct the
+recorded dependency graph. A new generation can coexist with the previous
+one until all consumers release their leases. Restart the Gateway, dashboard
+listeners, MCP HTTP bridge and WebUI after changing packages. Reconnect any
+long-lived MCP clients. Confirm the new selection and exercise the plugin
+from each entry point. The WebUI plugin list alone proves discovery only.
+
+Before a transition from the older managed policy, back up the home and runtime
+and compare the effective model, toolsets, write settings and connectors with
+the writable configuration. Reconcile only the values the operator intends to
+retain. Verify the native plugin catalog and permissions, client access, backup
+restore and a second convergence before retiring the old delegation path.
 
 ## Planned Inference Routing
 
@@ -266,9 +318,9 @@ restore the matching pre-upgrade runtime before retrying.
 
 ## Home Assistant Capability Gateway
 
-The managed integration connects Hermes to Home Assistant's official MCP
-endpoint at `/api/mcp`; it does not enable Hermes' broader built-in
-`homeassistant` toolset.
+The Assist integration connects Hermes to Home Assistant's official MCP
+endpoint at `/api/mcp`. The optional native `homeassistant` plugin is a separate
+integration with direct service-call tools and separate credentials.
 
 Home Assistant controls which entities and operations its MCP server exposes.
 PiServ does not add a second write restriction, so approved Home Assistant MCP
@@ -556,29 +608,22 @@ ansible-playbook ansible/playbooks/hermes-agent.yml
 The full installation entry point imports this playbook after external storage
 and the Home Assistant MQTT Agent.
 
-During an upgrade, the installer runs in a transient systemd service with an
-empty read-only view of the profiles directory. User profiles remain on the
-host. SSH delegation uses the primary Gateway without a separate profile.
-If the installer reuses the
-previous package environment, the role runs PM repair as the Hermes runtime
-identity against the verified checkout. It temporarily grants that identity
-write access to the PM generations directory and revokes access in the task's
-cleanup block. The ownership handoff copies service-built files before
-publishing the new runtime record. If the controller is interrupted during
-repair, check that no repair service is running and restore the generations
-directory to root ownership and mode 0750 before retrying. Check the unit
-first and revoke only when it is inactive or absent.
+The privileged installer runs in a transient systemd unit with the service
+home masked. It manages the checkout and the private installer home
+`/var/lib/hermes-agent-core`. The role binds that directory to the checkout.
+The service can read the core launcher and its install stamp. It owns
+`/var/lib/hermes-agent/tools` and the native package state under
+`/var/lib/hermes-agent/installs`. A core upgrade synchronizes the service
+store as `hermes-agent`. SSH delegation starts from the core interpreter
+and activates the current user selection before importing MCP and invoking
+the existing Gateway. No separate delegation profile is created.
 
-```sh
-ssh "admin@${PISERV_IP:-PiServ.local}" \
-  'systemctl show hermes-agent-pm-repair.service -p ActiveState -p LoadState'
-ansible piserv01 --become -m ansible.builtin.script \
-  -a 'ansible/roles/hermes_agent/files/pm-repair-access.py /var/lib/hermes-agent /usr/local/lib/hermes-agent revoke hermes-agent'
-```
-
-The revoke command expects the default paths and group. Adjust them for
-overrides. Restore and verify the runtime record as described below before
-retrying an interrupted upgrade.
+Allow space for the core, service tools, browser, package downloads and a
+second environment during a change. The Debian ARM64 fixture used roughly
+1.7 GiB for the core home and 1.8 GiB for the initial service home with
+Chromium and computer-use tooling. A second generation with Langfuse raised
+the service home to about 2.1 GiB. Download caches and retained generations
+can increase this figure. Check free disk space before updates and restores.
 
 Dashboard validation accepts a successful SPA page or a login redirect when
 authentication is enabled. It also requires an unauthenticated request to
@@ -809,20 +854,16 @@ a consistent view of committed WAL data across batches on a read-only mount.
 Hermes downloader coordination locks under `cache/partials/.locks` are excluded
 and recreated by Hermes. Other downloader cache files remain in the archive.
 
-Hermes runtime installations under `installs`, backup snapshots, the native
-`cache/uv` and `cache/pnpm` directories, the standard `.cache/uv`
-directory and direct named-profile `.cache/uv` directories, database
-sidecars and Unix sockets are excluded. Other cache
-directories, user configuration and credentials remain in scope. The Hermes package
-manager's `tools` store, including `facts.json` and installed uv binaries,
-remains in the home backup. Hermes can provision missing managed tools when
-the pinned upstream artifacts are reachable and lazy installs are allowed.
-Restore the store with its recorded ownership and permissions, or run
-`hermes pm install uv` as the Hermes service identity with the same `HOME`
-and `HERMES_HOME` before starting services on a clean host. The Agent's
-`installs` runtime is recreated by
-the playbook. Explicit uv or
-XDG cache overrides may use other paths that remain in scope. After an
+The writer locks native package publication in upstream order
+(`.install.lock` then `locks/install.lock`) until archive verification.
+A busy store or unfinished publication fails the backup before publication
+or pruning. Retry after the package operation completes. The archive keeps
+the selected workspace, frozen lock, facts, opt-outs, bootstrap receipts,
+user plugin files and the native `tools` store. It excludes generated
+environments, nested backups, database sidecars, Unix sockets and standard
+`cache/uv`, `cache/pnpm` and `.cache/uv` directories. Other cache data,
+including `cache/scratch` and `cache/plugin-selection.json`, remains in scope.
+Explicit uv or XDG cache overrides may use other paths that remain in scope. After an
 isolated restore, the next uvx launch recreates its cache from the configured
 package source. This requires network access for uncached packages. Pin package
 versions and retain access to the package source.
@@ -833,13 +874,13 @@ Keep that directory inside a root-only parent during verification. For example,
 on PiServ with a selected archive path in `archive`:
 
 ```sh
-parent=$(sudo mktemp -d /run/hermes-restore-XXXXXX)
+parent=$(sudo mktemp -d /var/lib/hermes-restore-XXXXXX)
 sudo install -d -m 0700 "$parent/home"
 sudo chmod =700 "$parent/home"
 sudo /usr/bin/python3 -I /usr/local/lib/hermes-agent/.hermes-agent-backup.py \
   restore "$archive" "$parent/home"
-sudo stat -c '%n %a %u:%g' "$parent/home/spawn-ledger.json.corrupt"
-sudo rm -r -- "$parent"
+sudo stat -c '%n %a %u:%g' "$parent/home/config.yaml"
+sudo cat "$parent/home/.hermes-pm-recovery.json"
 ```
 
 Inspect `journalctl -u hermes-agent-backup.service` and the staging unit
@@ -847,9 +888,34 @@ when a run fails. Check the service result and a restored record's content and
 metadata before treating a new archive as usable. Legacy ZIP files retain
 their original upstream restore procedure.
 
-Test restore only into a separate temporary Hermes home until the persistence
-gate is complete. Never overwrite the live home without a fresh backup and an
-explicit maintenance window.
+Keep the extracted home offline. For a test extraction only, remove its
+temporary parent after checking its contents. For a full recovery use an
+approved maintenance window and a separate, verified rollback copy.
+
+1. Prepare the replacement host with the same service UID/GID, the original
+   checkout path and revision, Debian PyYAML and the external credentials,
+   policy and artifacts listed in the archive. Keep the core installer state
+   separate. Set `hermes_agent_repo_version` to the archived commit,
+   `hermes_agent_version` to its release and `hermes_agent_installer_checksum`
+   to the verified matching installer digest for this recovery run. Install
+   the pristine checkout before promoting the restored home.
+2. Stop all Hermes consumers and timers. Keep the previous home intact in
+   private storage. Promote the verified home to its original location,
+   retaining `.hermes-pm-recovery.json` and all recorded permissions.
+3. Run the Agent playbook with the matching release inputs. The recovery
+   check validates the recorded paths and dependency inputs before native
+   replay. Hermes checks absolute generation and lock paths under its
+   checkout-specific install key. PiServ additionally requires a matching
+   revision and unchanged package inputs. Extraction elsewhere is safe.
+   Relocating a frozen environment is outside this procedure.
+4. The service identity runs `pm repair`, which may download packages.
+   The role verifies the regenerated selection and removes the recovery
+   marker. On a mismatch, keep the archive, correct the paths or pinned
+   revision and retry from an unchanged extraction.
+5. Apply the dependent service playbooks, verify the plugin catalog, session
+   history and scheduled jobs, then perform a delegated read. Repeat the
+   Agent playbook and check for zero unexpected changes before releasing the
+   rollback copy.
 
 ### Optional native PM restore fixture
 

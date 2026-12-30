@@ -1,41 +1,38 @@
 ---
-- name: Test optional built-in toolsets and security catalog
+- name: Test native tool catalog parsing
   hosts: localhost
   gather_facts: false
   vars:
-    hermes_agent_enabled_toolsets: [memory, skills, cronjob]
-    hermes_agent_disabled_toolsets: [terminal]
-    hermes_agent_tool_catalog_output:
-      stdout: |
-        Built-in toolsets (cli):
-          yes enabled memory Memory
-          no disabled skills Skills
-          no disabled cronjob Cronjob
-          no disabled terminal Terminal
-        Plugin toolsets (cli):
-          yes enabled user_plugin User plugin
+    fixture_catalog: |
+      Built-in toolsets (cli):
+        yes enabled memory Memory
+        yes enabled future_tool Future tool
+      Plugin toolsets (cli):
+        yes enabled custom_plugin Custom plugin
+      MCP servers:
+        custom-server  all tools enabled
   tasks:
-    - name: Accept user-disabled allowed toolsets
+    - name: Accept new native toolsets and user plugins
       ansible.builtin.include_tasks: ../tasks/validate-tool-catalog-result.yml
+      vars:
+        hermes_agent_tool_catalog_output:
+          stdout: "{{ fixture_catalog }}"
 
-    - name: Verify a denied toolset cannot become enabled
+    - name: Reject duplicate native catalog entries
       block:
-        - name: Check an unsafe catalog
+        - name: Parse a duplicate catalog
           ansible.builtin.include_tasks: ../tasks/validate-tool-catalog-result.yml
           vars:
             hermes_agent_tool_catalog_output:
-              stdout: |
-                Built-in toolsets (cli):
-                  yes enabled memory Memory
-                  no disabled skills Skills
-                  no disabled cronjob Cronjob
-                  yes enabled terminal Terminal
+              stdout: "{{ fixture_catalog | replace('yes enabled future_tool', 'yes enabled memory') }}"
 
-        - name: Reject unexpected acceptance
+        - name: Fail after unexpected acceptance
           ansible.builtin.fail:
-            msg: The unsafe catalog was accepted.
+            msg: Duplicate catalog entries were accepted.
       rescue:
-        - name: Require the expected policy assertion failure
+        - name: Require the catalog assertion to reject the duplicate
           ansible.builtin.assert:
             that:
-              - ansible_failed_task.name == 'Require the complete configured Hermes CLI tool catalog'
+              - ansible_failed_task.name == 'Require a readable native Hermes tool catalog'
+              - ansible_failed_result.msg == 'The native Hermes CLI tool catalog could not be parsed.'
+              - "'unique' in ansible_failed_result.assertion"

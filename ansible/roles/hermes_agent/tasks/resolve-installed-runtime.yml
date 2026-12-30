@@ -28,6 +28,7 @@
     - "{{ hermes_agent_install_dir }}/.hermes-venv-managed.yml"
     - /etc/systemd/system/hermes-gateway.service
     - "{{ hermes_agent_home }}/installs"
+    - "{{ hermes_agent_core_home }}"
     - "{{ hermes_agent_managed_config_path }}"
     - "{{ hermes_agent_home }}/config.yaml"
     - "{{ hermes_agent_runtime_venv }}"

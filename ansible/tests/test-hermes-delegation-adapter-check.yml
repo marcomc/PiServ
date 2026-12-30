@@ -7,6 +7,7 @@
   vars:
     hermes_agent_user: nobody
     hermes_agent_home: /tmp/hermes-delegation-check-fixture
+    hermes_agent_install_dir: "{{ hermes_agent_home }}"
     hermes_agent_runtime_venv: "{{ hermes_agent_home }}/venv"
     hermes_agent_runtime_user_available: true
   tasks:

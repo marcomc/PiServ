@@ -118,6 +118,7 @@
         'marker': hermes_agent_codex_link_managed_state_file,
         'target': hermes_agent_codex_install_dir ~ '/codex',
         'roots': hermes_agent_codex_managed_roots,
+        'core': hermes_agent_home ~ '-core',
         'staging': (hermes_agent_codex_install_dir | dirname) ~ '.hermes-agent-staging',
         'outputs': hermes_agent_codex_other_managed_outputs
       } | to_json }}
@@ -144,6 +145,11 @@
 - name: Read managed path validation results
   ansible.builtin.set_fact:
     hermes_agent_codex_path_checks: "{{ hermes_agent_codex_path_inspection.stdout | from_json }}"
+
+- name: Require the installer home to remain independent from other managed paths
+  ansible.builtin.assert:
+    that: hermes_agent_codex_path_checks.separate_core
+    fail_msg: The installer home must be separate from other managed roots, outputs and staging.
 
 - name: Require Codex link outputs outside other managed roots
   ansible.builtin.assert:

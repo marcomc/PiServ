@@ -8,6 +8,13 @@
   and native uv and pnpm caches from scheduled backups.
 
 - Route restricted SSH delegation to the existing Hermes Gateway using its effective policy.
+- Seed Hermes preferences and the optional native Home Assistant plugin once.
+  Preserve manual changes, including plugin removal, across deployments.
+- Separate administrator-owned core dependencies from user packages. Select
+  the active user generation for Gateway, Dashboard, WebUI and delegation.
+- Protect scheduled snapshots from concurrent package publication and replay
+  the recorded dependency lock on restore.
+- Reconcile ownership of user plugin metadata and state for the runtime user.
 
 - Load Debian PyYAML explicitly in the Hermes startup guard when the PM
   environment does not provide it, without modifying the managed runtime.

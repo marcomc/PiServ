@@ -64,12 +64,15 @@
 
     - name: Verify native Gateway imports as the Hermes service identity
       ansible.builtin.script:
-        cmd: "{{ playbook_dir }}/../playbooks/files/hermes-delegation-check.py"
+        cmd: >-
+          {{ (playbook_dir ~ '/../playbooks/files/hermes-delegation-check.py') | quote }}
+          {{ hermes_agent_install_dir | quote }}
         executable: "{{ piserv_hermes_delegation_mcp_python_path | quote }} -I -B"
       become: true
       become_user: "{{ hermes_agent_user }}"
       environment:
         HOME: "{{ hermes_agent_home }}"
         HERMES_HOME: "{{ hermes_agent_home }}"
+        HERMES_MANAGED_DIR: "{{ hermes_agent_managed_dir | default(hermes_agent_install_dir ~ '/.hermes-managed') }}"
       changed_when: false
       check_mode: false

@@ -37,6 +37,32 @@
     that: hermes_agent_runtime_verified
     fail_msg: Reconcile the runtime record with the Agent role before running dependent services.
 
+- name: Bind service restarts to the active native dependency generation
+  when: hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
+  block:
+    - name: Locate the user-selected dependency environment under its own identity
+      become: true
+      become_user: "{{ hermes_agent_user }}"
+      ansible.builtin.script:
+        cmd: >-
+          resolve-runtime-python.py {{ hermes_agent_install_dir | quote }}
+          {{ hermes_agent_home | quote }}
+        executable: /usr/bin/python3
+      register: hermes_agent_user_selection
+      changed_when: false
+      check_mode: false
+
+    - name: Require a selected user generation independently of the core
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_user_selection.stdout | trim is match('^' ~ (hermes_agent_user_pm_state | regex_escape) ~ '/environments/')
+        fail_msg: Initialize the user package environment with the Agent role before starting dependent services.
+
+    - name: Bind the service generation to the core and user selection
+      ansible.builtin.set_fact:
+        hermes_agent_runtime_generation: >-
+          {{ (hermes_agent_runtime_generation ~ ':' ~ (hermes_agent_user_selection.stdout | trim)) | hash('sha256') }}
+
 - name: Require a workspace policy bind with a safe source path
   ansible.builtin.assert:
     that:
@@ -137,6 +163,33 @@
     hermes_agent_service_user_config_sha256: >-
       {{ hermes_agent_service_user_config.content | b64decode | hash('sha256') }}
   no_log: true
+
+- name: Validate the managed provenance plugin selection
+  ansible.builtin.include_tasks: validate-provenance-selection.yml
+  when: hermes_agent_manage_inference_provenance | bool
+
+- name: Resolve effective CLI toolsets using the installed Hermes runtime
+  become: true
+  become_user: "{{ hermes_agent_user }}"
+  ansible.builtin.command:
+    argv:
+      - "{{ hermes_agent_runtime_venv }}/bin/python"
+      - -B
+      - "{{ hermes_agent_install_dir }}/.hermes-resolve-cli-tools.py"
+    chdir: "{{ hermes_agent_install_dir }}"
+  environment:
+    HOME: "{{ hermes_agent_home }}"
+    HERMES_HOME: "{{ hermes_agent_home }}"
+    HERMES_MANAGED_DIR: "{{ hermes_agent_managed_dir }}"
+  register: hermes_agent_resolved_cli_tools
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Warn about unknown user toolset names
+  ansible.builtin.debug:
+    msg: "Unrecognized Hermes CLI toolsets: {{ (hermes_agent_resolved_cli_tools.stdout | from_json).unknown | join(', ') }}"
+  when: (hermes_agent_resolved_cli_tools.stdout | from_json).unknown | length > 0
 
 - name: Derive capabilities from the effective configuration
   ansible.builtin.include_tasks: derive-service-capabilities.yml
