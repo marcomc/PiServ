@@ -140,6 +140,17 @@
       - hermes_agent_mcp_fixture_override.stat.uid == 0
       - hermes_agent_mcp_fixture_override.stat.mode == '0644'
 
+- name: Read the rendered messaging override
+  ansible.builtin.slurp:
+    src: /etc/systemd/system/hermes-mcp-fixture.service.d/50-hermes-mcp.conf
+  register: hermes_agent_mcp_fixture_override_content
+
+- name: Require removal of inherited configuration binds
+  ansible.builtin.assert:
+    that:
+      - "'BindReadOnlyPaths=' in (hermes_agent_mcp_fixture_override_content.content | b64decode).splitlines()"
+      - "('Environment=HERMES_MANAGED_DIR=' ~ hermes_agent_managed_dir) in (hermes_agent_mcp_fixture_override_content.content | b64decode)"
+
 - name: Reconcile the migrated fixture launcher again
   ansible.builtin.include_role:
     name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

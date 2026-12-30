@@ -202,7 +202,14 @@ class Fixture(unittest.TestCase):
         self.command("chown", "-R", "hermes-agent:hermes-agent", str(HOME))
         self.command("chgrp", "hermes-agent", str(MANAGED_DIR), str(MANAGED),
                      str(MANAGED_DIR / "tool-policy.json"))
-        (AGENT / "run_agent.py").write_text("class AIAgent: pass\n")
+        (AGENT / "run_agent.py").write_text("""
+import os
+import sys
+if sys.argv[0].endswith("verify-runtime.py"):
+    assert os.environ.get("HERMES_INSTALL_STATE_DIR") == "/run/hermes-webui/install-state"
+    assert os.environ.get("HERMES_MANAGED_DIR") == "/usr/local/lib/hermes-agent/.hermes-managed"
+class AIAgent: pass
+""")
         policy = Path("/etc/hermes-agent/policies")
         policy.mkdir(parents=True)
         (policy / "smart-home-AGENTS.md").touch()
@@ -1161,4 +1168,5 @@ if __name__ == "__main__":
         ROOT = fixture_root
         import os
         os.chdir(ROOT)
+        os.environ["ANSIBLE_ROLES_PATH"] = str(ROOT / "ansible/roles")
         unittest.main()

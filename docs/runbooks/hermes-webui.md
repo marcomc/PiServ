@@ -67,6 +67,8 @@ The Gateway and WebUI resolve Python from the installed package manager, with
 a legacy venv fallback only when no package environments exist. WebUI
 launches the pinned Python server through the managed overlay adapter, using
 a private link to Debian PyYAML.
+The deployment import check uses the service's managed install-state environment
+so Hermes bootstrap preserves that private PyYAML path.
 This avoids changing the Agent environment or silently using a stale Python.
 The native systemd deployment shares the existing Agent profile. Docker is
 used for isolated tests only.

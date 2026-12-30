@@ -42,6 +42,8 @@
   environment:
     HOME: "{{ hermes_webui_hermes_home }}"
     HERMES_HOME: "{{ hermes_webui_hermes_home }}"
+    HERMES_MANAGED_DIR: "{{ hermes_webui_managed_dir }}"
+    HERMES_INSTALL_STATE_DIR: /run/hermes-webui/install-state
     PYTHONDONTWRITEBYTECODE: "1"
     PYTHONPATH: "{{ hermes_webui_repo_root }}/python:{{ hermes_webui_hermes_agent_dir }}"
   ansible.builtin.script:
