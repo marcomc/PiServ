@@ -9,6 +9,7 @@
     hermes_agent_home: /var/lib/hermes-agent
     hermes_agent_codex_home: /var/lib/hermes-agent/codex
     hermes_agent_binary_path: /usr/local/bin/hermes
+    hermes_agent_install_dir: /usr/local/lib/hermes-agent
     hermes_agent_managed_dir: /usr/local/lib/hermes-agent/.hermes-managed
     hermes_agent_managed_config_path: /usr/local/lib/hermes-agent/.hermes-managed/config.yaml
     hermes_agent_home_assistant_mcp_token_env_file: >-
@@ -539,6 +540,16 @@
         delegation_catalog_sandbox: >-
           {{ lookup('ansible.builtin.template', playbook_dir ~
              '/../playbooks/templates/hermes-delegation-sandbox.json.j2') | from_json }}
+
+    - name: Require the optional legacy configuration mask in both consumers
+      ansible.builtin.assert:
+        that:
+          - >-
+            ('InaccessiblePaths=-' ~ hermes_agent_install_dir ~ '/.hermes-config.yaml')
+            in delegation_catalog_sandbox
+          - >-
+            ('InaccessiblePaths=-' ~ hermes_agent_install_dir ~ '/.hermes-config.yaml')
+            in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
 
     - name: Require each credential mask in both consumers
       ansible.builtin.assert:

@@ -6,6 +6,7 @@
   'InaccessiblePaths=-/mnt -/media -/run/credentials -/var/lib/hermes-webui -/usr/local/lib/hermes-webui',
   'InaccessiblePaths=-/run/dbus -/run/user -/run/systemd/private',
   'InaccessiblePaths=-' ~ (hermes_agent_managed_dir | mandatory) ~ ' -/usr/local/lib/hermes-agent/.hermes',
+  'InaccessiblePaths=-' ~ (hermes_agent_install_dir | mandatory) ~ '/.hermes-config.yaml',
   'TemporaryFileSystem=' ~ hermes_agent_home ~ ':ro,mode=0755',
   'BindPaths=' ~ piserv_hermes_delegation_mcp_home,
   'ReadWritePaths=' ~ piserv_hermes_delegation_mcp_home,
