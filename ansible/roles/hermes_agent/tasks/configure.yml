@@ -218,6 +218,30 @@
     - hermes_agent_runtime_user_available
     - not ansible_check_mode or hermes_agent_checkout.stat.exists
 
+- name: Preview Python extras on an uninstalled host
+  ansible.builtin.debug:
+    msg: Hermes Python extras will be synchronized after the service PM bootstrap.
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - hermes_agent_python_extras | length > 0
+    - not (hermes_agent_checkout.stat.exists | default(false))
+
+- name: Require the service-owned PM for requested Python extras
+  ansible.builtin.assert:
+    that: hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
+    fail_msg: Python extras require the native service-owned Hermes PM environment.
+  when:
+    - hermes_agent_python_extras | length > 0
+    - hermes_agent_runtime_user_available
+    - not ansible_check_mode or hermes_agent_checkout.stat.exists
+
+- name: Reconcile selected Hermes Python extras
+  ansible.builtin.include_tasks: bootstrap-python-extras.yml
+  when:
+    - hermes_agent_runtime_user_available
+    - not ansible_check_mode or hermes_agent_checkout.stat.exists
+
 - name: Ensure the Agent can resume last-good configuration backups
   ansible.builtin.include_tasks: seed-runtime-backup.yml
   when:

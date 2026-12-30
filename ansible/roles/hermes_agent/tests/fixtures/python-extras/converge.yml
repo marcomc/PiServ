@@ -1,0 +1,83 @@
+---
+- name: Exercise Python extras convergence without touching Hermes state
+  hosts: localhost
+  gather_facts: false
+  vars:
+    hermes_agent_user: "{{ lookup('env', 'USER') }}"
+    hermes_agent_home: "{{ lookup('env', 'PM_FIXTURE_HOME') }}"
+    hermes_agent_install_dir: "{{ lookup('env', 'PM_FIXTURE_PROJECT') }}"
+    hermes_agent_managed_dir: "{{ hermes_agent_home }}/managed"
+    hermes_agent_user_pm_state: "{{ lookup('env', 'PM_FIXTURE_PM_DIR') }}"
+    hermes_agent_python_extras: [stt-whisper]
+    hermes_agent_python_extra_imports:
+      stt-whisper: [faster_whisper]
+  environment:
+    PM_FIXTURE_STATE: "{{ lookup('env', 'PM_FIXTURE_STATE') }}"
+  tasks:
+    - name: Install the extra
+      ansible.builtin.include_tasks: "{{ role_path }}/tasks/bootstrap-python-extras.yml"
+
+    - name: Reconcile the same extra again
+      ansible.builtin.include_tasks: "{{ role_path }}/tasks/bootstrap-python-extras.yml"
+
+    - name: Read converged fixture state
+      ansible.builtin.slurp:
+        src: "{{ lookup('env', 'PM_FIXTURE_STATE') }}"
+      register: hermes_agent_converged_state
+
+    - name: Require idempotence and preserve user selections
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_extras_probe.rc == 0
+          - (hermes_agent_converged_state.content | b64decode | from_json).installs == 1
+          - (hermes_agent_converged_state.content | b64decode | from_json).plugins == ['user-plugin']
+          - (hermes_agent_converged_state.content | b64decode | from_json).provider == 'openai'
+
+    - name: Simulate an incomplete selected environment
+      ansible.builtin.file:
+        path: "{{ lookup('env', 'PM_FIXTURE_MODULE_FILE') }}"
+        state: absent
+
+    - name: Repair the recorded but unimportable extra
+      ansible.builtin.include_tasks: "{{ role_path }}/tasks/bootstrap-python-extras.yml"
+
+    - name: Read repaired fixture state
+      ansible.builtin.slurp:
+        src: "{{ lookup('env', 'PM_FIXTURE_STATE') }}"
+      register: hermes_agent_repaired_state
+
+    - name: Require repair without changing user selections
+      ansible.builtin.assert:
+        that:
+          - (hermes_agent_repaired_state.content | b64decode | from_json).repairs == 1
+          - (hermes_agent_repaired_state.content | b64decode | from_json).plugins == ['user-plugin']
+          - (hermes_agent_repaired_state.content | b64decode | from_json).provider == 'openai'
+
+    - name: Simulate the removal of the project-managed extra
+      ansible.builtin.copy:
+        dest: "{{ lookup('env', 'PM_FIXTURE_STATE') }}"
+        mode: '0600'
+        content: '{"extras": [], "installs": 1, "repairs": 1, "plugins": ["user-plugin"], "provider": "openai"}'
+
+    - name: Restore the project-managed extra
+      ansible.builtin.include_tasks: "{{ role_path }}/tasks/bootstrap-python-extras.yml"
+
+    - name: Read restored fixture state
+      ansible.builtin.slurp:
+        src: "{{ lookup('env', 'PM_FIXTURE_STATE') }}"
+      register: hermes_agent_restored_state
+
+    - name: Verify the extra was restored without changing user selections
+      ansible.builtin.assert:
+        that:
+          - (hermes_agent_restored_state.content | b64decode | from_json).extras == ['stt-whisper']
+          - (hermes_agent_restored_state.content | b64decode | from_json).installs == 2
+          - (hermes_agent_restored_state.content | b64decode | from_json).plugins == ['user-plugin']
+          - (hermes_agent_restored_state.content | b64decode | from_json).provider == 'openai'
+  handlers:
+    - name: Restart Hermes Agent dashboard
+      ansible.builtin.debug:
+        msg: Fixture dashboard restart.
+    - name: Reload active Gateway after Agent configuration changes
+      ansible.builtin.debug:
+        msg: Fixture gateway restart.

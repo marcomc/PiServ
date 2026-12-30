@@ -69,6 +69,15 @@ argument_specs:
         type: str
         default: latest
         description: Expected CLI version for an explicitly pinned commit.
+      hermes_agent_python_extras:
+        type: list
+        elements: str
+        default: []
+        description: Hermes Python extras to maintain in the service user's PM environment.
+      hermes_agent_python_extra_imports:
+        type: dict
+        default: {}
+        description: Extra names mapped to Python modules that must import from the selected environment.
       hermes_agent_manage_mcp_serve:
         type: bool
         default: true

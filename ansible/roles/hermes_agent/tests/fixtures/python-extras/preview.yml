@@ -1,0 +1,29 @@
+---
+- name: Preview a missing Hermes Python extra
+  hosts: localhost
+  gather_facts: false
+  vars:
+    hermes_agent_user: "{{ lookup('env', 'USER') }}"
+    hermes_agent_home: "{{ lookup('env', 'PM_FIXTURE_HOME') }}"
+    hermes_agent_install_dir: "{{ lookup('env', 'PM_FIXTURE_PROJECT') }}"
+    hermes_agent_managed_dir: "{{ hermes_agent_home }}/managed"
+    hermes_agent_user_pm_state: "{{ lookup('env', 'PM_FIXTURE_PM_DIR') }}"
+    hermes_agent_python_extras: [stt-whisper]
+    hermes_agent_python_extra_imports:
+      stt-whisper: [faster_whisper]
+  environment:
+    PM_FIXTURE_STATE: "{{ lookup('env', 'PM_FIXTURE_STATE') }}"
+  tasks:
+    - name: Preview the missing extra
+      ansible.builtin.include_tasks: "{{ role_path }}/tasks/bootstrap-python-extras.yml"
+
+    - name: Require the expected facts-file state
+      ansible.builtin.assert:
+        that: hermes_agent_extra_facts_file.stat.exists == (lookup('env', 'PM_FIXTURE_EXPECT') == '0')
+  handlers:
+    - name: Restart Hermes Agent dashboard
+      ansible.builtin.debug:
+        msg: Fixture dashboard restart.
+    - name: Reload active Gateway after Agent configuration changes
+      ansible.builtin.debug:
+        msg: Fixture gateway restart.

@@ -1,0 +1,30 @@
+---
+- name: Locate the selected service-owned Hermes environment
+  ansible.builtin.script:
+    cmd: >-
+      {{ (role_path ~ '/files/resolve-runtime-python.py') | quote }}
+      {{ hermes_agent_install_dir | quote }} {{ hermes_agent_home | quote }}
+    executable: /usr/bin/python3 -I -B
+  register: hermes_agent_extras_selected_runtime
+  changed_when: false
+  check_mode: false
+
+- name: Require a selected service-owned generation
+  ansible.builtin.assert:
+    that:
+      - >-
+        hermes_agent_extras_selected_runtime.stdout | trim is
+        match('^' ~ (hermes_agent_user_pm_state | regex_escape) ~ '/environments/[a-f0-9]{32}/venv$')
+    fail_msg: The requested extras must use the selected service-owned Hermes generation.
+
+- name: Probe required Python imports in the selected generation
+  ansible.builtin.script:
+    cmd: >-
+      {{ (role_path ~ '/files/probe-python-extra-imports.py') | quote }}
+      {{ hermes_agent_extra_import_modules | map('quote') | join(' ') }}
+    executable: "{{ hermes_agent_extras_selected_runtime.stdout | trim }}/bin/python -I -B"
+  register: hermes_agent_extras_import_probe
+  changed_when: false
+  failed_when: hermes_agent_extras_import_probe.rc not in [0, 1]
+  no_log: true
+  check_mode: false

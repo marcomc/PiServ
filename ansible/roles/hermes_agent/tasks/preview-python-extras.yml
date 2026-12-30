@@ -1,0 +1,63 @@
+---
+- name: Inspect the recorded service PM facts
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_user_pm_state }}/facts.json"
+    follow: false
+    get_checksum: false
+  register: hermes_agent_extra_facts_file
+  changed_when: false
+  check_mode: false
+
+- name: Require a regular service-owned PM facts file before reading
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_extra_facts_file.stat.isreg and hermes_agent_extra_facts_file.stat.nlink == 1
+      - hermes_agent_extra_facts_file.stat.pw_name == hermes_agent_user
+      - hermes_agent_extra_facts_file.stat.size <= 1048576
+    fail_msg: The Hermes PM facts file is not a regular service-owned file.
+  when: hermes_agent_extra_facts_file.stat.exists
+
+- name: Read recorded PM facts without starting the package manager
+  ansible.builtin.slurp:
+    src: "{{ hermes_agent_user_pm_state }}/facts.json"
+  register: hermes_agent_extra_facts_raw
+  no_log: true
+  when: hermes_agent_extra_facts_file.stat.exists
+
+- name: Parse recorded PM facts
+  ansible.builtin.set_fact:
+    hermes_agent_extra_facts: "{{ hermes_agent_extra_facts_raw.content | b64decode | from_json }}"
+  no_log: true
+  when: hermes_agent_extra_facts_file.stat.exists
+
+- name: Require a valid recorded extras list
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_extra_facts is mapping
+      - hermes_agent_extra_facts.packages | default({}) is mapping
+      - hermes_agent_extra_facts.packages.venv | default({}) is mapping
+      - hermes_agent_extra_facts.packages.venv.extras | default([]) is sequence
+      - hermes_agent_extra_facts.packages.venv.extras | default([]) is not string
+      - hermes_agent_extra_facts.packages.venv.extras | default([]) is not mapping
+      - >-
+        (hermes_agent_extra_facts.packages.venv.extras | default([]) | select('string') | list | length) ==
+        (hermes_agent_extra_facts.packages.venv.extras | default([]) | length)
+      - >-
+        hermes_agent_extra_facts.packages.venv | default({}) | length == 0 or
+        ((hermes_agent_extra_facts.packages.venv.stamp | default(none)) is string and
+         (hermes_agent_extra_facts.packages.venv.stamp | length > 0) and
+         (hermes_agent_extra_facts.packages.venv.environment | default(none)) is string and
+         hermes_agent_extra_facts.packages.venv.extras is defined)
+    fail_msg: The Hermes PM extras record is malformed.
+  when: hermes_agent_extra_facts_file.stat.exists
+
+- name: Report the requested extras in the preview
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'Hermes Python extras will be synchronized.'
+         if not hermes_agent_extra_facts_file.stat.exists or
+         (hermes_agent_python_extras | difference(hermes_agent_extra_facts.packages.venv.extras | default([])) | length > 0)
+         else 'Hermes Python extras are recorded; check mode cannot verify imports or dependency currency.' }}
+  changed_when: >-
+    not hermes_agent_extra_facts_file.stat.exists or
+    (hermes_agent_python_extras | difference(hermes_agent_extra_facts.packages.venv.extras | default([])) | length > 0)
