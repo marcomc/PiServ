@@ -4,6 +4,17 @@ All notable changes to this role are documented here.
 
 ## [Unreleased]
 
+- Use Hermes-managed uvx for user-owned MCP packages and exclude
+  standard uv caches from backups.
+
+- Use the native managed scope for required security and dashboard policy while
+  preserving user-managed models, connectors, plugins and configuration.
+- Seed Home Assistant once with a durable marker and provide explicit reseeding.
+- Back up explicitly registered private external credential files and retain
+  user-owned plugin and skill dependencies.
+- Guard service startup against missing or ineffective managed policy, and
+  include the managed overlay and guard in scheduled backups.
+
 - Derive the Gateway's UniFi credential mask from the installed Agent policy.
   Reconcile stale mounts and verify access under the running service identity.
 - Share Gateway unit ownership checks with dependent playbooks and allow

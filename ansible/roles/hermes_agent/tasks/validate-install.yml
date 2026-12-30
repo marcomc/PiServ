@@ -6,6 +6,7 @@
       - --version
   environment:
     HOME: "{{ hermes_agent_home }}"
+    PATH: /usr/local/bin:/usr/bin:/bin
     HERMES_HOME: "{{ hermes_agent_home }}"
     CODEX_HOME: "{{ hermes_agent_codex_home }}"
     GIT_CONFIG_COUNT: "2"

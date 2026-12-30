@@ -35,7 +35,7 @@ if AUDIT_SPEC is None or AUDIT_SPEC.loader is None:
 HERMES_AUDIT = importlib.util.module_from_spec(AUDIT_SPEC)
 AUDIT_SPEC.loader.exec_module(HERMES_AUDIT)
 MANAGED_POLICY_PATH = "/etc/hermes-agent/policies/smart-home-AGENTS.md"
-MANAGED_CONFIG_PATH = "/usr/local/lib/hermes-agent/.hermes-config.yaml"
+MANAGED_DIR = "/usr/local/lib/hermes-agent/.hermes-managed"
 
 
 class VerificationError(RuntimeError):
@@ -399,11 +399,19 @@ def verify_managed_mcp_endpoint(config: dict[str, Any], timeout: float) -> dict[
         "/var/lib/hermes-agent/home-assistant-mcp.env",
     )
     parser = """\
-import pathlib
+import os
+import pwd
 import re
+import stat
 import sys
 
-lines = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+with os.fdopen(fd, "r", encoding="utf-8") as stream:
+    info = os.fstat(stream.fileno())
+    if not (stat.S_ISREG(info.st_mode) and info.st_uid == pwd.getpwnam("hermes-agent").pw_uid
+            and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600):
+        raise SystemExit("untrusted Hermes user configuration")
+    lines = stream.read().splitlines()
 in_servers = False
 in_target = False
 urls = []
@@ -419,9 +427,12 @@ for line in lines:
         continue
     if in_target and re.match(r"  [^ ]", line):
         break
-    match = re.fullmatch(r'    url: ["\\\']([^"\\\']+)["\\\']', line)
+    match = re.fullmatch(r"    url: (.+)", line)
     if in_target and match:
-        urls.append(match.group(1))
+        value = match.group(1)
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in (chr(34), chr(39)):
+            value = value[1:-1]
+        urls.append(value)
 if urls != [sys.argv[2]]:
     raise SystemExit("managed Home Assistant MCP endpoint identity mismatch")
 """
@@ -429,7 +440,7 @@ if urls != [sys.argv[2]]:
         [
             "set -eu",
             shlex.join(
-                ["/usr/bin/python3", "-c", parser, MANAGED_CONFIG_PATH, expected_url]
+                ["/usr/bin/python3", "-c", parser, f"{hermes_home}/config.yaml", expected_url]
             ),
             (
                 shlex.join(
@@ -461,7 +472,7 @@ if urls != [sys.argv[2]]:
             "--property=PrivateTmp=yes",
             "--property=ProtectSystem=strict",
             "--property=ProtectHome=yes",
-            f"--property=BindReadOnlyPaths={MANAGED_CONFIG_PATH}:{hermes_home}/config.yaml",
+            f"--setenv=HERMES_MANAGED_DIR={MANAGED_DIR}",
             f"--property=EnvironmentFile={token_file}",
             "--",
             "sh",
@@ -534,7 +545,7 @@ def invoke_hermes(
             "--property=ProtectSystem=strict",
             "--property=ProtectHome=yes",
             f"--property=ReadWritePaths={hermes_home}",
-            f"--property=BindReadOnlyPaths={MANAGED_CONFIG_PATH}:{hermes_home}/config.yaml",
+            f"--setenv=HERMES_MANAGED_DIR={MANAGED_DIR}",
             f"--property=EnvironmentFile={token_file}",
             f"--property=BindReadOnlyPaths={MANAGED_POLICY_PATH}:{workspace}/AGENTS.md",
             "--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
@@ -563,7 +574,7 @@ def invoke_hermes(
             "--property=ProtectSystem=strict",
             "--property=ProtectHome=yes",
             f"--property=ReadWritePaths={hermes_home}",
-            f"--property=BindReadOnlyPaths={MANAGED_CONFIG_PATH}:{hermes_home}/config.yaml",
+            f"--setenv=HERMES_MANAGED_DIR={MANAGED_DIR}",
             f"--property=EnvironmentFile={token_file}",
             f"--property=BindReadOnlyPaths={MANAGED_POLICY_PATH}:{workspace}/AGENTS.md",
             f"--working-directory={workspace}",

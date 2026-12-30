@@ -3,7 +3,7 @@
   ansible.builtin.set_fact:
     hermes_agent_builtin_tool_catalog: >-
       {{ hermes_agent_tool_catalog_output.stdout |
-         regex_replace('(?ms)^\s*MCP servers:.*$', '') }}
+         regex_replace('(?ms)^\s*(Plugin toolsets \(cli\):|MCP servers:).*$', '') }}
 
 - name: Parse every built-in Hermes CLI tool catalog row
   ansible.builtin.set_fact:
@@ -14,6 +14,19 @@
           '(?m)^\s*\S+\s+(enabled|disabled)\s+([A-Za-z0-9_-]+)\s+.*$'
         )
       }}
+
+- name: Isolate the user-managed plugin tool catalog
+  ansible.builtin.set_fact:
+    hermes_agent_plugin_tool_catalog: >-
+      {{ (hermes_agent_tool_catalog_output.stdout.split('Plugin toolsets (cli):', 1)[1] |
+          regex_replace('(?ms)^\s*MCP servers:.*$', ''))
+         if 'Plugin toolsets (cli):' in hermes_agent_tool_catalog_output.stdout else '' }}
+
+- name: Parse the user-managed plugin tool catalog
+  ansible.builtin.set_fact:
+    hermes_agent_plugin_tool_catalog_rows: >-
+      {{ hermes_agent_plugin_tool_catalog |
+         regex_findall('(?m)^\s*\S+\s+(enabled|disabled)\s+([A-Za-z0-9_-]+)\s+.*$') }}
 
 - name: Identify the only supported hidden disabled toolset
   ansible.builtin.set_fact:
@@ -34,19 +47,15 @@
       - "--gid={{ hermes_agent_group }}"
       - --property=ProtectSystem=strict
       - "--property=ReadWritePaths={{ hermes_agent_home }}"
-      - >-
-        --property=BindReadOnlyPaths={{ hermes_agent_managed_config_path
-        }}:{{ hermes_agent_home }}/config.yaml
+      - "--setenv=HERMES_MANAGED_DIR={{ hermes_agent_managed_dir }}"
       - "--working-directory={{ hermes_agent_install_dir }}"
       - "--setenv=HOME={{ hermes_agent_home }}"
       - "--setenv=HERMES_HOME={{ hermes_agent_home }}"
+      - "--setenv=PATH=/usr/local/bin:/usr/bin:/bin"
       - --
       - "{{ hermes_agent_runtime_venv }}/bin/python"
       - -B
-      - -c
-      - >-
-        {{ lookup('ansible.builtin.file',
-        hermes_agent_hidden_toolset_probe_path | default('probe-hidden-toolset.py')) }}
+      - "{{ hermes_agent_install_dir }}/.hermes-probe-hidden-toolset.py"
   become: true
   register: hermes_agent_hidden_toolset_probe
   changed_when: false
@@ -61,16 +70,25 @@
         hermes_agent_tool_catalog_rows | map(attribute=1) | unique | list | length
       - >-
         hermes_agent_tool_catalog_rows |
-        selectattr(0, 'equalto', 'enabled') | map(attribute=1) | list | sort ==
-        hermes_agent_enabled_toolsets | unique | sort
+        selectattr(0, 'equalto', 'enabled') | map(attribute=1) | list |
+        difference(hermes_agent_enabled_toolsets) | length == 0
       - >-
-        hermes_agent_tool_catalog_rows |
-        selectattr(0, 'equalto', 'disabled') | map(attribute=1) | list | sort ==
-        hermes_agent_disabled_toolsets | difference(hermes_agent_hidden_toolsets) | sort
+        hermes_agent_disabled_toolsets | difference(hermes_agent_hidden_toolsets) |
+        difference(hermes_agent_tool_catalog_rows |
+        selectattr(0, 'equalto', 'disabled') | map(attribute=1) | list) | length == 0
       - >-
         hermes_agent_tool_catalog_rows | map(attribute=1) | list | sort ==
         (hermes_agent_enabled_toolsets + hermes_agent_disabled_toolsets) |
         unique | difference(hermes_agent_hidden_toolsets) | sort
+      - >-
+        hermes_agent_plugin_tool_catalog_rows | map(attribute=1) | list | length ==
+        hermes_agent_plugin_tool_catalog_rows | map(attribute=1) | unique | list | length
+      - >-
+        hermes_agent_plugin_tool_catalog_rows | map(attribute=1) | list |
+        intersect(hermes_agent_enabled_toolsets + hermes_agent_disabled_toolsets) | length == 0
+      - >-
+        hermes_agent_plugin_tool_catalog.split('\n') | map('trim') | reject('equalto', '') | list | length ==
+        hermes_agent_plugin_tool_catalog_rows | length
       - >-
         not hermes_agent_hidden_toolsets or
         (hermes_agent_hidden_toolset_probe.stdout | from_json).a2a_disabled | bool
@@ -80,5 +98,5 @@
         reject('match', '^(Built-in|Plugin) toolsets \(cli\):$') | list | length ==
         hermes_agent_tool_catalog_rows | length
     fail_msg: >-
-      The complete visible Hermes CLI catalog must match the configured policy.
+      The complete visible Hermes CLI catalog must respect the configured policy.
       A hidden a2a must also be denied by the installed runtime resolver.

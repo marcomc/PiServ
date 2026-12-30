@@ -1,0 +1,41 @@
+---
+- name: Test optional built-in toolsets and security catalog
+  hosts: localhost
+  gather_facts: false
+  vars:
+    hermes_agent_enabled_toolsets: [memory, skills, cronjob]
+    hermes_agent_disabled_toolsets: [terminal]
+    hermes_agent_tool_catalog_output:
+      stdout: |
+        Built-in toolsets (cli):
+          yes enabled memory Memory
+          no disabled skills Skills
+          no disabled cronjob Cronjob
+          no disabled terminal Terminal
+        Plugin toolsets (cli):
+          yes enabled user_plugin User plugin
+  tasks:
+    - name: Accept user-disabled allowed toolsets
+      ansible.builtin.include_tasks: ../tasks/validate-tool-catalog-result.yml
+
+    - name: Verify a denied toolset cannot become enabled
+      block:
+        - name: Check an unsafe catalog
+          ansible.builtin.include_tasks: ../tasks/validate-tool-catalog-result.yml
+          vars:
+            hermes_agent_tool_catalog_output:
+              stdout: |
+                Built-in toolsets (cli):
+                  yes enabled memory Memory
+                  no disabled skills Skills
+                  no disabled cronjob Cronjob
+                  yes enabled terminal Terminal
+
+        - name: Reject unexpected acceptance
+          ansible.builtin.fail:
+            msg: The unsafe catalog was accepted.
+      rescue:
+        - name: Require the expected policy assertion failure
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Require the complete configured Hermes CLI tool catalog'

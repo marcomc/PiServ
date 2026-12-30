@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import multiprocessing
+import os
 import socketserver
 import shlex
 import sys
@@ -354,10 +355,13 @@ class ProcessIdentityTests(unittest.TestCase):
                           "127.0.0.1", "--port", "9119", "--no-open", "--skip-build"]
         self.webui = [self.python, "-B", "/usr/local/lib/hermes-webui/source/server.py"]
 
-    def fixture(self, dashboard=True):
+    def fixture(self, dashboard=True, managed=False):
         unit = "hermes-agent-dashboard.service" if dashboard else "hermes-webui.service"
         marker = "dashboard" if dashboard else self.webui[2]
         command = (["/usr/local/bin/hermes"] + self.dashboard[4:]) if dashboard else self.webui
+        if managed:
+            command = [self.python, "-B", "/usr/local/lib/hermes-webui/python/managed-overlay.py",
+                       "/usr/local/lib/hermes-webui/source"]
         prefix = "# Managed by marcomc.hermes_agent" if dashboard else "# Managed by marcomc.hermes_webui"
         line = " ".join(command)
         properties = {
@@ -367,12 +371,92 @@ class ProcessIdentityTests(unittest.TestCase):
         }
         return [unit, marker, 9119 if dashboard else 8787, "hermes-agent", properties,
                 prefix + "\nExecStart=" + line + "\n",
-                list(self.dashboard if dashboard else self.webui), self.wrapper, self.launcher]
+                list(command if managed else self.dashboard if dashboard else self.webui), self.wrapper, self.launcher]
 
     def test_supported_dashboard_bootstrap_and_webui_command(self):
         for dashboard in (True, False):
             with self.subTest(dashboard=dashboard):
                 MODULE.verify_unit_and_argv(*self.fixture(dashboard))
+
+    def test_managed_overlay_and_custom_root(self):
+        root = "/opt/custom-webui"
+        marker = MODULE.specs("example.ts.net", root)[1][4]
+        fixture = self.fixture(False)
+        command = [self.python, "-B", root + "/python/managed-overlay.py", root + "/source"]
+        fixture[1] = marker
+        fixture[6] = command
+        line = " ".join(command)
+        fixture[5] = "# Managed by marcomc.hermes_webui\nExecStart=" + line + "\n"
+        fixture[4]["ExecStart"] = "{ path=" + self.python + " ; argv[]=" + line + " ; rest }"
+        MODULE.verify_unit_and_argv(*fixture)
+        for index, value in ((2, "/tmp/managed-overlay.py"), (3, "/tmp/source")):
+            spoofed = list(command)
+            spoofed[index] = value
+            fixture[6] = spoofed
+            with self.assertRaises(MODULE.Conflict):
+                MODULE.verify_unit_and_argv(*fixture)
+        for invalid in ("relative", "/opt/../tmp/webui", "/opt/web ui", "/"):
+            with self.assertRaises(MODULE.Conflict):
+                MODULE.specs("example.ts.net", invalid)
+
+    def test_root_control_rejects_untrusted_file_and_parent(self):
+        directory = types.SimpleNamespace(st_mode=0o40755, st_uid=0)
+        regular = types.SimpleNamespace(st_mode=0o100644, st_uid=1001, st_nlink=1)
+        for unsafe in (regular, types.SimpleNamespace(st_mode=0o100666, st_uid=0, st_nlink=1),
+                       types.SimpleNamespace(st_mode=0o100644, st_uid=0, st_nlink=2)):
+            with patch.object(Path, "lstat", return_value=directory), patch.object(
+                MODULE.os, "open", return_value=123
+            ), patch.object(MODULE.os, "fstat", return_value=unsafe), patch.object(MODULE.os, "close"):
+                with self.assertRaises(MODULE.Conflict):
+                    MODULE.root_owned_file("/opt/webui/source/server.py")
+        with patch.object(Path, "lstat", return_value=types.SimpleNamespace(st_mode=0o40775, st_uid=0)), patch.object(
+            MODULE.os, "open"
+        ) as opened:
+            with self.assertRaises(MODULE.Conflict):
+                MODULE.root_owned_file("/opt/webui/python/managed-overlay.py")
+            opened.assert_not_called()
+
+    def test_webui_checkout_ownership_contract(self):
+        # Model the role's root-owned installation and service-owned checkout.
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "source"
+            source.mkdir()
+            entry = source / "server.py"
+            entry.write_text("pass\n")
+            state = {"source_uid": 1001, "source_mode": 0o750, "file_uid": 1001, "file_mode": 0o644,
+                     "ancestor_mode": 0o755}
+            real_fstat = os.fstat
+
+            def directory_info(path):
+                if path == source:
+                    return types.SimpleNamespace(st_mode=0o40000 | state["source_mode"], st_uid=state["source_uid"])
+                return types.SimpleNamespace(st_mode=0o40000 | state["ancestor_mode"], st_uid=0)
+
+            def file_info(fd):
+                info = real_fstat(fd)
+                return types.SimpleNamespace(st_mode=0o100000 | state["file_mode"], st_uid=state["file_uid"],
+                                             st_nlink=info.st_nlink)
+
+            with patch.object(Path, "lstat", autospec=True, side_effect=directory_info), patch.object(
+                MODULE.os, "fstat", side_effect=file_info
+            ):
+                MODULE.verify_webui_entrypoint(entry, 1001)
+                for key, invalid in (("source_uid", 1002), ("file_uid", 1002), ("source_mode", 0o770),
+                                     ("file_mode", 0o664), ("ancestor_mode", 0o775)):
+                    previous = state[key]
+                    state[key] = invalid
+                    with self.assertRaises(MODULE.Conflict):
+                        MODULE.verify_webui_entrypoint(entry, 1001)
+                    state[key] = previous
+                link = source / "other"
+                os.link(entry, link)
+                with self.assertRaises(MODULE.Conflict):
+                    MODULE.verify_webui_entrypoint(entry, 1001)
+                link.unlink()
+                entry.unlink()
+                entry.symlink_to("other")
+                with self.assertRaises(OSError):
+                    MODULE.verify_webui_entrypoint(entry, 1001)
 
     def test_reject_spoofed_process_or_unit_without_leaking_bootstrap(self):
         changes = (
@@ -410,8 +494,8 @@ class ProcessIdentityTests(unittest.TestCase):
                 MODULE.verify_unit_and_argv(*fixture)
 
     def test_listener_checks_owner_executable_cgroup_and_socket(self):
-        for dashboard in (True, False):
-            fixture = self.fixture(dashboard)
+        for dashboard, managed in ((True, False), (False, False), (False, True)):
+            fixture = self.fixture(dashboard, managed)
             unit, marker, port, user, properties, unit_content, args, wrapper, launcher = fixture
             properties.update({"MainPID": "123", "ControlGroup": "/system.slice/" + unit})
             state = {"uid": 1001, "exe_uid": 0, "samefile": True,
@@ -453,12 +537,18 @@ class ProcessIdentityTests(unittest.TestCase):
             output = "\n".join(key + "=" + str(value) for key, value in properties.items())
             with self.subTest(dashboard=dashboard), patch.object(MODULE, "Path", FakePath), patch.object(
                 MODULE, "root_owned_file", side_effect=managed_file
-            ), patch.object(MODULE, "command", side_effect=[output, "123"] * 5), patch.object(
+            ) as root_file, patch.object(MODULE, "verify_webui_entrypoint") as entrypoint, patch.object(
+                MODULE, "command", side_effect=[output, "123"] * 5
+            ), patch.object(
                 MODULE.pwd, "getpwnam", return_value=types.SimpleNamespace(pw_uid=1001)
             ), patch.object(MODULE.os, "readlink", side_effect=lambda _: state["socket"]), patch.object(
                 MODULE.os.path, "samefile", side_effect=lambda *_: state["samefile"]
             ):
                 MODULE.listener_identity(unit, marker, port, user)
+                if not dashboard:
+                    entrypoint.assert_any_call(marker, 1001)
+                if managed:
+                    root_file.assert_any_call("/usr/local/lib/hermes-webui/python/managed-overlay.py")
                 for key, invalid in (("uid", 1002), ("exe_uid", 1002), ("samefile", False),
                                      ("cgroup", "0::/other.service"), ("socket", "socket:[99]")):
                     old = state[key]

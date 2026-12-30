@@ -24,12 +24,13 @@ argument_specs:
         type: path
       hermes_webui_agent_generation:
         type: str
-      hermes_webui_managed_config:
-        type: str
+      hermes_webui_managed_dir:
+        type: path
       hermes_webui_workspace_policy:
         type: str
-      hermes_webui_agent_env_file:
-        type: str
+      hermes_webui_agent_env_files:
+        type: list
+        elements: path
       hermes_webui_repo_root:
         type: path
       hermes_webui_repo_url:

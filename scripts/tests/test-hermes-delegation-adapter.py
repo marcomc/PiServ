@@ -8,6 +8,7 @@ import contextlib
 import fcntl
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import stat
@@ -19,7 +20,7 @@ import time
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 ADAPTER_PATH = ""
 
@@ -138,6 +139,7 @@ class AdapterTests(unittest.TestCase):
                     "provider_key": os.environ.get("OPENAI_API_KEY"),
                     "provider_url": os.environ.get("OPENAI_BASE_URL"),
                     "gateway_url": os.environ.get("HERMES_TUI_GATEWAY_URL"),
+                    "ha_socket": os.environ.get("HERMES_DELEGATION_BROKER_SOCKET"),
                     "hermes_home": os.environ.get("HERMES_HOME"),
                     "managed_dir": os.environ.get("HERMES_MANAGED_DIR"),
                 }))
@@ -155,7 +157,8 @@ class AdapterTests(unittest.TestCase):
             path.write_bytes(content)
             path.chmod(0o600)
         cls.adapter.DELEGATION_MANAGED_DIR = str(temporary_path / "managed")
-        cls.adapter._broker_turn = lambda: contextlib.nullcontext((None, "http://127.0.0.1:4189/v1"))
+        cls.real_broker_turn = staticmethod(cls.adapter._broker_turn)
+        cls.adapter._broker_turn = lambda: contextlib.nullcontext(("/run/fixture/broker.sock", "http://127.0.0.1:4189/v1"))
         cls.adapter.HERMES_COMMAND = (str(cls.fake_hermes),)
         cls.adapter.MAX_PROMPT_BYTES = 4096
         cls.adapter.MAX_OUTPUT_BYTES = 1024
@@ -203,6 +206,51 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(invocation["provider_url"], "http://127.0.0.1:4189/v1")
         self.assertIsNone(invocation["gateway_url"])
         self.assertFalse(self.side_effect_path.exists())
+
+    def test_unavailable_ha_removes_capability_and_reports_it(self) -> None:
+        with (
+            patch.object(self.adapter, "_broker_turn", return_value=contextlib.nullcontext(
+                (None, "http://127.0.0.1:4189/v1")
+            )),
+            patch.dict(os.environ, {"HERMES_DELEGATION_BROKER_SOCKET": "/run/stale/broker.sock"}),
+        ):
+            output = self.adapter._run_hermes("fixture")
+        result, notice = output.split("\n\n", 1)
+        invocation = json.loads(result)
+        toolsets = invocation["arguments"][invocation["arguments"].index("--toolsets") + 1].split(",")
+        self.assertTrue(set(self.adapter.HA_TOOLSETS).isdisjoint(toolsets))
+        self.assertEqual(invocation["ha_socket"], "")
+        self.assertEqual(notice, "Home Assistant delegation was unavailable for this turn.")
+        self.assertNotIn("/run/stale", output)
+
+    def test_broker_control_requires_provider_and_confirmed_cleanup(self) -> None:
+        for reply, expected_error in (
+            (b'{"socket":null,"provider":"/run/provider.sock"}\nok\n', None),
+            (b'{"socket":null,"provider":null}\nok\n', "could not start"),
+            (b'{"socket":null,"provider":"/run/provider.sock"}\nfailed\n', "cleanup"),
+        ):
+            with self.subTest(expected_error=expected_error):
+                control = MagicMock()
+                control.__enter__.return_value = control
+                control.makefile.return_value = io.BytesIO(reply)
+                info = types.SimpleNamespace(st_mode=stat.S_IFSOCK, st_uid=0)
+                with (
+                    patch.dict(os.environ, {"HERMES_DELEGATION_CONTROL_SOCKET": "/run/fixture.sock"}),
+                    patch.object(self.adapter.os, "lstat", return_value=info),
+                    patch.object(self.adapter.os.path, "realpath", side_effect=lambda path: path),
+                    patch.object(self.adapter.socket, "socket", return_value=control),
+                    patch.object(self.adapter, "_provider_relay",
+                                 return_value=contextlib.nullcontext("http://127.0.0.1:4189/v1")),
+                ):
+                    if expected_error:
+                        with self.assertRaisesRegex(ToolError, expected_error):
+                            with self.real_broker_turn():
+                                pass
+                    else:
+                        with self.real_broker_turn() as endpoints:
+                            self.assertIsNone(endpoints[0])
+                self.assertEqual([call.args[0] for call in control.sendall.call_args_list],
+                                 [b"start\n", b"stop\n"])
 
     def test_profile_controls_are_fixed(self) -> None:
         self.assertEqual(
@@ -254,6 +302,7 @@ class AdapterTests(unittest.TestCase):
             finally:
                 cleaned.set()
 
+        previous_broker_turn = self.adapter._broker_turn
         self.adapter._broker_turn = broker_turn
         timer = threading.Timer(0.2, cancelled.set)
         timer.start()
@@ -267,7 +316,7 @@ class AdapterTests(unittest.TestCase):
             )
         finally:
             timer.cancel()
-            self.adapter._broker_turn = lambda: contextlib.nullcontext((None, "http://127.0.0.1:4189/v1"))
+            self.adapter._broker_turn = previous_broker_turn
 
     def test_output_limit_terminates_the_process_group(self) -> None:
         with self.assertRaisesRegex(ToolError, "output limit"):

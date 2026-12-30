@@ -1,4 +1,5 @@
 # Managed by marcomc.hermes_agent
+# User configuration SHA-256: {{ hermes_agent_service_user_config_sha256 | default('pending') }}
 # Managed Hermes configuration SHA-256: {{ hermes_agent_service_config.stat.checksum }}
 {% if hermes_agent_dashboard_bind_read_only_paths %}
 # Workspace policy: {{ hermes_agent_dashboard_bind_source.stat.checksum }}
@@ -13,20 +14,23 @@ Type=simple
 User={{ hermes_agent_user }}
 Group={{ hermes_agent_group }}
 Environment=HOME={{ hermes_agent_home }}
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Environment=HERMES_HOME={{ hermes_agent_home }}
+Environment=HERMES_MANAGED_DIR={{ hermes_agent_managed_dir }}
 Environment=HERMES_AGENT_RUNTIME_GENERATION={{ hermes_agent_runtime_generation }}
 Environment=CODEX_HOME={{ hermes_agent_codex_home }}
 RuntimeDirectory=hermes-gateway
 RuntimeDirectoryMode=0700
 Environment=HERMES_INSTALL_STATE_DIR=/run/hermes-gateway/install-state
 {% if hermes_agent_service_uses_ha %}
-EnvironmentFile={{ hermes_agent_home_assistant_mcp_token_env_file }}
+EnvironmentFile=-{{ hermes_agent_home_assistant_mcp_token_env_file }}
 {% endif %}
 WorkingDirectory={{ hermes_agent_home }}/workspace
+ExecStartPre={{ hermes_agent_runtime_venv }}/bin/python -B {{ hermes_agent_install_dir }}/.hermes-managed-guard.py {{ hermes_agent_managed_dir }} {{ hermes_agent_group }}
 ExecStart={{ hermes_agent_runtime_venv }}/bin/python -B -m hermes_cli.main gateway run
 Restart=on-failure
 RestartSec=10
-{% with hermes_agent_manage_unifi_network_mcp=hermes_agent_gateway_uses_unifi %}{% include 'hermes-service-hardening.j2' %}{% endwith %}
+{% include 'hermes-service-hardening.j2' %}
 
 [Install]
 WantedBy=multi-user.target

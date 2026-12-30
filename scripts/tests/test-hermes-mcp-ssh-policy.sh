@@ -658,7 +658,7 @@ require_text '--property=Group={{ hermes_agent_group | quote }}' "${wrapper_temp
 require_text 'PYTHONWARNINGS=ignore' "${wrapper_template}"
 require_text '--property=NoNewPrivileges=true' "${wrapper_template}"
 require_text 'BindReadOnlyPaths=' "${wrapper_template}"
-require_text 'EnvironmentFile={{ hermes_agent_home_assistant_mcp_token_env_file | quote }}' \
+require_text "--property={{ ('EnvironmentFile=-' ~ hermes_agent_home_assistant_mcp_token_env_file) | quote }}" \
   "${wrapper_template}"
 require_text 'WorkingDirectory={{ (hermes_agent_home ~ '\''/workspace'\'') | quote }}' \
   "${wrapper_template}"
@@ -1033,7 +1033,7 @@ if rg --quiet -- 'piserv_hermes_delegation_mcp_(config|environment)_path' \
 fi
 require_text "'memory': {'write_approval': false}" "${delegation_config_template}"
 require_text "'skills': {'write_approval': false}" "${delegation_config_template}"
-require_text "['env', 'headers', 'url']" "${delegation_config_template}"
+require_text "['enabled', 'timeout', 'connect_timeout', 'supports_parallel_tool_calls', 'tools']" "${delegation_config_template}"
 require_text "['dashboard', 'mcp_servers', 'fallback_providers', 'model_aliases']" "${delegation_config_template}"
 require_text "'HERMES_DELEGATION_BROKER_SOCKET':" \
   "${delegation_config_template}"
@@ -1140,11 +1140,12 @@ if rg --fixed-strings --quiet -- 'EnvironmentFile=' \
 fi
 require_text 'TOKEN_CREDENTIAL_NAME = "home-assistant-mcp.env"' \
   "${delegation_broker_template}"
-require_text 'def _read_token_file()' "${delegation_broker_template}"
+require_text 'def _read_credentials()' "${delegation_broker_template}"
 require_text 'CREDENTIALS_DIRECTORY' "${delegation_broker_template}"
 require_text 'os.O_NOFOLLOW' "${delegation_broker_template}"
-require_text "hermes_agent_home ~ '/home-assistant-mcp.env'" \
-  "${delegation_adapter_validate_file}"
+require_text "InaccessiblePaths=-/mnt -/media -/run/credentials" \
+  "${delegation_sandbox}"
+require_text "piserv_hermes_delegation_mcp_credential_paths" "${delegation_sandbox}"
 require_text 'SO_PEERCRED' "${delegation_supervisor_template}"
 require_text 'stop_broker' "${delegation_supervisor_template}"
 require_text '## Operator Acceptance Matrix' "${delegation_runbook}"

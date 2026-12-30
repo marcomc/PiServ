@@ -9,9 +9,8 @@
         piserv_hermes_delegation_mcp_python_path ==
         hermes_agent_runtime_venv ~ '/bin/python'
       - >-
-        not piserv_hermes_agent_manage_home_assistant_mcp or
-        hermes_agent_home_assistant_mcp_token_env_file ==
-        hermes_agent_home ~ '/home-assistant-mcp.env'
+        hermes_agent_home_assistant_mcp_token_env_file is
+        match('^' ~ (hermes_agent_home | regex_escape) ~ '/[a-zA-Z0-9_-][a-zA-Z0-9._-]*[.]env\\Z')
       - >-
         piserv_hermes_delegation_mcp_managed_dir ==
         '/usr/local/lib/hermes-agent/delegation'
@@ -114,9 +113,35 @@
       - >-
         piserv_hermes_delegation_mcp_integration_toolsets ==
         ([piserv_hermes_agent_home_assistant_mcp_name]
-        if piserv_hermes_agent_manage_home_assistant_mcp else [])
+        if (hermes_agent_service_uses_ha | default(piserv_hermes_agent_manage_home_assistant_mcp) | bool) else [])
       - hermes_agent_binary_path is match('^/')
     fail_msg: >-
       Hermes delegation MCP settings must use fixed managed paths and bounded
       prompt, output, turn, frame, memory, address-space, grace, and runtime
       limits, with the Home Assistant integration enabled only when managed.
+
+- name: Require an HTTP connector for the isolated HA broker
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_service_ha_connector.url is string
+      - hermes_agent_service_ha_connector.headers | default({}) is mapping
+      - >-
+        (hermes_agent_service_ha_connector.headers | default({}) | list |
+        reject('match', "^[A-Za-z0-9!#$%&'*+.^_`|~-]+$") | list | length) == 0
+      - >-
+        (hermes_agent_service_ha_connector.headers | default({}) | list | map('lower') |
+        intersect(['host', 'content-length', 'transfer-encoding', 'connection', 'upgrade',
+        'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'keep-alive', 'expect',
+        'accept', 'content-type', 'mcp-protocol-version', 'mcp-session-id']) | length) == 0
+      - >-
+        (hermes_agent_service_ha_connector.headers | default({}) | list | map('lower') |
+        unique | list | length) == (hermes_agent_service_ha_connector.headers | default({}) | length)
+      - >-
+        (hermes_agent_service_ha_connector.headers | default({}) | dict2items |
+        selectattr('value', 'string') | list | length) ==
+        (hermes_agent_service_ha_connector.headers | default({}) | length)
+    fail_msg: >-
+      The delegation broker requires an HTTP URL and string-valued headers.
+      Credential references must resolve from its private environment file.
+  when: hermes_agent_service_uses_ha | default(false) | bool
+  no_log: true

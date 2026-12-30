@@ -13,8 +13,8 @@
     - name: Validate the shared Agent policy and service identity
       ansible.builtin.include_tasks: validate-service-policy.yml
 
-    - name: Check scheduler policy and service ownership
-      ansible.builtin.include_tasks: validate-gateway.yml
+    - name: Authenticate Gateway unit ownership
+      ansible.builtin.include_tasks: inspect-gateway-unit.yml
 
     - name: Prepare the optional workspace mount target
       ansible.builtin.include_tasks: prepare-workspace-target.yml
@@ -51,10 +51,11 @@
         hermes_agent_policy_handler: Restart Hermes Gateway
         hermes_agent_policy_restart_required: "{{ hermes_agent_gateway_refresh_required | default(false) }}"
         hermes_agent_policy_python: "{{ hermes_agent_runtime_venv }}/bin/python"
-        hermes_agent_policy_unifi: "{{ 'enabled' if hermes_agent_gateway_uses_unifi else 'disabled' }}"
 
-    - name: Wait for the Hermes scheduler
-      when: not ansible_check_mode
+    - name: Wait for the Hermes scheduler when enabled
+      when:
+        - not ansible_check_mode
+        - hermes_agent_service_cron_enabled
       become: true
       become_user: "{{ hermes_agent_user }}"
       environment:

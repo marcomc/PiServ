@@ -1,0 +1,105 @@
+---
+- name: Verify the WebUI playbook binding after service capability derivation
+  hosts: localhost
+  gather_facts: false
+  vars:
+    piserv_hermes_webui_hermes_home: /var/lib/hermes-agent
+    piserv_hermes_agent_home_assistant_mcp_name: custom-ha
+    piserv_hermes_agent_home_assistant_mcp_token_env_file: /var/lib/hermes-agent/custom-ha.env
+    piserv_hermes_webui_agent_env_files:
+      - /var/lib/hermes-agent/extra.env
+      - /var/lib/hermes-agent/custom-ha.env
+  tasks:
+    - name: Read the actual WebUI playbook
+      ansible.builtin.set_fact:
+        webui_entry: "{{ lookup('ansible.builtin.file', '../playbooks/hermes-webui.yml') | from_yaml | first }}"
+    - name: Create a private fixture directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: fixture_dir
+    - name: Store the actual playbook variable expression as an Ansible variable
+      ansible.builtin.copy:
+        content: >-
+          {{ {'webui_binding': (webui_entry.tasks | selectattr('name', 'equalto',
+              'Configure the loopback WebUI') | first).vars.hermes_webui_agent_env_files,
+              'fixture_ha_name': (webui_entry.tasks | selectattr('name', 'equalto',
+              'Resolve and validate the shared Agent service policy') | first).vars.hermes_agent_home_assistant_mcp_name,
+              'probe_binding': ((lookup('ansible.builtin.file',
+              '../roles/hermes_agent/tasks/validate-mcp-compatibility.yml') | from_yaml
+              | selectattr('name', 'equalto', 'Validate Home Assistant MCP discovery and client access')
+              | first).block | selectattr('name', 'equalto',
+              'Validate Home Assistant MCP discovery as the runtime identity') | first)['ansible.builtin.command'].stdin,
+              'base_config_binding': (lookup('ansible.builtin.file',
+              '../tasks/hermes-delegation-mcp-adapter.yml') | from_yaml
+              | selectattr('name', 'equalto', 'Parse the authoritative Hermes configuration for delegation')
+              | first)['ansible.builtin.set_fact'].piserv_hermes_delegation_mcp_base_config}
+             | to_nice_yaml }}
+        dest: "{{ fixture_dir.path }}/binding.yml"
+        mode: "0600"
+    - name: Load the playbook variable expression
+      ansible.builtin.include_vars: "{{ fixture_dir.path }}/binding.yml"
+    - name: Set an enabled effective connector
+      ansible.builtin.set_fact:
+        hermes_agent_home_assistant_mcp_name: "{{ fixture_ha_name }}"
+        piserv_hermes_delegation_mcp_base_config_content:
+          content: "{{ {'mcp_servers': {'stale': {'url': 'https://stale.example'}}, 'model': {'api_key': 'secret'}} | to_json | b64encode }}"
+        hermes_agent_effective_policy:
+          model:
+            default: gpt-6-luna
+            provider: openai-api
+            api_key: must-not-be-copied
+          mcp_servers:
+            home-assistant-assist:
+              enabled: true
+              url: https://stale.example/api/mcp
+            custom-ha:
+              enabled: true
+              url: https://corrected.example/api/mcp
+              headers:
+                Authorization: "Bearer ${CUSTOM_TOKEN}"
+    - name: Derive the service capability as the WebUI preflight does
+      ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/derive-service-capabilities.yml
+    - name: Verify the actual playbook adds and deduplicates the HA file
+      ansible.builtin.assert:
+        that:
+          - webui_binding | length == 2
+          - webui_binding[0] == '/var/lib/hermes-agent/custom-ha.env'
+          - hermes_agent_service_ha_connector.url == 'https://corrected.example/api/mcp'
+          - hermes_agent_service_ha_connector.headers.Authorization == 'Bearer ${CUSTOM_TOKEN}'
+          - (probe_binding | from_json).url == 'https://corrected.example/api/mcp'
+          - (probe_binding | from_json).headers.Authorization == 'Bearer ${CUSTOM_TOKEN}'
+          - base_config_binding.mcp_servers.keys() | list | sort == ['custom-ha', 'home-assistant-assist']
+          - >-
+            base_config_binding.model == {'default': 'gpt-6-luna', 'provider': 'openai-api'}
+          - webui_binding[1] == '/var/lib/hermes-agent/extra.env'
+    - name: Disable the customized connector while the default name remains present
+      ansible.builtin.set_fact:
+        hermes_agent_effective_policy:
+          mcp_servers:
+            home-assistant-assist:
+              enabled: true
+            custom-ha:
+              enabled: false
+    - name: Derive capabilities for the disabled connector
+      ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/derive-service-capabilities.yml
+    - name: Require only the additional file for a disabled connector
+      ansible.builtin.assert:
+        that:
+          - not hermes_agent_service_uses_ha
+          - webui_binding == ['/var/lib/hermes-agent/extra.env', '/var/lib/hermes-agent/custom-ha.env']
+    - name: Set a manually removed connector
+      ansible.builtin.set_fact:
+        hermes_agent_effective_policy:
+          mcp_servers: {}
+        piserv_hermes_webui_agent_env_files:
+          - /var/lib/hermes-agent/extra.env
+    - name: Derive the updated service capability
+      ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/derive-service-capabilities.yml
+    - name: Verify only the additional file remains
+      ansible.builtin.assert:
+        that:
+          - webui_binding == ['/var/lib/hermes-agent/extra.env']
+    - name: Remove the private fixture directory
+      ansible.builtin.file:
+        path: "{{ fixture_dir.path }}"
+        state: absent

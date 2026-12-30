@@ -82,6 +82,41 @@
         group: root
         mode: "0644"
 
+    - name: Create the protected managed policy directory for staging
+      ansible.builtin.file:
+        path: /opt/hermes-backup-stage-fixture/.hermes-managed
+        state: directory
+        owner: root
+        group: hermes-agent
+        mode: "0750"
+
+    - name: Create protected managed policy fixtures
+      ansible.builtin.copy:
+        content: "fixture: true\n"
+        dest: "/opt/hermes-backup-stage-fixture/.hermes-managed/{{ item }}"
+        owner: root
+        group: hermes-agent
+        mode: "0640"
+      loop:
+        - config.yaml
+        - tool-policy.json
+
+    - name: Install the protected managed policy guard
+      ansible.builtin.copy:
+        src: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/files/managed-guard.py"
+        dest: /opt/hermes-backup-stage-fixture/.hermes-managed-guard.py
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Create the private runtime provenance fixture
+      ansible.builtin.copy:
+        content: "fixture: true\n"
+        dest: /opt/hermes-backup-stage-fixture/.hermes-venv-managed.yml
+        owner: root
+        group: root
+        mode: "0600"
+
     - name: Create a root-only staging fixture record
       ansible.builtin.copy:
         content: "private staging fixture\n"
@@ -89,6 +124,81 @@
         owner: root
         group: root
         mode: "0600"
+
+    - name: Render staging directives with and without external files
+      ansible.builtin.set_fact:
+        hermes_agent_stage_render_empty: >-
+          {{ lookup('ansible.builtin.template',
+             lookup('env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/templates/hermes-agent-backup-stage.service.j2') }}
+      vars:
+        hermes_agent_group: hermes-agent
+        hermes_agent_install_dir: /opt/hermes-backup-stage-fixture
+        hermes_agent_home: /var/lib/hermes-backup-stage-fixture
+        hermes_agent_managed_dir: /opt/hermes-backup-stage-fixture/.hermes-managed
+        hermes_agent_managed_config_path: /opt/hermes-backup-stage-fixture/.hermes-managed/config.yaml
+        hermes_agent_venv_state_file: /opt/hermes-backup-stage-fixture/.hermes-venv-managed.yml
+        hermes_agent_backup_external_files: []
+
+    - name: Render staging directives with external files
+      ansible.builtin.set_fact:
+        hermes_agent_stage_render_external: >-
+          {{ lookup('ansible.builtin.template',
+             lookup('env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/templates/hermes-agent-backup-stage.service.j2') }}
+      vars:
+        hermes_agent_group: hermes-agent
+        hermes_agent_install_dir: /opt/hermes-backup-stage-fixture
+        hermes_agent_home: /var/lib/hermes-backup-stage-fixture
+        hermes_agent_managed_dir: /opt/hermes-backup-stage-fixture/.hermes-managed
+        hermes_agent_managed_config_path: /opt/hermes-backup-stage-fixture/.hermes-managed/config.yaml
+        hermes_agent_venv_state_file: /opt/hermes-backup-stage-fixture/.hermes-venv-managed.yml
+        hermes_agent_backup_external_files:
+          - /etc/example/credential
+          - /etc/another/credential
+
+    - name: Require independent systemd directives for both staging layouts
+      ansible.builtin.assert:
+        that:
+          - "'TemporaryFileSystem=/:ro' in hermes_agent_stage_render_empty.splitlines()"
+          - "'TemporaryFileSystem=/:ro' in hermes_agent_stage_render_external.splitlines()"
+          - >-
+            hermes_agent_stage_render_empty.splitlines() | select('match', '^BindPaths=') | list | length == 1
+          - >-
+            hermes_agent_stage_render_external.splitlines() | select('match', '^BindPaths=') | list | length == 1
+          - "'--external /etc/example/credential --external /etc/another/credential' in hermes_agent_stage_render_external"
+          - "'/etc/example /etc/another' in hermes_agent_stage_render_external"
+          - >-
+            hermes_agent_stage_render_empty.splitlines() | select('match', '^BindReadOnlyPaths=') |
+            select('search', '/opt/hermes-backup-stage-fixture/\\.hermes-venv-managed\\.yml') | list | length == 1
+          - "'--external' not in hermes_agent_stage_render_empty"
+
+    - name: Render backup writer with and without external artifacts
+      ansible.builtin.set_fact:
+        hermes_agent_backup_writer_empty: >-
+          {{ lookup('ansible.builtin.template',
+             lookup('env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/templates/hermes-agent-backup.service.j2') }}
+        hermes_agent_backup_writer_external: >-
+          {{ lookup('ansible.builtin.template',
+             lookup('env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/templates/hermes-agent-backup.service.j2',
+             template_vars={'hermes_agent_backup_external_artifact_files': ['/etc/example/artifact']}) }}
+      vars:
+        hermes_agent_user: hermes-agent
+        hermes_agent_group: hermes-agent
+        hermes_agent_home: /var/lib/hermes-backup-stage-fixture
+        hermes_agent_codex_home: /var/lib/hermes-backup-stage-fixture/codex
+        hermes_agent_install_dir: /opt/hermes-backup-stage-fixture
+        hermes_agent_backup_dir: /var/backups/hermes-backup-stage-fixture
+        hermes_agent_backup_service_name: hermes-backup-fixture.service
+        hermes_agent_backup_stage_service_name: hermes-backup-stage-fixture.service
+        hermes_agent_backup_retention_days: 7
+        hermes_agent_backup_external_artifact_files: []
+
+    - name: Require independent backup writer directives
+      ansible.builtin.assert:
+        that:
+          - "'NoNewPrivileges=true' in hermes_agent_backup_writer_empty.splitlines()"
+          - "'NoNewPrivileges=true' in hermes_agent_backup_writer_external.splitlines()"
+          - "'--external-artifact /etc/example/artifact' in hermes_agent_backup_writer_external"
+          - "'--external-artifact' not in hermes_agent_backup_writer_empty"
 
     - name: Render the staging unit with a non-default installation root
       ansible.builtin.template:
@@ -102,6 +212,10 @@
         hermes_agent_group: hermes-agent
         hermes_agent_install_dir: /opt/hermes-backup-stage-fixture
         hermes_agent_home: /var/lib/hermes-backup-stage-fixture
+        hermes_agent_managed_dir: /opt/hermes-backup-stage-fixture/.hermes-managed
+        hermes_agent_managed_config_path: /opt/hermes-backup-stage-fixture/.hermes-managed/config.yaml
+        hermes_agent_venv_state_file: /opt/hermes-backup-stage-fixture/.hermes-venv-managed.yml
+        hermes_agent_backup_external_files: []
 
     - name: Install an unprivileged consumer for the staged record
       ansible.builtin.copy:

@@ -1,0 +1,26 @@
+---
+- name: Identify scheduler and Home Assistant capabilities
+  vars:
+    policy: "{{ hermes_agent_effective_policy }}"
+  ansible.builtin.set_fact:
+    hermes_agent_service_cron_enabled: >-
+      {{ policy.platform_toolsets is defined and policy.platform_toolsets.cli is defined
+         and policy.platform_toolsets.cli is sequence and policy.platform_toolsets.cli is not string
+         and policy.platform_toolsets.cli is not mapping and 'cronjob' in policy.platform_toolsets.cli
+         and policy.agent is defined and policy.agent.disabled_toolsets is defined
+         and policy.agent.disabled_toolsets is sequence and policy.agent.disabled_toolsets is not string
+         and policy.agent.disabled_toolsets is not mapping and 'cronjob' not in policy.agent.disabled_toolsets }}
+  no_log: true
+
+- name: Select the effective Home Assistant connector
+  vars:
+    servers: "{{ hermes_agent_effective_policy.mcp_servers | default({}) }}"
+    connector_name: "{{ hermes_agent_home_assistant_mcp_name | default('') }}"
+    connector: "{{ servers.get(connector_name, {}) }}"
+  ansible.builtin.set_fact:
+    hermes_agent_service_uses_ha: >-
+      {{ connector_name in servers and connector is mapping
+         and connector.get('enabled', true) is sameas true
+         and not connector.get('disabled', false) }}
+    hermes_agent_service_ha_connector: "{{ connector if connector is mapping else {} }}"
+  no_log: true

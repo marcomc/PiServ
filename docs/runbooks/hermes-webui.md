@@ -65,10 +65,46 @@ from the selected environment to force convergence.
 
 The Gateway and WebUI resolve Python from the installed package manager, with
 a legacy venv fallback only when no package environments exist. WebUI
-runs the pinned Python server directly with a private link to Debian PyYAML.
+launches the pinned Python server through the managed overlay adapter, using
+a private link to Debian PyYAML.
 This avoids changing the Agent environment or silently using a stale Python.
 The native systemd deployment shares the existing Agent profile. Docker is
 used for isolated tests only.
+
+## Shared configuration
+
+Desktop, WebUI and Gateway use the same Agent home. The Agent's native
+managed directory holds administrator policy, including dashboard authentication
+when enabled. User settings remain in the home's `config.yaml`. The WebUI
+adapter applies the native overlay on reads and writes user settings through
+the Agent configuration lock. Managed values are never copied into the user
+file. A concurrent change can reject a save. Reload the page and retry after
+checking the current settings.
+
+Models, providers, fallback settings, plugins, MCP servers and skills are user
+settings unless explicitly managed by the Agent. The Agent can seed the Home
+Assistant connection on initial setup. After deletion it stays deleted on
+redeploy. Cron jobs are stored separately under the Agent home and run in the
+Gateway. Preserve those files when restoring the home.
+
+Use the WebUI settings available for model selection, MCP management, skills
+and scheduled jobs. WebUI display settings stored in its own `settings.json`
+are local to WebUI. Some provider, plugin and advanced configuration options
+require the native Agent interface or a deliberate edit of the user config.
+Session tool selections can restrict an individual session. An explicit MCP
+name in `platform_toolsets.cli` also restricts native MCP resolution to named
+servers. Remove such names from the CLI list to include all enabled servers,
+while retaining the intended built-in toolsets. An explicit empty list or
+`no_mcp` can disable MCP resolution.
+
+After changing shared settings, check the selected model and MCP list in each
+client. Verify a benign tool call from each intended client and a scheduled
+job in the Gateway. Confirm the removed test connection remains absent after
+the next deployment. Avoid printing configuration values or credentials.
+The WebUI adapter is pinned to the reviewed upstream files. A WebUI upgrade
+requires updating its source hashes and running the focused tests before use.
+Managed disabled toolsets apply after any session tool override, including
+credential recovery. The session cache includes that policy in its identity.
 
 A fresh check-mode run reports deferred prerequisites. A normal run requires
 matching managed and runtime configuration, a private Agent home, a readable
@@ -125,23 +161,20 @@ or expose a wildcard listener.
 
 The Agent playbook enables the `cronjob` tool. The separate Gateway playbook
 validates that policy without rewriting it, enables the daemon and waits for
-a positive scheduler signal. If the installed Agent enables UniFi, the
-Gateway must be able to open the API key and any password required by the
-installed launcher. Upgrade the launcher with the Agent playbook before
-running the standalone Gateway playbook. The probe uses the Gateway mount
-namespace and service identity. It makes no controller requests.
+a positive scheduler signal. UniFi is an optional client installed separately
+with the UniFi Network playbook. The Gateway does not require the UniFi
+launcher or credentials to run scheduled jobs. Verify UniFi access through
+the Agent client workflow when that integration is enabled.
 Run the following on the host.
 
 ```sh
 sudo systemctl is-enabled hermes-agent-dashboard hermes-gateway hermes-webui
 sudo systemctl is-active hermes-agent-dashboard hermes-gateway hermes-webui
-sudo systemctl show hermes-gateway -p DropInPaths
 sudo tailscale serve status
 curl -fsS http://127.0.0.1:8787/health
 ```
 
-Expect enabled and active services, no Gateway override and a healthy
-loopback response. Direct Tailnet access to port 8787 must fail. In WebUI,
+Expect enabled and active services and a healthy loopback response. Direct Tailnet access to port 8787 must fail. In WebUI,
 check Scheduled Jobs, schedule a one-shot local reply, wait for the
 scheduler to execute it and compare the job ID and output under
 `/var/lib/hermes-agent/cron/output`. Remove only the test job if retained.
@@ -262,16 +295,45 @@ Confirm the WebUI LAN route is gone and Desktop and Hermex still work.
 The certificate and key remain on the host. Retain the disabled setting in
 the private file until access is intentionally restored.
 
+The WebUI loads the configured HA token file when the effective Agent
+configuration enables the named HA connector. The name and token-file path
+come from the same Agent settings used by the Gateway. Additional configured
+integration environment files are also loaded. Missing optional files are
+skipped, including after manual removal of the connector and token. Present
+symlinks and nonregular files are rejected. Agent deployment still validates
+newly seeded HA connections through its discovery probes.
+
+## Entry-point integration verification
+
+The Tailscale verifier recognizes the managed `python/managed-overlay.py`
+launcher and the ordinary `source/server.py` launcher. It checks the managed
+adapter is root controlled, the source checkout belongs to the WebUI runtime
+user, and the service and listener match the configured entry point. The
+runtime user can change its checkout; the ownership check excludes other
+writers but does not authenticate checkout contents.
+
 ## Operator verification
 
-On the existing deployment, `systemctl show hermes-gateway -p DropInPaths`
-reported no override. A one-shot local job produced output. A Mac Desktop
+On the existing deployment, a one-shot local job produced output. A Mac Desktop
 test reply was present in the Agent database and the authenticated HTTPS
 session API under the same ID. Repeat these probes after convergence and
 verify the reply in Hermex on the iPhone. A successful health response alone
 does not establish chat or scheduler functionality.
 
 ## Local regression checks
+
+For the overlay tests, supply an isolated checkout of the pinned WebUI revision.
+Run from the repository root with PyYAML installed.
+
+```sh
+HERMES_WEBUI_SOURCE="$WEBUI_CHECKOUT" python3 -B -m unittest discover \
+  -s ansible/roles/hermes_webui/tests -p test_managed_overlay.py -v
+```
+
+The tests use the pinned WebUI code with a simulated managed scope and lock.
+They cover user settings, managed authentication, MCP deletion, profile reads,
+conflicting writes and YAML aliases. Verify the native Agent lock and service
+lifecycle in a disposable deployment before release.
 
 The Debian fixture uses a real loopback process, local Git and test doubles
 for service control and Serve. Installer isolation requires systemd as PID 1.

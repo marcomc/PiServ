@@ -1,0 +1,167 @@
+---
+- name: Inspect the managed overlay and legacy policy
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    get_checksum: false
+  loop:
+    - "{{ hermes_agent_managed_dir }}"
+    - "{{ hermes_agent_managed_config_path }}"
+    - "{{ hermes_agent_install_dir }}/.hermes-config.yaml"
+    - "{{ hermes_agent_managed_dir }}/tool-policy.json"
+  register: hermes_agent_overlay_paths
+  check_mode: false
+
+- name: Authenticate existing overlay and legacy policy before migration
+  ansible.builtin.assert:
+    that:
+      - >-
+        not hermes_agent_overlay_paths.results[0].stat.exists or
+        (hermes_agent_overlay_paths.results[0].stat.isdir and
+         hermes_agent_overlay_paths.results[0].stat.uid == 0 and
+         hermes_agent_overlay_paths.results[0].stat.mode == '0750' and
+         hermes_agent_overlay_paths.results[0].stat.gr_name == hermes_agent_group)
+      - >-
+        not item.stat.exists or
+        (item.stat.isreg and item.stat.nlink == 1 and item.stat.uid == 0 and
+         item.stat.gr_name == hermes_agent_group and item.stat.mode == '0640')
+  loop: "{{ hermes_agent_overlay_paths.results[1:] }}"
+  no_log: true
+
+- name: Read the legacy policy only for the initial migration
+  ansible.builtin.slurp:
+    src: "{{ hermes_agent_install_dir }}/.hermes-config.yaml"
+  register: hermes_agent_legacy_policy
+  no_log: true
+  when:
+    - not hermes_agent_overlay_paths.results[1].stat.exists
+    - hermes_agent_overlay_paths.results[2].stat.exists
+
+- name: Inspect administrator-controlled overlay helpers
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_install_dir }}/{{ item }}"
+    follow: false
+    get_checksum: false
+  loop:
+    - .hermes-migrate-user-config.py
+    - .hermes-inspect-policy-mounts.py
+    - .hermes-managed-guard.py
+    - .hermes-check-provider-key.py
+    - .hermes-probe-mcp.py
+    - .hermes-probe-hidden-toolset.py
+  register: hermes_agent_overlay_helpers
+  check_mode: false
+
+- name: Authenticate existing overlay helpers before replacement
+  ansible.builtin.assert:
+    that:
+      - >-
+        not item.stat.exists or
+        (item.stat.isreg and item.stat.nlink == 1 and item.stat.uid == 0 and
+         item.stat.gid == 0 and item.stat.mode == '0644')
+  loop: "{{ hermes_agent_overlay_helpers.results }}"
+
+- name: Publish administrator-controlled overlay helpers
+  ansible.builtin.copy:
+    src: "{{ item.source }}"
+    dest: "{{ hermes_agent_install_dir }}/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - {source: migrate-user-config.py, dest: .hermes-migrate-user-config.py}
+    - {source: inspect-policy-mounts.py, dest: .hermes-inspect-policy-mounts.py}
+    - {source: managed-guard.py, dest: .hermes-managed-guard.py}
+    - {source: check-provider-key.py, dest: .hermes-check-provider-key.py}
+    - {source: probe-mcp.py, dest: .hermes-probe-mcp.py}
+    - {source: "{{ hermes_agent_hidden_toolset_probe_path | default('probe-hidden-toolset.py') }}", dest: .hermes-probe-hidden-toolset.py}
+  register: hermes_agent_overlay_helper_publication
+  notify:
+    - Restart Hermes Agent dashboard
+    - Reload active Gateway after Agent configuration changes
+
+- name: Preserve writable configuration and existing MCP connectors before publication
+  become: true
+  become_user: "{{ hermes_agent_user }}"
+  ansible.builtin.command:
+    argv:
+      - "{{ hermes_agent_runtime_venv }}/bin/python"
+      - -B
+      - "{{ hermes_agent_install_dir }}/.hermes-migrate-user-config.py"
+      - "{{ hermes_agent_home }}/config.yaml"
+      - "{{ '--check' if ansible_check_mode else '--apply' }}"
+    stdin: >-
+      {{ {'legacy': (hermes_agent_legacy_policy.content | default('') | b64decode | from_yaml) or {},
+          'initial': not hermes_agent_overlay_paths.results[1].stat.exists,
+          'verify_only': hermes_agent_overlay_paths.results[1].stat.exists and not hermes_agent_reseed_home_assistant_mcp | bool,
+          'reseed': hermes_agent_reseed_home_assistant_mcp | bool,
+          'seed': {
+            'defaults': {'model': {'default': hermes_agent_model, 'provider': hermes_agent_provider},
+              'memory': {'memory_enabled': true, 'user_profile_enabled': true},
+              'fallback_providers': hermes_agent_fallback_providers, 'model_aliases': hermes_agent_model_aliases,
+              'agent': {'max_turns': 90, 'reasoning_effort': hermes_agent_reasoning_effort,
+                'reasoning_overrides': hermes_agent_reasoning_overrides},
+              'plugins': {'enabled': ([hermes_agent_inference_provenance_plugin_name] if hermes_agent_manage_inference_provenance else []) +
+                (['mcp-serve'] if hermes_agent_manage_mcp_serve and
+                  hermes_agent_effective_version is version(hermes_agent_mcp_serve_min_version, '>=') else [])}},
+            'cli': hermes_agent_enabled_toolsets,
+            'ha_name': hermes_agent_home_assistant_mcp_name,
+            'ha_server': {'url': hermes_agent_home_assistant_mcp_url,
+              'headers': {'Authorization': 'Bearer $' ~ '{' ~ hermes_agent_home_assistant_mcp_token_env_var ~ '}'},
+              'enabled': true, 'timeout': hermes_agent_home_assistant_mcp_timeout,
+              'connect_timeout': hermes_agent_home_assistant_mcp_connect_timeout,
+              'supports_parallel_tool_calls': false, 'tools': {'resources': false, 'prompts': false}},
+            'servers': ({hermes_agent_home_assistant_mcp_name: {
+              'url': hermes_agent_home_assistant_mcp_url,
+              'headers': {'Authorization': 'Bearer $' ~ '{' ~ hermes_agent_home_assistant_mcp_token_env_var ~ '}'},
+              'enabled': true, 'timeout': hermes_agent_home_assistant_mcp_timeout,
+              'connect_timeout': hermes_agent_home_assistant_mcp_connect_timeout,
+              'supports_parallel_tool_calls': false, 'tools': {'resources': false, 'prompts': false}
+            }} if hermes_agent_manage_home_assistant_mcp else {})
+          }} | to_json }}
+  register: hermes_agent_overlay_migration
+  changed_when: hermes_agent_overlay_migration.stdout in ['changed', 'changed-ha-pending']
+  notify:
+    - Restart Hermes Agent dashboard
+    - Reload active Gateway after Agent configuration changes
+  check_mode: false
+  no_log: true
+  when:
+    - not ansible_check_mode or (hermes_agent_checkout.stat.exists and
+        hermes_agent_overlay_helpers.results[0].stat.exists)
+
+- name: Create the administrator-controlled managed directory
+  ansible.builtin.file:
+    path: "{{ hermes_agent_managed_dir }}"
+    state: directory
+    owner: root
+    group: "{{ hermes_agent_group }}"
+    mode: "0750"
+
+- name: Publish the root-controlled built-in tool selection contract
+  ansible.builtin.copy:
+    content: >-
+      {{ {'allowed': hermes_agent_enabled_toolsets | list,
+          'denied': hermes_agent_disabled_toolsets | list,
+          'dashboard_auth_required': hermes_agent_dashboard_manage_basic_auth | bool} | to_json }}
+    dest: "{{ hermes_agent_managed_dir }}/tool-policy.json"
+    owner: root
+    group: "{{ hermes_agent_group }}"
+    mode: "0640"
+  when: not ansible_check_mode or hermes_agent_overlay_paths.results[0].stat.exists
+  notify:
+    - Restart Hermes Agent dashboard
+    - Reload active Gateway after Agent configuration changes
+
+- name: Publish the root-controlled native managed policy
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: "{{ hermes_agent_managed_config_path }}"
+    owner: root
+    group: "{{ hermes_agent_group }}"
+    mode: "0640"
+  no_log: true
+  notify:
+    - Restart Hermes Agent dashboard
+    - Reload active Gateway after Agent configuration changes
+  when: not ansible_check_mode or hermes_agent_overlay_paths.results[0].stat.exists

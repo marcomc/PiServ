@@ -91,9 +91,10 @@
       - hermes_agent_inference_provenance_label | length <= 128
       - hermes_agent_inference_provenance_label is not search('[\r\n]')
       - hermes_agent_binary_path == '/usr/local/bin/hermes'
+      - hermes_agent_managed_dir == hermes_agent_install_dir ~ '/.hermes-managed'
       - >-
         hermes_agent_managed_config_path ==
-        hermes_agent_install_dir ~ '/.hermes-config.yaml'
+        hermes_agent_install_dir ~ '/.hermes-managed/config.yaml'
       - >-
         hermes_agent_venv_state_file ==
         hermes_agent_install_dir ~ '/.hermes-venv-managed.yml'
@@ -101,6 +102,7 @@
         hermes_agent_codex_archive_binary_name is
         match('^[A-Za-z0-9][A-Za-z0-9._-]*$')
       - hermes_agent_codex_archive_binary_name != 'codex'
+      - not hermes_agent_reseed_home_assistant_mcp or hermes_agent_manage_home_assistant_mcp
       - hermes_agent_provider in ["openai-codex", "openai-api"]
       - >-
         hermes_agent_fallback_providers | map(attribute='provider') |
@@ -227,10 +229,9 @@
           hermes_agent_home ~ '/.env',
           hermes_agent_binary_path,
           hermes_agent_codex_binary_path,
-          hermes_agent_dashboard_basic_auth_state_file
+          hermes_agent_dashboard_basic_auth_state_file,
+          hermes_agent_home_assistant_mcp_token_env_file
         ] +
-        ([hermes_agent_home_assistant_mcp_token_env_file]
-         if hermes_agent_manage_home_assistant_mcp else []) +
         ([hermes_agent_dashboard_tui_runtime_dir]
          if hermes_agent_manage_dashboard_chat else [])
       }}
@@ -563,3 +564,6 @@
       Enable and verify cgroup memory before raising local-model address-space
       limits or installing the model services.
   when: hermes_agent_manage_local_models
+
+- name: Validate optional service path masks
+  ansible.builtin.import_tasks: validate-service-inaccessible-paths.yml

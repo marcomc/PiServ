@@ -25,9 +25,31 @@ argument_specs:
         type: path
         default: /usr/local/lib/hermes-agent
         description: Root-owned Hermes source and runtime directory.
+      hermes_agent_managed_dir:
+        type: path
+        description: Root-owned native Hermes managed scope inside the installation directory.
+      hermes_agent_reseed_home_assistant_mcp:
+        type: bool
+        default: false
+        description: Explicitly restore the configured Home Assistant connector for this run.
+      hermes_agent_backup_external_artifact_files:
+        type: list
+        elements: path
+        default: []
+        description: Exact readable external artifact files to include in backups.
+      hermes_agent_backup_external_files:
+        type: list
+        elements: path
+        default: []
+        description: Exact root-owned private credential files to include in backups.
+      hermes_agent_service_inaccessible_paths:
+        type: list
+        elements: path
+        default: []
+        description: Additional paths masked from managed services.
       hermes_agent_managed_config_path:
         type: path
-        description: Root-owned authoritative Hermes runtime configuration.
+        description: Root-owned native managed overlay configuration.
       hermes_agent_venv_state_file:
         type: path
         description: Root-private provenance record for the installed virtual environment.

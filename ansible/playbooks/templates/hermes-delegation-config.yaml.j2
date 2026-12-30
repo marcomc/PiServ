@@ -12,7 +12,7 @@
 {% for integration_name in active_integration_toolsets %}
 {% set integration = delegation_mcp_servers[integration_name] | default({}) %}
 {% set sanitized_integration = integration | dict2items |
-  rejectattr('key', 'in', ['env', 'headers', 'url']) | items2dict |
+  selectattr('key', 'in', ['enabled', 'timeout', 'connect_timeout', 'supports_parallel_tool_calls', 'tools']) | items2dict |
   combine({
     'command': '/usr/bin/python3',
     'args': [

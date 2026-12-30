@@ -199,72 +199,9 @@
 - name: Manage Hermes dashboard authentication material
   ansible.builtin.import_tasks: dashboard-auth.yml
 
-- name: Inspect the existing Hermes runtime configuration
-  ansible.builtin.stat:
-    path: "{{ hermes_agent_home }}/config.yaml"
-    follow: false
-    get_checksum: false
-  register: hermes_agent_runtime_config_stat
-  check_mode: false
+- name: Migrate the writable configuration before publishing managed policy
+  ansible.builtin.include_tasks: configure-managed-overlay.yml
   when: hermes_agent_runtime_user_available
-
-- name: Require a protected runtime configuration before preserving preferences
-  ansible.builtin.assert:
-    that:
-      - hermes_agent_runtime_config_stat.stat.isreg
-      - hermes_agent_runtime_config_stat.stat.nlink == 1
-      - hermes_agent_runtime_config_stat.stat.pw_name == hermes_agent_user
-      - hermes_agent_runtime_config_stat.stat.mode == '0600'
-  when:
-    - hermes_agent_runtime_user_available
-    - hermes_agent_runtime_config_stat.stat.exists
-
-- name: Read the existing Hermes runtime preferences
-  ansible.builtin.slurp:
-    src: "{{ hermes_agent_home }}/config.yaml"
-  register: hermes_agent_runtime_config_content
-  no_log: true
-  when:
-    - hermes_agent_runtime_user_available
-    - hermes_agent_runtime_config_stat.stat.exists
-
-- name: Preserve the runtime telemetry preference
-  ansible.builtin.set_fact:
-    hermes_agent_preserved_telemetry: >-
-      {{ ((hermes_agent_runtime_config_content.content | b64decode | from_yaml) or {}).get('telemetry', {}) }}
-  no_log: true
-  when:
-    - hermes_agent_runtime_user_available
-    - hermes_agent_runtime_config_stat.stat.exists
-
-- name: Require a valid runtime telemetry preference
-  ansible.builtin.assert:
-    that: hermes_agent_preserved_telemetry | default({}) is mapping
-  no_log: true
-
-- name: Install root-controlled authoritative Hermes configuration
-  ansible.builtin.template:
-    src: config.yaml.j2
-    dest: "{{ hermes_agent_managed_config_path }}"
-    owner: root
-    group: "{{ hermes_agent_group }}"
-    mode: "0640"
-  no_log: true
-  when: hermes_agent_runtime_user_available
-  notify:
-    - Restart Hermes Agent dashboard
-    - Reload active Gateway after Agent configuration changes
-
-- name: Install Hermes runtime configuration mount point
-  ansible.builtin.template:
-    src: config.yaml.j2
-    dest: "{{ hermes_agent_home }}/config.yaml"
-    owner: "{{ hermes_agent_user }}"
-    group: "{{ hermes_agent_group }}"
-    mode: "0600"
-  no_log: true
-  when: hermes_agent_runtime_user_available
-  notify: Restart Hermes Agent dashboard
 
 - name: Ensure the Agent can resume last-good configuration backups
   ansible.builtin.include_tasks: seed-runtime-backup.yml
@@ -316,33 +253,35 @@
     group: "{{ hermes_agent_group }}"
     mode: "0600"
   no_log: true
+  tags: [hermes-provider-key]
+  register: hermes_agent_provider_key_update
   when:
     - hermes_agent_openai_api_key | length > 0
     - not ansible_check_mode
     - hermes_agent_runtime_user_available
     - not ansible_check_mode or hermes_agent_checkout.stat.exists
-  notify: Restart Hermes Agent dashboard
+  notify:
+    - Restart Hermes Agent dashboard
+    - Reload active Gateway after Agent configuration changes
 
 - name: Verify the operator-provisioned OpenAI API key exists
-  ansible.builtin.command:
-    argv:
-      - "{{ hermes_agent_runtime_venv }}/bin/python"
-      - -B
-      - -c
-      - >-
-        from dotenv import dotenv_values;
-        import sys;
-        sys.exit(0 if (dotenv_values(sys.argv[1]).get('OPENAI_API_KEY') or '').strip() else 1)
-      - "{{ hermes_agent_home }}/.env"
+  ansible.builtin.script:
+    cmd: >-
+      {{ (role_path ~ '/files/check-provider-key.py') | quote }}
+      {{ (hermes_agent_home ~ '/.env') | quote }}
+    executable: "{{ hermes_agent_runtime_venv }}/bin/python"
   become: true
   become_user: "{{ hermes_agent_user }}"
   changed_when: false
   check_mode: false
   no_log: true
   when:
-    - hermes_agent_provider == 'openai-api'
-    - not ansible_check_mode or hermes_agent_openai_api_key | length == 0
     - hermes_agent_runtime_user_available
+    - hermes_agent_provider == 'openai-api'
+    - >-
+      not hermes_agent_overlay_paths.results[1].stat.exists or
+      hermes_agent_openai_api_key | length > 0
+    - not ansible_check_mode or hermes_agent_openai_api_key | length == 0
     - not ansible_check_mode or hermes_agent_checkout.stat.exists
 
 - name: Configure Hermes dashboard terminal UI runtime
@@ -475,6 +414,54 @@
       {{ hermes_agent_dashboard_service_managed_state_file }}
     hermes_agent_managed_unit_state_parent: >-
       {{ hermes_agent_dashboard_service_state_targets.results[1] }}
+
+- name: Inspect effective policy before configuring service access
+  ansible.builtin.include_tasks: validate-service-policy.yml
+  when: >-
+    not ansible_check_mode or
+    (hermes_agent_overlay_paths.results[1].stat.exists | default(false))
+
+- name: Inspect the optional Gateway for effective configuration changes
+  ansible.builtin.stat:
+    path: /etc/systemd/system/hermes-gateway.service
+    follow: false
+  register: hermes_agent_existing_gateway
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Read an existing administrator-owned Gateway unit
+  ansible.builtin.slurp:
+    src: /etc/systemd/system/hermes-gateway.service
+  register: hermes_agent_existing_gateway_content
+  no_log: true
+  when:
+    - not ansible_check_mode
+    - hermes_agent_existing_gateway.stat.exists
+    - hermes_agent_existing_gateway.stat.isreg
+    - hermes_agent_existing_gateway.stat.uid == 0
+    - hermes_agent_existing_gateway.stat.nlink == 1
+    - hermes_agent_existing_gateway.stat.mode == '0644'
+
+- name: Reconcile the managed Gateway with the effective user configuration
+  when:
+    - not ansible_check_mode
+    - >-
+      (hermes_agent_existing_gateway_content.content | default('') | b64decode).startswith(
+      '# Managed by marcomc.hermes_agent\n')
+  block:
+    - name: Authenticate the effective Gateway unit
+      ansible.builtin.include_tasks: inspect-gateway-unit.yml
+
+    - name: Publish the updated Gateway configuration binding
+      ansible.builtin.template:
+        src: hermes-gateway.service.j2
+        dest: /etc/systemd/system/hermes-gateway.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Reload systemd daemon
+        - Reload active Gateway after Agent configuration changes
 
 - name: Configure Hermes Agent dashboard service
   ansible.builtin.template:

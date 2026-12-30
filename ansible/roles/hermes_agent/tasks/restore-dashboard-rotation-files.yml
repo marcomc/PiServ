@@ -21,13 +21,3 @@
   loop: [1, 2]
   when: saved[item] is none
   no_log: true
-
-- name: Restore the previous runtime policy
-  ansible.builtin.copy:
-    content: >-
-      {{ (hermes_agent_dashboard_restore_journal.content | b64decode | from_json).contents[3] | b64decode }}
-    dest: "{{ hermes_agent_home }}/config.yaml"
-    owner: "{{ hermes_agent_user }}"
-    group: "{{ hermes_agent_group }}"
-    mode: "0600"
-  no_log: true

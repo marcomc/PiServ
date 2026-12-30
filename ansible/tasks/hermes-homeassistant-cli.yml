@@ -1,0 +1,47 @@
+---
+# The REST CLI can represent a plain server URL and one bearer credential.
+# Other MCP transports and headers remain owned by the connector.
+- name: Inspect the effective connector for CLI compatibility
+  ansible.builtin.set_fact:
+    piserv_hermes_cli_url: "{{ hermes_agent_service_ha_connector.get('url', '') }}"
+    piserv_hermes_cli_headers: >-
+      {{ hermes_agent_service_ha_connector.get('headers', {})
+         if hermes_agent_service_ha_connector.get('headers', {}) is mapping else {} }}
+  no_log: true
+
+- name: Identify a CLI-compatible bearer reference
+  ansible.builtin.set_fact:
+    piserv_hermes_cli_token_names: >-
+      {{ (piserv_hermes_cli_headers | dict2items |
+          selectattr('key', 'match', '(?i)^authorization$') |
+          map(attribute='value') | first | default('')) |
+         regex_findall('^Bearer [$][{]([A-Z_][A-Z0-9_]*)[}]\Z') }}
+  no_log: true
+
+- name: Determine whether the connector can configure the REST CLI
+  ansible.builtin.set_fact:
+    piserv_hermes_cli_compatible: >-
+      {{ piserv_hermes_cli_url is string
+         and piserv_hermes_cli_url is match('^https?://[^/@?# ]+(/[^?# $]*)?/api/mcp/?$')
+         and '$' not in piserv_hermes_cli_url and '@' not in piserv_hermes_cli_url
+         and piserv_hermes_cli_headers | length == 1
+         and piserv_hermes_cli_token_names | length == 1 }}
+  no_log: true
+
+- name: Install Home Assistant CLI for a compatible connector
+  ansible.builtin.include_role:
+    name: homeassistant_cli
+  vars:
+    homeassistant_cli_runtime_user: hermes-agent
+    homeassistant_cli_runtime_group: hermes-agent
+    homeassistant_cli_server: "{{ piserv_hermes_cli_url | regex_replace('/api/mcp/?$', '') }}"
+    homeassistant_cli_token_env_file: "{{ hermes_agent_home_assistant_mcp_token_env_file }}"
+    homeassistant_cli_token_env_var: "{{ piserv_hermes_cli_token_names[0] }}"
+  when: piserv_hermes_cli_compatible | bool
+
+- name: Explain why the REST CLI was not configured
+  ansible.builtin.debug:
+    msg: >-
+      The effective Home Assistant connector cannot be represented by the REST
+      CLI. Configure the standalone CLI playbook explicitly if needed.
+  when: not (piserv_hermes_cli_compatible | bool)

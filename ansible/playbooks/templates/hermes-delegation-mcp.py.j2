@@ -34,6 +34,7 @@ TERMINATE_GRACE_SECONDS = {{ piserv_hermes_delegation_mcp_terminate_grace_second
 MAX_PROMPT_BYTES = {{ piserv_hermes_delegation_mcp_max_prompt_bytes | int }}
 MAX_OUTPUT_BYTES = {{ piserv_hermes_delegation_mcp_max_output_bytes | int }}
 TOOLSETS = {{ (piserv_hermes_delegation_mcp_native_toolsets + piserv_hermes_delegation_mcp_integration_toolsets) | join(',') | to_json }}
+HA_TOOLSETS = {{ piserv_hermes_delegation_mcp_integration_toolsets | to_json }}
 POLL_SECONDS = 0.1
 
 # A separate Linux subreaper owns each turn. Descendants that create a new
@@ -314,17 +315,25 @@ def _broker_turn():
             control.sendall(b"start\n")
             reply = response.readline(256)
             try:
-                endpoints = json.loads(reply)
-                broker_socket = endpoints["socket"]
-                provider_socket = endpoints["provider"]
-            except (ValueError, KeyError, TypeError) as error:
-                raise ToolError("Hermes broker could not start") from error
-            try:
+                try:
+                    endpoints = json.loads(reply)
+                    broker_socket = endpoints["socket"]
+                    provider_socket = endpoints["provider"]
+                    if (not isinstance(provider_socket, str) or not provider_socket
+                            or (broker_socket is not None and
+                                (not HA_TOOLSETS or not isinstance(broker_socket, str) or not broker_socket))):
+                        raise ValueError("invalid broker endpoints")
+                except (ValueError, KeyError, TypeError) as error:
+                    raise ToolError("Hermes broker could not start") from error
                 with _provider_relay(provider_socket) as base_url:
                     yield broker_socket, base_url
             finally:
-                control.sendall(b"stop\n")
-                if response.readline(256) != b"ok\n":
+                try:
+                    control.sendall(b"stop\n")
+                    stopped = response.readline(256) == b"ok\n"
+                except OSError as error:
+                    raise ToolError("Hermes broker cleanup was not confirmed") from error
+                if not stopped:
                     raise ToolError("Hermes broker cleanup was not confirmed")
 
 
@@ -352,8 +361,10 @@ def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
             child_env["HERMES_MANAGED_DIR"] = DELEGATION_MANAGED_DIR
             child_env["OPENAI_API_KEY"] = RELAY_KEY
             child_env["OPENAI_BASE_URL"] = base_url
-            if broker_socket:
-                child_env["HERMES_DELEGATION_BROKER_SOCKET"] = broker_socket
+            child_env["HERMES_DELEGATION_BROKER_SOCKET"] = broker_socket or ""
+            toolsets = TOOLSETS if broker_socket else ",".join(
+                name for name in TOOLSETS.split(",") if name not in HA_TOOLSETS
+            )
             process = subprocess.Popen(
                 [
                     sys.executable,
@@ -372,7 +383,7 @@ def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
                     "--max-turns",
                     str(MAX_TURNS),
                     "--toolsets",
-                    TOOLSETS,
+                    toolsets,
                 ],
                 stdin=subprocess.DEVNULL,
                 stdout=stdout_file,
@@ -417,6 +428,8 @@ def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
         result = stdout.decode("utf-8", errors="replace").strip()
         if not result:
             raise ToolError("Hermes delegation returned an empty result")
+        if HA_TOOLSETS and broker_socket is None:
+            return result + "\n\nHome Assistant delegation was unavailable for this turn."
         return result
     except OSError as error:
         raise ToolError("Hermes delegation could not start") from error

@@ -28,11 +28,10 @@
           - "--gid={{ hermes_agent_group }}"
           - --property=ProtectSystem=strict
           - "--property=ReadWritePaths={{ hermes_agent_home }}"
-          - >-
-            --property=BindReadOnlyPaths={{ hermes_agent_managed_config_path
-            }}:{{ hermes_agent_home }}/config.yaml
+          - "--setenv=HERMES_MANAGED_DIR={{ hermes_agent_managed_dir }}"
           - "--setenv=HOME={{ hermes_agent_home }}"
           - "--setenv=HERMES_HOME={{ hermes_agent_home }}"
+          - "--setenv=PATH=/usr/local/bin:/usr/bin:/bin"
           - --
           - "{{ hermes_agent_binary_path }}"
           - tools

@@ -2,6 +2,9 @@
 
 ## Status
 
+Superseded for installation by the user-owned MCP configuration and generic
+uvx capability. This record preserves the original integration rationale.
+
 Activated on PiServ on 2026-12-28 for the 0.7.0 release candidate.
 Live inventory and a Hermes DNS create, read and delete test passed.
 Changes to operational network resources still require an approved target

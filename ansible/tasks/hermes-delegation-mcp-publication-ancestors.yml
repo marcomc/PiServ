@@ -30,7 +30,7 @@
       group: root
       mode_pattern: '^0?[0-7][0145][0145]$'
     - path: "{{ piserv_hermes_delegation_mcp_managed_dir | dirname }}"
-      required: true
+      required: "{{ not ansible_check_mode }}"
       owner: root
       group: root
       mode_pattern: '^0755$'
@@ -70,7 +70,7 @@
       group: root
       mode_pattern: '^0?[0-7][0145][0145]$'
     - path: "{{ hermes_agent_home }}"
-      required: true
+      required: "{{ not ansible_check_mode }}"
       owner: "{{ hermes_agent_user }}"
       group: "{{ hermes_agent_group }}"
       mode_pattern: '^0700$'

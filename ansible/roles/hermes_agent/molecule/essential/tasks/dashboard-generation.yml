@@ -63,4 +63,4 @@
       - hermes_agent_old_dashboard.status.MainPID | int > 1
       - hermes_agent_current_dashboard.status.MainPID | int > 1
       - hermes_agent_current_dashboard.status.MainPID != hermes_agent_old_dashboard.status.MainPID
-      - hermes_agent_policy_process.stdout == 'current'
+      - (hermes_agent_policy_process.stdout | trim) == 'current'

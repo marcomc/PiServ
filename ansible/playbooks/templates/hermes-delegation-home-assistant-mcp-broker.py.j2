@@ -5,17 +5,18 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import select
 import socket
 import stat
 import sys
 import threading
-from http.client import HTTPConnection, HTTPSConnection
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from typing import Any
 from urllib.parse import urlsplit
 
-TARGET_URL = {{ piserv_hermes_agent_home_assistant_mcp_url | to_json }}
-TOKEN_ENV_VAR = {{ hermes_agent_home_assistant_mcp_token_env_var | to_json }}
+CONNECTOR = {{ {'url': hermes_agent_service_ha_connector.url,
+  'headers': hermes_agent_service_ha_connector.headers | default({})} | to_json }}
 TOKEN_CREDENTIAL_NAME = "home-assistant-mcp.env"
 MAX_TOKEN_FILE_BYTES = 8192
 MAX_FRAME_BYTES = {{ piserv_hermes_delegation_mcp_broker_max_frame_bytes | int }}
@@ -30,76 +31,90 @@ class BrokerError(RuntimeError):
     """Raised when a fixed-target MCP proxy request cannot complete safely."""
 
 
-def _read_token_file() -> str:
-    """Read the private systemd credential as bounded process data."""
+def _read_credentials() -> dict[str, str]:
+    """Read bounded, plain assignments from the private systemd credential."""
     parent = os.environ.get("CREDENTIALS_DIRECTORY", "")
     if not parent or os.path.realpath(parent) != parent:
-        raise BrokerError("Home Assistant MCP token path is invalid")
-    parent_fd = os.open(
-        parent,
-        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
-    )
+        raise BrokerError("Home Assistant MCP credential path is invalid")
+    parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
-        parent_state = os.fstat(parent_fd)
-        if (
-            not stat.S_ISDIR(parent_state.st_mode)
-            or parent_state.st_uid != os.geteuid()
-            or parent_state.st_gid != os.getegid()
-            or stat.S_IMODE(parent_state.st_mode) & 0o077
-        ):
-            raise BrokerError("Home Assistant MCP token path is invalid")
-        token_fd = os.open(
-            TOKEN_CREDENTIAL_NAME,
-            os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
-            dir_fd=parent_fd,
-        )
+        info = os.fstat(parent_fd)
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_gid != os.getegid() or stat.S_IMODE(info.st_mode) & 0o077):
+            raise BrokerError("Home Assistant MCP credential path is invalid")
+        fd = os.open(TOKEN_CREDENTIAL_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+                     | os.O_NONBLOCK, dir_fd=parent_fd)
         try:
-            token_state = os.fstat(token_fd)
-            if (
-                not stat.S_ISREG(token_state.st_mode)
-                or token_state.st_uid != os.geteuid()
-                or token_state.st_gid != os.getegid()
-                or stat.S_IMODE(token_state.st_mode) & 0o077
-                or token_state.st_nlink != 1
-            ):
-                raise BrokerError("Home Assistant MCP token path is invalid")
-            contents = os.read(token_fd, MAX_TOKEN_FILE_BYTES + 1)
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or info.st_gid != os.getegid() or stat.S_IMODE(info.st_mode) & 0o077
+                    or info.st_nlink != 1):
+                raise BrokerError("Home Assistant MCP credential path is invalid")
+            contents = os.read(fd, MAX_TOKEN_FILE_BYTES + 1)
         finally:
-            os.close(token_fd)
+            os.close(fd)
     finally:
         os.close(parent_fd)
-
     if len(contents) > MAX_TOKEN_FILE_BYTES:
-        raise BrokerError("Home Assistant MCP token file is invalid")
-    if contents.endswith(b"\n"):
-        contents = contents[:-1]
-    prefix = TOKEN_ENV_VAR.encode("ascii") + b"="
-    if not contents.startswith(prefix):
-        raise BrokerError("Home Assistant MCP token file is invalid")
-    token = contents[len(prefix) :]
-    if not token or any(byte < 0x21 or byte > 0x7E for byte in token):
-        raise BrokerError("Home Assistant MCP token file is invalid")
-    return token.decode("ascii")
-
-
-def _parse_target() -> tuple[type[HTTPConnection], str, int | None, str]:
-    """Return a validated stdlib connection class and the fixed request path."""
-    target = urlsplit(TARGET_URL)
-    if target.scheme not in {"http", "https"} or not target.hostname:
-        raise BrokerError("Home Assistant MCP target is invalid")
-    if target.username or target.password or target.fragment:
-        raise BrokerError("Home Assistant MCP target is invalid")
-    path = target.path or "/"
-    if path != "/api/mcp":
-        raise BrokerError("Home Assistant MCP target is invalid")
-    if target.query:
-        path = f"{path}?{target.query}"
-    connection_type = HTTPSConnection if target.scheme == "https" else HTTPConnection
+        raise BrokerError("Home Assistant MCP credential file is invalid")
     try:
+        lines = contents.decode("ascii").split("\n")
+    except UnicodeDecodeError as error:
+        raise BrokerError("Home Assistant MCP credential file is invalid") from error
+    values = {}
+    for line in lines:
+        if not line or line.startswith("#"):
+            continue
+        key, separator, value = line.partition("=")
+        if (not separator or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
+                or key in values or not value or value != value.strip()
+                or any(ord(char) < 0x20 or ord(char) > 0x7e or char in "\\'\"" for char in value)):
+            raise BrokerError("Home Assistant MCP credential file is invalid")
+        values[key] = value
+    return values
+
+
+def _resolve_connector(values: dict[str, str]) -> tuple[str, dict[str, str]]:
+    """Expand only explicit references; never accept destinations or headers from requests."""
+    def expand(value: str) -> str:
+        if not isinstance(value, str):
+            raise BrokerError("Home Assistant MCP connector is invalid")
+        try:
+            result = re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}",
+                            lambda match: values[match.group(1)], value)
+        except KeyError as error:
+            raise BrokerError("Home Assistant MCP credential is unavailable") from error
+        if any(ord(char) < 0x20 or ord(char) > 0x7e for char in result):
+            raise BrokerError("Home Assistant MCP connector is invalid")
+        return result
+
+    url = expand(CONNECTOR["url"])
+    headers = {}
+    reserved = {"host", "content-length", "transfer-encoding", "connection", "upgrade",
+                "proxy-authorization", "proxy-connection", "te", "trailer", "keep-alive",
+                "expect", "accept", "content-type", "mcp-protocol-version", "mcp-session-id"}
+    for key, value in CONNECTOR["headers"].items():
+        if (not re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+", key)
+                or key.lower() in reserved or key.lower() in {name.lower() for name in headers}):
+            raise BrokerError("Home Assistant MCP header is invalid")
+        headers[key] = expand(value)
+    return url, headers
+
+
+def _parse_target(url: str) -> tuple[type[HTTPConnection], str, int | None, str]:
+    """Return a validated connection class and the fixed request path."""
+    if any(char.isspace() for char in url):
+        raise BrokerError("Home Assistant MCP target is invalid")
+    try:
+        target = urlsplit(url)
         port = target.port
     except ValueError as error:
         raise BrokerError("Home Assistant MCP target is invalid") from error
-    return connection_type, target.hostname, port, path
+    if (target.scheme not in {"http", "https"} or not target.hostname
+            or "@" in target.netloc or target.fragment):
+        raise BrokerError("Home Assistant MCP target is invalid")
+    path = (target.path or "/") + (f"?{target.query}" if target.query else "")
+    return HTTPSConnection if target.scheme == "https" else HTTPConnection, target.hostname, port, path
 
 
 def _bounded_body(response: Any) -> bytes:
@@ -134,7 +149,7 @@ def _response_messages(body: bytes, content_type: str) -> list[str]:
     return messages
 
 
-def forward_frame(frame: bytes, token: str, session_id: str | None) -> tuple[list[str], str | None]:
+def forward_frame(frame: bytes, credentials: dict[str, str], session_id: str | None) -> tuple[list[str], str | None]:
     """Forward one bounded stdio JSON-RPC frame to the configured MCP target."""
     if len(frame) > MAX_FRAME_BYTES:
         raise BrokerError("MCP frame exceeded the configured limit")
@@ -145,10 +160,11 @@ def forward_frame(frame: bytes, token: str, session_id: str | None) -> tuple[lis
     if not isinstance(request, dict) or request.get("jsonrpc") != "2.0":
         raise BrokerError("MCP frame was not a JSON-RPC request")
 
-    connection_type, hostname, port, path = _parse_target()
+    url, configured_headers = _resolve_connector(credentials)
+    connection_type, hostname, port, path = _parse_target(url)
     headers = {
+        **configured_headers,
         "Accept": "application/json, text/event-stream",
-        "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
         "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
     }
@@ -160,7 +176,7 @@ def forward_frame(frame: bytes, token: str, session_id: str | None) -> tuple[lis
         response = connection.getresponse()
         next_session_id = response.getheader("Mcp-Session-Id") or session_id
         body = _bounded_body(response)
-    except OSError as error:
+    except (OSError, HTTPException) as error:
         raise BrokerError("Home Assistant MCP request failed") from error
     finally:
         connection.close()
@@ -211,7 +227,7 @@ def _bounded_frames(input_stream: Any):
         yield None
 
 
-def _serve(input_stream: Any, output_stream: Any, token: str) -> int:
+def _serve(input_stream: Any, output_stream: Any, credentials: dict[str, str]) -> int:
     """Bridge one bounded MCP stream without returning the bearer token."""
     session_id: str | None = None
     for frame in _bounded_frames(input_stream):
@@ -222,7 +238,7 @@ def _serve(input_stream: Any, output_stream: Any, token: str) -> int:
             decoded = json.loads(frame)
             if isinstance(decoded, dict):
                 request_id = decoded.get("id")
-            messages, session_id = forward_frame(frame, token, session_id)
+            messages, session_id = forward_frame(frame, credentials, session_id)
         except (BrokerError, UnicodeDecodeError, json.JSONDecodeError):
             _write_error(
                 output_stream, request_id, "Home Assistant MCP broker rejected the request"
@@ -242,7 +258,7 @@ def _stop_on_disconnect(connection: socket.socket) -> None:
     os._exit(0)
 
 
-def _serve_socket(socket_path: str, token: str) -> int:
+def _serve_socket(socket_path: str, credentials: dict[str, str]) -> int:
     """Serve one root-supervised client on a validated per-turn UNIX socket."""
     path = os.path.realpath(socket_path)
     parent = os.path.dirname(path)
@@ -275,7 +291,7 @@ def _serve_socket(socket_path: str, token: str) -> int:
             ).start()
             with connection.makefile("rb") as input_stream:
                 with connection.makefile("w", encoding="utf-8") as output_stream:
-                    return _serve(input_stream, output_stream, token)
+                    return _serve(input_stream, output_stream, credentials)
     finally:
         listener.close()
         try:
@@ -288,14 +304,14 @@ def main() -> int:
     """Start either the root-supervised socket broker or direct stdio bridge."""
     socket_path = os.environ.get(SOCKET_ENV_VAR, "")
     try:
-        token = _read_token_file() if socket_path else os.environ.get(TOKEN_ENV_VAR, "")
+        credentials = _read_credentials() if socket_path else dict(os.environ)
+        url, _ = _resolve_connector(credentials)
+        _parse_target(url)
     except (BrokerError, KeyError, OSError) as error:
-        raise SystemExit("Home Assistant MCP token is unavailable") from error
-    if not token or "\n" in token or "\r" in token:
-        raise SystemExit("Home Assistant MCP token is unavailable")
+        raise SystemExit("Home Assistant MCP connector is unavailable") from error
     if socket_path:
-        return _serve_socket(socket_path, token)
-    return _serve(sys.stdin.buffer, sys.stdout, token)
+        return _serve_socket(socket_path, credentials)
+    return _serve(sys.stdin.buffer, sys.stdout, credentials)
 
 
 if __name__ == "__main__":

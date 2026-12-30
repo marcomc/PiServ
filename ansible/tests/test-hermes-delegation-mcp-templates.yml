@@ -9,10 +9,18 @@
     hermes_agent_home: /var/lib/hermes-agent
     hermes_agent_codex_home: /var/lib/hermes-agent/codex
     hermes_agent_binary_path: /usr/local/bin/hermes
-    hermes_agent_managed_config_path: /etc/hermes-agent/config.yaml
+    hermes_agent_install_dir: /usr/local/lib/hermes-agent
+    hermes_agent_managed_dir: /usr/local/lib/hermes-agent/.hermes-managed
+    hermes_agent_managed_config_path: /usr/local/lib/hermes-agent/.hermes-managed/config.yaml
     hermes_agent_home_assistant_mcp_token_env_file: >-
       /var/lib/hermes-agent/home-assistant-mcp.env
     hermes_agent_home_assistant_mcp_token_env_var: HASS_MCP_TOKEN
+    hermes_agent_service_uses_ha: true
+    hermes_agent_service_ha_connector:
+      url: ${HA_BASE}/api/mcp
+      headers:
+        Authorization: Bearer ${CUSTOM_TOKEN}
+        X-Client: ${CLIENT_ID}
     piserv_hermes_agent_home_assistant_mcp_url: >-
       http://homeassistant.invalid/api/mcp
     piserv_hermes_agent_manage_home_assistant_mcp: true
@@ -44,6 +52,9 @@
         standalone: false
     piserv_hermes_delegation_mcp_profile_metadata_content: |
       visible: true
+    piserv_hermes_delegation_mcp_credential_paths:
+      - /etc/example-service
+      - /var/lib/example-service/credentials
     piserv_hermes_delegation_mcp_timeout_seconds: 300
     piserv_hermes_delegation_mcp_terminate_grace_seconds: 5
     piserv_hermes_delegation_mcp_max_prompt_bytes: 32768
@@ -122,6 +133,83 @@
         state: directory
         prefix: hermes-delegation-mcp-test-
       register: hermes_delegation_mcp_template_test_directory
+
+    - name: Prepare distinct managed and effective reasoning fixtures
+      ansible.builtin.set_fact:
+        piserv_hermes_delegation_mcp_is_fresh_check_mode: false
+        piserv_hermes_delegation_mcp_base_config_content:
+          content: >-
+            {{ (piserv_hermes_delegation_mcp_base_config |
+                combine({'agent': {'reasoning_effort': 'low',
+                                   'reasoning_overrides': {'stale': 'low'}}},
+                        recursive=true) | to_yaml) | b64encode }}
+        hermes_agent_effective_policy: >-
+          {{ piserv_hermes_delegation_mcp_base_config |
+             combine({'model': {'default': 'user-selected-model', 'provider': 'test-provider'},
+                      'agent': {'reasoning_effort': 'high',
+                                'reasoning_overrides': {'fixture-model': 'medium'},
+                                'private_setting': 'must-not-enter-delegation-config'}},
+                     recursive=true) }}
+
+    - name: Extract the production delegation policy parsing task
+      ansible.builtin.copy:
+        content: >-
+          {{ [lookup('ansible.builtin.file', playbook_dir ~
+              '/../tasks/hermes-delegation-mcp-adapter.yml') | from_yaml |
+              selectattr('name', 'equalto',
+                         'Parse the authoritative Hermes configuration for delegation') |
+              first] | to_nice_yaml(indent=2) |
+              replace('piserv_hermes_delegation_mcp_base_config:',
+                      'hermes_delegation_reasoning_base_config:') }}
+        dest: "{{ hermes_delegation_mcp_template_test_directory.path }}/parse-policy.yml"
+        mode: "0600"
+
+    - name: Run the production delegation policy parsing task
+      ansible.builtin.include_tasks: >-
+        {{ hermes_delegation_mcp_template_test_directory.path }}/parse-policy.yml
+
+    - name: Render the effective reasoning policy
+      ansible.builtin.set_fact:
+        hermes_delegation_reasoning_config: >-
+          {{ lookup('ansible.builtin.template', playbook_dir ~
+             '/../playbooks/templates/hermes-delegation-config.yaml.j2') | from_yaml }}
+      vars:
+        piserv_hermes_delegation_mcp_base_config: "{{ hermes_delegation_reasoning_base_config }}"
+
+    - name: Require only effective reasoning settings in the rendered agent policy
+      ansible.builtin.assert:
+        that:
+          - hermes_delegation_reasoning_config.model.default == 'gpt-6-luna'
+          - hermes_delegation_reasoning_config.model.provider == 'openai-api'
+          - hermes_delegation_reasoning_config.agent.reasoning_effort == 'high'
+          - >-
+            hermes_delegation_reasoning_config.agent.reasoning_overrides ==
+            {'fixture-model': 'medium'}
+          - hermes_delegation_reasoning_config.agent.private_setting is not defined
+
+    - name: Inspect the fixture directory identity
+      ansible.builtin.stat:
+        path: "{{ hermes_delegation_mcp_template_test_directory.path }}"
+      register: hermes_delegation_test_directory_state
+
+    - name: Write a private multi-variable credential fixture
+      ansible.builtin.copy:
+        content: |
+          HASS_MCP_TOKEN=fixture-token
+          HA_BASE=https://example.invalid
+          CLIENT_ID=fixture-client
+        dest: "{{ hermes_delegation_mcp_template_test_directory.path }}/home-assistant-mcp.env"
+        mode: "0600"
+
+    - name: Validate the token within the multi-variable file
+      ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/validate-home-assistant-mcp-token.yml
+      vars:
+        hermes_agent_manage_home_assistant_mcp: true
+        hermes_agent_user: "{{ hermes_delegation_test_directory_state.stat.pw_name }}"
+        hermes_agent_group: "{{ hermes_delegation_test_directory_state.stat.gr_name }}"
+        hermes_agent_home_assistant_mcp_token_env_file: >-
+          {{ hermes_delegation_mcp_template_test_directory.path }}/home-assistant-mcp.env
+        hermes_agent_home_assistant_mcp_token_env_var: HASS_MCP_TOKEN
 
     - name: Render Hermes delegation MCP templates
       ansible.builtin.template:
@@ -449,6 +537,31 @@
         - delegation-config-base-only.yaml
       register: hermes_delegation_mcp_rendered_templates
 
+    - name: Read the catalog sandbox
+      ansible.builtin.set_fact:
+        delegation_catalog_sandbox: >-
+          {{ lookup('ansible.builtin.template', playbook_dir ~
+             '/../playbooks/templates/hermes-delegation-sandbox.json.j2') | from_json }}
+
+    - name: Require the optional legacy configuration mask in both consumers
+      ansible.builtin.assert:
+        that:
+          - >-
+            ('InaccessiblePaths=-' ~ hermes_agent_install_dir ~ '/.hermes-config.yaml')
+            in delegation_catalog_sandbox
+          - >-
+            ('InaccessiblePaths=-' ~ hermes_agent_install_dir ~ '/.hermes-config.yaml')
+            in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
+
+    - name: Require each credential mask in both consumers
+      ansible.builtin.assert:
+        that:
+          - >-
+            ('InaccessiblePaths=' ~ item) in delegation_catalog_sandbox and
+            ('InaccessiblePaths=' ~ item) in
+            (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
+      loop: "{{ piserv_hermes_delegation_mcp_credential_paths }}"
+
     - name: Parse the isolated Hermes delegation configuration
       ansible.builtin.set_fact:
         hermes_delegation_mcp_config: >-
@@ -498,11 +611,25 @@
             '--property=TemporaryFileSystem=/var/lib/hermes-agent:ro,mode=0755'
             in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - >-
-            'InaccessiblePaths=-/etc/unifi-network-mcp -/run/dbus -/run/user -/run/systemd/private'
+            'InaccessiblePaths=-/run/dbus -/run/user -/run/systemd/private'
             in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - >-
-            'InaccessiblePaths=-/etc/unifi-network-mcp -/run/dbus -/run/user -/run/systemd/private'
+            'InaccessiblePaths=-/run/dbus -/run/user -/run/systemd/private'
             in (hermes_delegation_mcp_rendered_templates.results[8].content | b64decode)
+          - >-
+            ('InaccessiblePaths=-' ~ hermes_agent_managed_dir ~
+             ' -/usr/local/lib/hermes-agent/.hermes')
+            in (hermes_delegation_mcp_rendered_templates.results[8].content | b64decode)
+          - >-
+            ('InaccessiblePaths=-' ~ hermes_agent_managed_dir ~
+             ' -/usr/local/lib/hermes-agent/.hermes')
+            in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
+          - >-
+            'InaccessiblePaths=/etc/example-service'
+            in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
+          - >-
+            'InaccessiblePaths=/var/lib/example-service/credentials'
+            in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
           - >-
             'EnvironmentFile=/var/lib/hermes-agent/home-assistant-mcp.env'
             not in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
@@ -570,7 +697,13 @@
             '--property=CapabilityBoundingSet='
             in (hermes_delegation_mcp_rendered_templates.results[5].content | b64decode)
           - >-
-            'def _read_token_file()'
+            '"url": "${HA_BASE}/api/mcp"'
+            in (hermes_delegation_mcp_rendered_templates.results[9].content | b64decode)
+          - >-
+            '"X-Client": "${CLIENT_ID}"'
+            in (hermes_delegation_mcp_rendered_templates.results[9].content | b64decode)
+          - >-
+            'def _read_credentials()'
             in (hermes_delegation_mcp_rendered_templates.results[9].content | b64decode)
           - >-
             '/usr/bin/systemctl stop' in (hermes_delegation_mcp_rendered_templates.results[0].content | b64decode)
@@ -601,6 +734,42 @@
           - >-
             'future_native' not in
             hermes_delegation_mcp_base_only_rendered_config.platform_toolsets.cli
+
+    - name: Require the managed directory in the direct sandbox render
+      block:
+        - name: Render sandbox without the managed directory
+          ansible.builtin.template:
+            src: ../playbooks/templates/hermes-delegation-sandbox.json.j2
+            dest: "{{ hermes_delegation_mcp_template_test_directory.path }}/missing-sandbox.json"
+            mode: "0600"
+          vars:
+            hermes_agent_managed_dir: "{{ missing_managed_directory_fixture }}"
+        - name: Reject unexpected direct sandbox success
+          ansible.builtin.fail:
+            msg: Missing managed directory was accepted.
+      rescue:
+        - name: Confirm direct sandbox failed at rendering
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Render sandbox without the managed directory'
+
+    - name: Require the managed directory in the wrapper sandbox lookup
+      block:
+        - name: Render wrapper without the managed directory
+          ansible.builtin.template:
+            src: ../playbooks/templates/hermes-delegation-mcp-ssh-wrapper.sh.j2
+            dest: "{{ hermes_delegation_mcp_template_test_directory.path }}/missing-wrapper.sh"
+            mode: "0600"
+          vars:
+            hermes_agent_managed_dir: "{{ missing_managed_directory_fixture }}"
+        - name: Reject unexpected wrapper success
+          ansible.builtin.fail:
+            msg: Missing managed directory was accepted.
+      rescue:
+        - name: Confirm wrapper failed at rendering
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Render wrapper without the managed directory'
 
   post_tasks:
     - name: Remove the temporary delegation template test directory

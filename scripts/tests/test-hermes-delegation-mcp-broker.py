@@ -36,12 +36,14 @@ class HomeAssistantFixture(BaseHTTPRequestHandler):
 
     received_headers: ClassVar[dict[str, str]] = {}
     received_body: bytes = b""
+    received_path: str = ""
     request_count = 0
 
     def do_POST(self) -> None:
         type(self).request_count += 1
         content_length = int(self.headers["Content-Length"])
         type(self).received_headers = dict(self.headers.items())
+        type(self).received_path = self.path
         type(self).received_body = self.rfile.read(content_length)
         request = json.loads(type(self).received_body)
         body = json.dumps(
@@ -67,7 +69,10 @@ class BrokerTests(unittest.TestCase):
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.broker = load_broker(Path(sys.argv[1]))
-        cls.broker.TARGET_URL = f"http://127.0.0.1:{cls.server.server_port}/api/mcp"
+        cls.broker.CONNECTOR = {
+            "url": f"http://127.0.0.1:{cls.server.server_port}/api/mcp",
+            "headers": {"Authorization": "Bearer ${HASS_MCP_TOKEN}"},
+        }
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -91,7 +96,7 @@ class BrokerTests(unittest.TestCase):
 
     def test_reads_fixed_private_token_file_as_bounded_data(self) -> None:
         with self.token_fixture(b"HASS_MCP_TOKEN=fixture-bearer-token\n"):
-            self.assertEqual(self.broker._read_token_file(), "fixture-bearer-token")
+            self.assertEqual(self.broker._read_credentials(), {"HASS_MCP_TOKEN": "fixture-bearer-token"})
 
     def test_socket_mode_ignores_token_environment(self) -> None:
         socket_path = "/run/hermes-delegation-mcp.12345678/broker.sock"
@@ -101,18 +106,18 @@ class BrokerTests(unittest.TestCase):
                 os.environ,
                 {
                     self.broker.SOCKET_ENV_VAR: socket_path,
-                    self.broker.TOKEN_ENV_VAR: "untrusted-environment-token",
+                    "HASS_MCP_TOKEN": "untrusted-environment-token",
                 },
                 clear=False,
             ),
             patch.object(self.broker, "_serve_socket", return_value=0) as serve_socket,
         ):
             self.assertEqual(self.broker.main(), 0)
-        serve_socket.assert_called_once_with(socket_path, "fixed-file-token")
+        serve_socket.assert_called_once_with(socket_path, {"HASS_MCP_TOKEN": "fixed-file-token"})
 
     def test_rejects_replaceable_or_malformed_token_sources(self) -> None:
         cases = [
-            (b"HASS_MCP_TOKEN=fixture\nEXTRA=value\n", None),
+            (b"HASS_MCP_TOKEN=fixture\nHASS_MCP_TOKEN=other\n", None),
             (b"HASS_MCP_TOKEN=" + b"x" * self.broker.MAX_TOKEN_FILE_BYTES, None),
             (b"HASS_MCP_TOKEN=fixture\n", 0o440),
         ]
@@ -124,9 +129,9 @@ class BrokerTests(unittest.TestCase):
                 if mode is not None:
                     token_path.chmod(mode)
                 with self.assertRaisesRegex(
-                    self.broker.BrokerError, "token (file|path) is invalid"
+                    self.broker.BrokerError, "credential (file|path) is invalid"
                 ):
-                    self.broker._read_token_file()
+                    self.broker._read_credentials()
 
     def test_rejects_a_symlink_token_source(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -143,7 +148,7 @@ class BrokerTests(unittest.TestCase):
                 ),
                 self.assertRaises(OSError),
             ):
-                self.broker._read_token_file()
+                self.broker._read_credentials()
 
     @unittest.skipUnless(
         sys.platform == "linux" and os.geteuid() == 0,
@@ -174,7 +179,7 @@ header = Header(0x20080522, 0)
 data = (Data * 2)()
 if ctypes.CDLL(None, use_errno=True).capset(ctypes.byref(header), data) != 0:
     raise SystemExit(2)
-if broker._read_token_file() != "fixture-bearer-token":
+if broker._read_credentials() != {"HASS_MCP_TOKEN": "fixture-bearer-token"}:
     raise SystemExit(3)
 """
         with self.token_fixture(b"HASS_MCP_TOKEN=fixture-bearer-token\n"):
@@ -190,7 +195,7 @@ if broker._read_token_file() != "fixture-bearer-token":
     def test_forwards_only_to_fixed_target_with_broker_owned_token(self) -> None:
         messages, session_id = self.broker.forward_frame(
             b'{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{}}',
-            "fixture-bearer-token",
+            {"HASS_MCP_TOKEN": "fixture-bearer-token"},
             None,
         )
         self.assertEqual(session_id, "fixture-session")
@@ -206,6 +211,61 @@ if broker._read_token_file() != "fixture-bearer-token":
         self.assertEqual(
             json.loads(HomeAssistantFixture.received_body)["method"], "tools/list"
         )
+
+    def test_custom_url_and_headers_use_only_private_credentials(self) -> None:
+        connector = {
+            "url": "${HA_BASE}/home/api/mcp?instance=one",
+            "headers": {"Authorization": "Bearer ${HASS_MCP_TOKEN}", "X-Client": "${CLIENT_ID}"},
+        }
+        credentials = {
+            "HA_BASE": f"http://127.0.0.1:{self.server.server_port}",
+            "HASS_MCP_TOKEN": "fixture-bearer-token",
+            "CLIENT_ID": "custom-client",
+            "UNRELATED": "never-forward",
+        }
+        with patch.object(self.broker, "CONNECTOR", connector):
+            with self.token_fixture(
+                "".join(f"{key}={value}\n" for key, value in credentials.items()).encode()
+            ):
+                private = self.broker._read_credentials()
+            messages, _ = self.broker.forward_frame(
+                b'{"jsonrpc":"2.0","id":9,"method":"tools/list"}', private, None
+            )
+        self.assertEqual(HomeAssistantFixture.received_path, "/home/api/mcp?instance=one")
+        self.assertEqual(HomeAssistantFixture.received_headers["X-Client"], "custom-client")
+        self.assertEqual(HomeAssistantFixture.received_headers["Authorization"], "Bearer fixture-bearer-token")
+        self.assertNotIn("never-forward", str(HomeAssistantFixture.received_headers))
+        self.assertNotIn("fixture-bearer-token", str(messages))
+
+    def test_target_preserves_configured_endpoint(self) -> None:
+        for url, expected in (
+            ("http://example.test", ("example.test", None, "/")),
+            ("https://example.test:8443/custom/mcp?instance=one",
+             ("example.test", 8443, "/custom/mcp?instance=one")),
+            ("http://[::1]:8123/home/api/mcp", ("::1", 8123, "/home/api/mcp")),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self.broker._parse_target(url)[1:], expected)
+
+    def test_rejects_unsafe_connector_values(self) -> None:
+        cases = [
+            ({"url": "${MISSING}/api/mcp", "headers": {}}, {}),
+            ({"url": "http://user:pass@example/api/mcp", "headers": {}}, {}),
+            ({"url": "http://@example/api/mcp", "headers": {}}, {}),
+            ({"url": "http://example/home/api/mcp#fragment", "headers": {}}, {}),
+            ({"url": "http://example:invalid/home/api/mcp", "headers": {}}, {}),
+            ({"url": "file:///home/api/mcp", "headers": {}}, {}),
+            ({"url": "http://example/api/mcp?bad value", "headers": {}}, {}),
+            ({"url": "http://example/api/mcp", "headers": {"Proxy-Authorization": "x"}}, {}),
+            ({"url": "http://example/api/mcp", "headers": {"Host": "other"}}, {}),
+            ({"url": "http://example/api/mcp", "headers": {"X-Client": "bad\nvalue"}}, {}),
+            ({"url": "http://example/api/mcp", "headers": {"X": "one", "x": "two"}}, {}),
+        ]
+        for connector, credentials in cases:
+            with self.subTest(connector=connector), patch.object(self.broker, "CONNECTOR", connector):
+                with self.assertRaises(self.broker.BrokerError):
+                    url, _ = self.broker._resolve_connector(credentials)
+                    self.broker._parse_target(url)
 
     def test_pretty_json_and_multiline_sse_emit_single_line_frames(self) -> None:
         message = {"jsonrpc": "2.0", "id": 7, "result": {"text": "first\nsecond"}}
@@ -224,7 +284,7 @@ if broker._read_token_file() != "fixture-bearer-token":
                 source = io.BytesIO(b'{"jsonrpc":"2.0","id":7,"method":"tools/list"}\n')
                 output = io.StringIO()
                 with patch.object(self.broker, "forward_frame", return_value=(messages, None)):
-                    self.broker._serve(source, output, "fixture-bearer-token")
+                    self.broker._serve(source, output, {"HASS_MCP_TOKEN": "fixture-bearer-token"})
                 frames = output.getvalue().splitlines()
                 self.assertEqual(len(frames), expected_count)
                 self.assertEqual([json.loads(frame) for frame in frames], [message] * expected_count)
@@ -233,7 +293,7 @@ if broker._read_token_file() != "fixture-bearer-token":
         with self.assertRaisesRegex(self.broker.BrokerError, "frame exceeded"):
             self.broker.forward_frame(
                 b"x" * (self.broker.MAX_FRAME_BYTES + 1),
-                "fixture-bearer-token",
+                {"HASS_MCP_TOKEN": "fixture-bearer-token"},
                 None,
             )
 
@@ -281,11 +341,13 @@ import sys
 spec = importlib.util.spec_from_file_location("broker", sys.argv[1])
 broker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(broker)
-broker.TARGET_URL = sys.argv[2]
+broker.CONNECTOR = {
+    "url": sys.argv[2], "headers": {"Authorization": "Bearer ${HASS_MCP_TOKEN}"}
+}
 raise SystemExit(broker.main())
 """
         environment = os.environ.copy()
-        environment[self.broker.TOKEN_ENV_VAR] = "fixture-bearer-token"
+        environment["HASS_MCP_TOKEN"] = "fixture-bearer-token"
         result = subprocess.run(
             [
                 sys.executable,
@@ -320,18 +382,18 @@ raise SystemExit(broker.main())
             def close(self) -> None:
                 return
 
-        self.broker.TARGET_URL = "http://dependency.invalid/api/mcp"
+        self.broker.CONNECTOR["url"] = "http://dependency.invalid/api/mcp"
         self.broker.HTTPConnection = UnreachableConnection
         try:
             with self.assertRaisesRegex(self.broker.BrokerError, "request failed"):
                 self.broker.forward_frame(
                     b'{"jsonrpc":"2.0","id":8,"method":"tools/list","params":{}}',
-                    "fixture-bearer-token",
+                    {"HASS_MCP_TOKEN": "fixture-bearer-token"},
                     None,
                 )
         finally:
             self.broker.HTTPConnection = original_connection
-            self.broker.TARGET_URL = (
+            self.broker.CONNECTOR["url"] = (
                 f"http://127.0.0.1:{self.server.server_port}/api/mcp"
             )
         self.assertEqual(attempted_connections, 1)

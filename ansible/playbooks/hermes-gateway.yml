@@ -3,12 +3,20 @@
   hosts: piserv
   gather_facts: false
   become: true
+  vars_files:
+    - - ../vars/hermes-agent.yml
+      - ../vars/hermes-agent.yml.example
   tasks:
     - name: Configure the Hermes Agent Gateway
       ansible.builtin.include_role:
         name: hermes_agent
         tasks_from: gateway.yml
       vars:
+        hermes_agent_home_assistant_mcp_name: >-
+          {{ piserv_hermes_agent_home_assistant_mcp_name }}
+        hermes_agent_home_assistant_mcp_token_env_file: >-
+          {{ piserv_hermes_agent_home_assistant_mcp_token_env_file |
+             default(hermes_agent_home ~ '/home-assistant-mcp.env') }}
         hermes_agent_dashboard_bind_read_only_paths:
           - source: /etc/hermes-agent/policies/smart-home-AGENTS.md
             destination: /var/lib/hermes-agent/workspace/AGENTS.md

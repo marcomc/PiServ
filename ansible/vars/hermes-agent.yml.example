@@ -2,22 +2,33 @@
 # Copy to hermes-agent.yml, which is ignored because it may contain a personal
 # local Home Assistant address. The access token stays only on PiServ in
 # /var/lib/hermes-agent/home-assistant-mcp.env.
-piserv_hermes_agent_manage_home_assistant_mcp: false
+# Home Assistant is seeded by default; set false when it is not configured.
+piserv_hermes_agent_manage_home_assistant_mcp: true
 piserv_hermes_agent_home_assistant_mcp_url: ""
-# Provision dedicated UniFi credentials on PiServ before enabling this server.
-piserv_hermes_agent_manage_unifi_network_mcp: true
-piserv_unifi_network_mcp_host: ""
-piserv_unifi_network_mcp_allow_writes: true
-piserv_unifi_network_mcp_allow_deletes: true
+piserv_hermes_agent_home_assistant_mcp_token_env_file: /var/lib/hermes-agent/home-assistant-mcp.env
+
+# Automatically provision the REST CLI for compatible effective HA connectors.
+# Disable this to manage it independently with homeassistant-cli.yml.
+piserv_homeassistant_cli_manage: true
+# Standalone CLI settings, used by homeassistant-cli.yml only.
+piserv_homeassistant_cli_standalone_manage: false
+piserv_homeassistant_cli_server: ""
+piserv_homeassistant_cli_token_env_var: HASS_MCP_TOKEN
+# Defaults to the Home Assistant MCP token file when omitted.
+# piserv_homeassistant_cli_token_env_file: /var/lib/hermes-agent/home-assistant-mcp.env
+# Register external private files and runtime-readable artifacts in the ignored
+# local vars file. Empty lists leave external files out of the backup.
+piserv_hermes_agent_backup_external_files: []
+piserv_hermes_agent_backup_external_artifact_files: []
 # Set these values to expose the dashboard through the PiServ firewall policy.
 # The password itself is generated once on PiServ and stored root-only.
 piserv_hermes_agent_dashboard_host: 127.0.0.1
-# Set the existing Tailnet origin and optional Desktop LAN name locally.
-# Leave them empty when those endpoints are not used.
+# For Desktop via Serve set https://<node>.<tailnet>.ts.net:8443 and enable basic auth.
 piserv_hermes_agent_dashboard_public_url: ""
+# Optional independent LAN dashboard behind the Desktop HTTPS playbook.
 piserv_hermes_desktop_hostname: ""
-piserv_hermes_agent_dashboard_manage_basic_auth: true
-piserv_hermes_agent_dashboard_basic_auth_username: admin
+piserv_hermes_agent_dashboard_manage_basic_auth: false
+piserv_hermes_agent_dashboard_basic_auth_username: ""
 
 # Enable a dedicated SSH account that can only start `hermes mcp-serve` through
 # an sshd-enforced forced command. It is enabled by default and the account
@@ -51,6 +62,10 @@ piserv_hermes_mcp_ssh_source_authorized_keys_path: >-
 # intentionally shares Hermes's configured capabilities, including enabled
 # Home Assistant writes; Home Assistant exposure and credentials are the
 # capability boundary.
+# Required in the ignored host-local file when delegation is enabled.
+# Use [] only when no external credential paths need masking.
+# piserv_hermes_delegation_mcp_credential_paths:
+#   - /etc/example-service
 piserv_hermes_delegation_mcp_ssh_manage: true
 piserv_hermes_delegation_mcp_ssh_user: codex-hermes-delegate
 piserv_hermes_delegation_mcp_ssh_group: codex-hermes-delegate
@@ -101,4 +116,4 @@ piserv_hermes_delegation_mcp_native_toolsets:
   - todo
 piserv_hermes_delegation_mcp_integration_toolsets: >-
   {{ [piserv_hermes_agent_home_assistant_mcp_name]
-  if (piserv_hermes_agent_manage_home_assistant_mcp | bool) else [] }}
+  if (hermes_agent_service_uses_ha | default(piserv_hermes_agent_manage_home_assistant_mcp) | bool) else [] }}
