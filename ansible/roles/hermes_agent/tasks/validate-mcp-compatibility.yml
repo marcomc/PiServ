@@ -138,6 +138,7 @@
   ansible.builtin.command:
     argv:
       - /usr/bin/python3
+      - -I
       - -B
       - "{{ hermes_agent_install_dir }}/.hermes-migrate-user-config.py"
       - "{{ hermes_agent_home }}/config.yaml"
