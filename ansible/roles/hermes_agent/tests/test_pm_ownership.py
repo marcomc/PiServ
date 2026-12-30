@@ -39,92 +39,33 @@ class PMOwnershipTests(unittest.TestCase):
     def run_helper(self):
         return subprocess.run(
             [sys.executable, str(HELPER), str(self.home), str(self.checkout),
-             str(self.venv), self.user.pw_name, self.group.gr_name],
+             str(self.venv), self.group.gr_name],
             capture_output=True, text=True, check=False,
         )
 
-    def test_service_built_generation_requires_explicit_handoff(self):
-        generation = self.venv.parent
-        for path in (generation, self.venv):
-            os.chown(path, self.user.pw_uid, self.group.gr_gid)
-            path.chmod(0o750)
-        self.selected.unlink()
-        self.selected.write_text("service build\n")
-        os.chown(self.selected, self.user.pw_uid, self.group.gr_gid)
-        self.selected.chmod(0o640)
-        rejected = self.run_helper()
-        self.assertNotEqual(rejected.returncode, 0)
-        with self.selected.open("r+") as old:
-            original = os.fstat(old.fileno())
-            result = subprocess.run(
-                [sys.executable, str(HELPER), str(self.home), str(self.checkout),
-                 str(self.venv), self.user.pw_name, self.group.gr_name,
-                 "--allow-service-generation"],
-                capture_output=True, text=True, check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertNotEqual(self.selected.stat().st_ino, original.st_ino)
-            old.write("old descriptor")
-            old.flush()
-            self.assertEqual(self.selected.read_text(), "service build\n")
-        self.assertEqual(self.selected.stat().st_uid, 0)
-        self.assertEqual(generation.stat().st_uid, 0)
-        self.assertEqual(self.run_helper().stdout.strip(), "unchanged")
+    def test_service_owned_generation_or_control_files_are_never_adopted(self):
+        for path in (self.home, self.state, self.venv.parent, self.venv, self.state / "facts.json",
+                     self.venv / ".lock", self.venv / "service-package"):
+            with self.subTest(path=path):
+                if not path.exists():
+                    path.touch(mode=0o600)
+                os.chown(path, self.user.pw_uid, self.group.gr_gid)
+                result = self.run_helper()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(path.stat().st_uid, self.user.pw_uid)
+                self.assertTrue(self.source.samefile(self.selected))
+                os.chown(path, 0, 0)
 
-    def test_service_built_held_lock_is_not_replaced(self):
-        lock = self.venv / ".lock"
-        lock.touch()
-        os.chown(lock, self.user.pw_uid, self.group.gr_gid)
-        lock.chmod(0o600)
-        with lock.open("r+") as held:
-            original = os.fstat(held.fileno())
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            command = [
-                sys.executable, str(HELPER), str(self.home), str(self.checkout),
-                str(self.venv), self.user.pw_name, self.group.gr_name,
-                "--allow-service-generation",
-            ]
-            result = subprocess.run(command, capture_output=True, text=True, check=False)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(lock.stat().st_ino, original.st_ino)
-            self.assertEqual(lock.stat().st_uid, self.user.pw_uid)
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
+    def test_private_core_facts_and_locks_stay_root_owned(self):
+        for name in ("facts.json", ".install.lock", ".recovery.lock", "declined-packages.json"):
+            (self.state / name).touch(mode=0o644)
+        result = self.run_helper()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotEqual(lock.stat().st_ino, original.st_ino)
-        self.assertEqual(lock.stat().st_uid, 0)
-
-    def test_nonstandard_service_lock_is_rejected(self):
-        lock = self.venv / ".lock"
-        lock.write_text("unexpected lock content")
-        os.chown(lock, self.user.pw_uid, self.group.gr_gid)
-        lock.chmod(0o600)
-        with lock.open("r+") as held:
-            original = os.fstat(held.fileno())
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            result = subprocess.run(
-                [sys.executable, str(HELPER), str(self.home), str(self.checkout),
-                 str(self.venv), self.user.pw_name, self.group.gr_name,
-                 "--allow-service-generation"],
-                capture_output=True, text=True, check=False,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("Unsafe service-built PM lock", result.stderr)
-            self.assertEqual(lock.stat().st_ino, original.st_ino)
-
-    def test_service_built_hardlink_is_rejected(self):
-        unsafe = self.venv / "unsafe"
-        unsafe.write_text("private")
-        os.chown(unsafe, self.user.pw_uid, self.group.gr_gid)
-        os.link(unsafe, self.venv / "alias")
-        result = subprocess.run(
-            [sys.executable, str(HELPER), str(self.home), str(self.checkout),
-             str(self.venv), self.user.pw_name, self.group.gr_name,
-             "--allow-service-generation"],
-            capture_output=True, text=True, check=False,
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Unsafe service-built PM file", result.stderr)
-        self.assertEqual(unsafe.stat().st_uid, self.user.pw_uid)
+        self.assertEqual(self.state.stat().st_uid, 0)
+        self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o750)
+        for name in ("facts.json", ".install.lock", ".recovery.lock", "declined-packages.json"):
+            info = (self.state / name).stat()
+            self.assertEqual((info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)), (0, 0, 0o600))
 
     def test_selected_cache_link_is_detached_and_converges(self):
         original = self.source.stat()

@@ -31,6 +31,7 @@
   loop:
     - "{{ hermes_agent_install_dir }}"
     - "{{ hermes_agent_home }}"
+    - "{{ hermes_agent_core_home }}"
     - "{{ hermes_agent_codex_home }}"
     - "{{ hermes_agent_codex_install_dir }}"
     - "{{ hermes_agent_local_model_runtime_dir }}"

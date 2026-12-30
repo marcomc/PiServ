@@ -355,6 +355,11 @@ def main():
     if sys.argv[2:] == ["--verify"]:
         return
     sys.path.insert(0, os.getcwd())
+    if (Path.cwd() / "hermes_bootstrap.py").is_file():
+        # Hermes may relaunch under its user-managed Python. Preserve the adapter
+        # entry point until bootstrap completes, then restore the private PyYAML path.
+        importlib.import_module("hermes_bootstrap")
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
     sys.path.insert(0, str(source))
     load_integration_environment()
     from hermes_cli import managed_scope

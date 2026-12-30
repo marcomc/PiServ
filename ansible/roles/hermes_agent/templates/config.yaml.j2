@@ -6,17 +6,5 @@ dashboard:
     password_hash: "{{ hermes_agent_dashboard_basic_auth.password_hash }}"
     secret: "{{ hermes_agent_dashboard_basic_auth.secret }}"
     session_ttl_seconds: {{ hermes_agent_dashboard_basic_auth.session_ttl_seconds }}
+{% else %}{}
 {% endif %}
-
-agent:
-  disabled_toolsets:
-{% for toolset in hermes_agent_disabled_toolsets %}
-    - "{{ toolset }}"
-{% endfor %}
-
-memory:
-  write_approval: true
-
-skills:
-  write_approval: true
-  guard_agent_created: true

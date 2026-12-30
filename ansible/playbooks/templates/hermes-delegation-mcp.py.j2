@@ -9,6 +9,13 @@ import signal
 import sys
 import tempfile
 import uuid
+from pathlib import Path
+
+# Both the isolated adapter and its worker must lease the current service generation.
+checkout = Path({{ hermes_agent_install_dir | to_json }})
+if (checkout / "hermes_bootstrap.py").is_file():
+    sys.path.insert(0, str(checkout))
+    import hermes_bootstrap
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError

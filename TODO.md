@@ -2,6 +2,12 @@
 
 ## Current
 
+- [ ] Validate the Hermes user configuration transition and plugin bootstrap on
+  PiServ after reviewing the live backup and preserving existing preferences.
+  Verify real plugin dependencies, client access and a second convergence.
+  Verify a scheduled archive and exact-path restoration before retiring the
+  previous installation. Keep Home Assistant messaging checks separate from REST.
+
 - [ ] **Prepare the standalone Hermes WebUI role for Galaxy publication**
   - Extract the reusable role and add standalone CI for the supported Debian
     releases before publishing. Keep host policy and Serve in this repository.

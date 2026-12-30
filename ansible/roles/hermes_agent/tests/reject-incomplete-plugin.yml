@@ -1,0 +1,15 @@
+---
+- name: Reject a partially installed plugin
+  block:
+    - name: Attempt native bootstrap
+      ansible.builtin.include_tasks: ../tasks/bootstrap-user-plugin.yml
+
+    - name: Reject unexpected acceptance
+      ansible.builtin.fail:
+        msg: Partial plugin publication was accepted.
+  rescue:
+    - name: Require failure at the registration check
+      ansible.builtin.assert:
+        that:
+          - ansible_failed_task.name == 'Require an enabled new plugin or preserve an existing user selection'
+          - "'Native plugin registration is incomplete' in ansible_failed_result.msg"

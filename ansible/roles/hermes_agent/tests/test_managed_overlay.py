@@ -248,9 +248,7 @@ class OverlayTests(unittest.TestCase):
 
     @mock.patch.object(guard, "load_system_yaml", new=lambda: __import__("yaml"))
     def test_guard_rejects_fail_open_native_loader(self):
-        policy = {"model": {}, "agent": {"disabled_toolsets": ["terminal"]},
-                  "memory": {"write_approval": True},
-                  "skills": {"write_approval": True, "guard_agent_created": True}}
+        policy = {"dashboard": {"basic_auth": {"username": "fixture"}}}
         native = SimpleNamespace(
             load_managed_config=mock.Mock(return_value={}),
             apply_managed_overlay=mock.Mock(return_value=policy),
@@ -489,9 +487,7 @@ class OverlayTests(unittest.TestCase):
 
     @mock.patch.object(guard, "load_system_yaml", new=lambda: __import__("yaml"))
     def test_guard_rejects_missing_required_dashboard_auth(self):
-        policy = {"agent": {"disabled_toolsets": ["terminal"]},
-                  "memory": {"write_approval": True},
-                  "skills": {"write_approval": True, "guard_agent_created": True}}
+        policy = {"dashboard": {}}
         native = SimpleNamespace(load_managed_config=lambda **kwargs: policy,
                                  apply_managed_overlay=lambda *args, **kwargs: policy)
         modules = {"hermes_cli.config": SimpleNamespace(load_config=lambda: policy),
@@ -577,47 +573,54 @@ class OverlayTests(unittest.TestCase):
         self.assertFalse(guard.contains({}, {"dashboard": {"basic_auth": {}}}))
         self.assertFalse(guard.contains({"a": 1}, {"a": True}))
 
-    def test_manual_servers_do_not_need_cli_names(self):
-        config = {
-            "platform_toolsets": {"cli": ["memory"]},
-            "mcp_servers": {"unifi-network": {}, "manual": {}},
-        }
-        guard.check_selection(config, ["memory"], ["terminal"])
+    def test_user_toolsets_and_security_preferences_are_seeded_only_once(self):
+        seed = {**self.seed, "ha_name": "ha", "ha_server": {}, "defaults": {
+            "memory": {"write_approval": False},
+            "skills": {"write_approval": False, "guard_agent_created": True},
+        }}
+        initial = migration.migrate({}, {}, seed, initial=True)
+        self.assertFalse(initial["memory"]["write_approval"])
+        self.assertTrue(initial["skills"]["guard_agent_created"])
+        initial["platform_toolsets"]["cli"] = ["custom", "no_mcp"]
+        initial["memory"]["write_approval"] = True
+        initial["skills"]["guard_agent_created"] = False
+        self.assertEqual(migration.migrate(initial, {}, seed), initial)
 
-    def test_user_plugin_toolsets_can_be_selected(self):
-        config = {"platform_toolsets": {"cli": ["memory", "user_plugin"]}, "mcp_servers": {}}
-        guard.check_selection(config, ["memory"], ["terminal"], ["user_plugin"])
-        guard.check_selection(config, ["memory"], ["terminal"], ["user_plugin", "terminal"])
-        with self.assertRaisesRegex(ValueError, "Unknown"):
-            guard.check_selection(config, ["memory"], ["terminal"], [])
+    @unprivileged_runtime
+    def test_existing_preferences_are_seeded_once_and_deletions_are_preserved(self):
+        import yaml
 
-    def test_discovered_denied_plugin_is_not_selected(self):
-        config = {"platform_toolsets": {"cli": ["memory"]}, "mcp_servers": {}}
-        guard.check_selection(config, ["memory"], ["a2a"], ["a2a"])
-        config["platform_toolsets"]["cli"].append("a2a")
-        with self.assertRaisesRegex(ValueError, "Denied toolset selected"):
-            guard.check_selection(config, ["memory"], ["a2a"], ["a2a"])
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp).resolve()
+            config = home / "config.yaml"
+            config.write_text("model: {default: custom}\nmemory: {write_approval: true}\n")
+            config.chmod(0o600)
+            receipt = home / ".hermes-mcp-bootstrap-v1"
+            receipt.write_bytes(b"completed-v1\n")
+            receipt.chmod(0o600)
+            payload = {"legacy": {}, "seed": self.seed, "verify_only": True,
+                       "preferences": {"memory": {"write_approval": False},
+                                       "skills": {"write_approval": False, "guard_agent_created": True}}}
 
-    def test_explicit_no_mcp_remains_available(self):
-        guard.check_selection(
-            {"platform_toolsets": {"cli": ["memory", "no_mcp"]},
-             "mcp_servers": {"manual": {"command": "custom"}}},
-            ["memory"], ["terminal"],
-        )
+            def run(mode):
+                with mock.patch.object(sys, "argv", ["migrate", str(config), mode]), \
+                     mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), \
+                     mock.patch("sys.stdout", io.StringIO()) as output:
+                    migration.main()
+                    return output.getvalue().strip()
 
-    def test_rejects_denied_unknown_and_colliding_names(self):
-        for cli, servers in [
-            (["terminal"], {}),
-            (["unexpected"], {}),
-            (["memory", "unifi-network"], {"unifi-network": {}, "manual": {}}),
-            (["memory"], {"terminal": {}}),
-            (["memory"], {"memory": {}}),
-        ]:
-            with self.subTest(cli=cli, servers=servers), self.assertRaises(ValueError):
-                guard.check_selection(
-                    {"platform_toolsets": {"cli": cli}, "mcp_servers": servers},
-                    ["memory"], ["terminal"],
-                )
+            original = config.read_bytes()
+            self.assertEqual(run("--check"), "changed")
+            self.assertEqual(config.read_bytes(), original)
+            self.assertEqual(run("--apply"), "changed")
+            data = yaml.safe_load(config.read_text())
+            self.assertTrue(data["memory"]["write_approval"])
+            self.assertTrue(data["skills"]["guard_agent_created"])
+            del data["skills"]
+            config.write_text(yaml.safe_dump(data))
+            before = config.read_bytes()
+            self.assertEqual(run("--apply"), "current")
+            self.assertEqual(config.read_bytes(), before)
 
 
 if __name__ == "__main__":

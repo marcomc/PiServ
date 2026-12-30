@@ -27,11 +27,7 @@ guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 package, home = sys.argv[2:4]
 guard.SYSTEM_YAML = guard.Path(package)
-policy = {
-    "agent": {"disabled_toolsets": ["terminal"]},
-    "memory": {"write_approval": True},
-    "skills": {"write_approval": True, "guard_agent_created": True},
-}
+policy = {"dashboard": {"basic_auth": {"username": "fixture"}}}
 effective = dict(policy, platform_toolsets={"cli": ["memory"]})
 config = types.ModuleType("hermes_cli.config")
 config.load_config = lambda: effective
@@ -69,7 +65,7 @@ class GuardYamlRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             env = root / "venv"
-            venv.EnvBuilder(with_pip=False).create(env)
+            venv.EnvBuilder(with_pip=False, symlinks=True).create(env)
             package = root / "system" / "yaml"
             shutil.copytree(
                 Path(yaml.__file__).parent, package,

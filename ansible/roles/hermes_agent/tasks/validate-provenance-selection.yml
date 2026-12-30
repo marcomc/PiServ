@@ -1,0 +1,13 @@
+---
+- name: Require the managed provenance plugin to be enabled in the user configuration
+  ansible.builtin.assert:
+    that:
+      - >-
+        hermes_agent_inference_provenance_plugin_name in
+        (hermes_agent_effective_policy.get('plugins', {}).get('enabled', []) or [])
+      - >-
+        hermes_agent_inference_provenance_plugin_name not in
+        (hermes_agent_effective_policy.get('plugins', {}).get('disabled', []) or [])
+    fail_msg: >-
+      Enable the managed inference provenance plugin in the user's Hermes
+      configuration before starting services that require its audit records.

@@ -1,6 +1,9 @@
 """Exercise private backup publication, verification and isolated restoration."""
 
+import fcntl
+import hashlib
 import importlib.util
+import json
 import os
 import sqlite3
 import stat
@@ -34,6 +37,184 @@ class BackupStateTests(unittest.TestCase):
         (self.home / ".ssh/key").write_bytes(b"fixture private key")
         (self.home / ".ssh/key").chmod(0o600)
         (self.home / "key-link").symlink_to(".ssh/key")
+
+    def pm_fixture(self):
+        self.checkout = self.root / "agent"
+        key = hashlib.sha256(os.fsencode(self.checkout)).hexdigest()[:16]
+        state = self.home / "installs" / key
+        workspace = state / "environments" / ("b" * 32) / "workspace"
+        workspace.mkdir(parents=True)
+        for name in ("pyproject.toml", "uv.lock", "core-uv.lock"):
+            (workspace / name).write_text(f"pinned {name}")
+        (state / "locks").mkdir()
+        for name in (".install.lock", "locks/install.lock", ".bootstrap-revision"):
+            (state / name).touch(mode=0o600)
+        (state / ".bootstrap-revision").write_text("a" * 40 + "\n")
+        (state / "facts.json").write_text(json.dumps({
+            "schema": 1,
+            "packages": {"venv": {
+                "environment": str(workspace.parent / "venv"),
+                "extras": ["all", "voice"],
+                "resolved_lock": str(workspace / "uv.lock"),
+                "stamp": "a" * 64,
+            }},
+        }))
+        for name in ("declined-packages.json", "declined-extras.json"):
+            (state / name).write_text('{"declined": ["fixture"], "schema": 1}')
+        return state, workspace
+
+    def test_only_selected_native_package_inputs_survive_restore(self):
+        state, workspace = self.pm_fixture()
+        (workspace.parent / "venv").mkdir()
+        (workspace.parent / "venv/pyvenv.cfg").touch()
+        (state / "environments" / ("c" * 32)).mkdir()
+        (state / "pm-runtime").mkdir()
+        (self.home / "installs/another").mkdir()
+        (workspace / "members").mkdir()
+        (workspace / "members/input.db").write_bytes(b"verbatim build input")
+        name, _ = BACKUP.backup(self.home, self.output, 30, pm_checkout=self.checkout)
+        restored = self.root / "restore"
+        restored.mkdir(mode=0o700)
+        BACKUP.restore(self.output / name, restored)
+        new_state = restored / state.relative_to(self.home)
+        self.assertEqual(list((restored / "installs").iterdir()), [new_state])
+        self.assertEqual({p.name for p in new_state.iterdir()}, {
+            "facts.json", "declined-extras.json", "declined-packages.json", "environments",
+        })
+        restored_gen = new_state / "environments" / workspace.parent.name
+        self.assertEqual(list((new_state / "environments").iterdir()), [restored_gen])
+        self.assertEqual(list(restored_gen.iterdir()), [restored_gen / "workspace"])
+        for path in [*state.glob("*.json"), *workspace.rglob("*")]:
+            if path.is_file():
+                self.assertEqual(path.read_bytes(), (restored / path.relative_to(self.home)).read_bytes())
+
+    def test_unstable_or_incomplete_pm_inputs_never_publish_or_prune(self):
+        state, workspace = self.pm_fixture()
+        older = self.output / "hermes-backup-20200101T010101000000Z.zip"
+        older.write_bytes(b"previous")
+        os.utime(older, (1, 1))
+
+        def reject():
+            with self.assertRaises((ValueError, OSError)):
+                BACKUP.backup(self.home, self.output, 30, pm_checkout=self.checkout)
+            self.assertEqual(list(self.output.iterdir()), [older])
+
+        for name in (".install.lock", "locks/install.lock"):
+            with (state / name).open("rb") as lock:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+                reject()
+        (state / "publication.json").touch()
+        reject()
+        (state / "publication.json").unlink()
+        for path in (state / "facts.json", state / "locks", workspace / "uv.lock", workspace):
+            saved = path.with_suffix(".saved")
+            path.rename(saved)
+            try:
+                reject()
+                path.symlink_to(saved)
+                reject()
+                path.unlink()
+            finally:
+                saved.rename(path)
+        facts = state / "facts.json"
+        facts.write_text(facts.read_text().replace("/workspace/uv.lock", "/other/uv.lock"))
+        reject()
+
+    def test_snapshot_holds_both_locks_through_verification_and_releases_on_error(self):
+        state, _ = self.pm_fixture()
+        original = BACKUP.verify_archive
+
+        def probe(available):
+            for name in (".install.lock", "locks/install.lock"):
+                with (state / name).open("rb") as stream:
+                    try:
+                        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        self.assertFalse(available)
+                    else:
+                        self.assertTrue(available)
+
+        def verify(archive):
+            probe(False)
+            if interrupt:
+                (state / "publication.json").touch()
+            return original(archive)
+
+        for interrupt in (True, False):
+            with mock.patch.object(BACKUP, "verify_archive", side_effect=verify):
+                if interrupt:
+                    with self.assertRaisesRegex(ValueError, "publication interrupted"):
+                        BACKUP.backup(self.home, self.output, 30, pm_checkout=self.checkout)
+                    self.assertFalse(list(self.output.iterdir()))
+                    (state / "publication.json").unlink()
+                else:
+                    BACKUP.backup(self.home, self.output, 30, pm_checkout=self.checkout)
+            probe(True)
+
+    def test_native_recovery_rejects_mismatches_before_writing(self):
+        state, workspace = self.pm_fixture()
+        plugin = self.home / "plugins" / "example" / "pyproject.toml"
+        plugin.parent.mkdir(parents=True)
+        plugin.write_text("version = '0.1'\n")
+        provider = self.home / "profiles/private/plugins/model-providers/custom/pyproject.toml"
+        provider.parent.mkdir(parents=True)
+        provider.write_text("version = '1.0'\n")
+        profile = self.home / "profiles/private/config.yaml"
+        profile.write_text("memory: {provider: external}\n")
+        name, _ = BACKUP.backup(self.home, self.output, 30, pm_checkout=self.checkout)
+        archived = self.root / "previous"
+        self.home.rename(archived)
+        offline = self.root / "offline"
+        offline.mkdir(mode=0o700)
+        BACKUP.restore(self.output / name, offline)
+
+        def inventory(root):
+            return {p.relative_to(root): (p.lstat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+                    for p in root.rglob("*")}
+
+        def reject(root, checkout, revision):
+            before = inventory(root)
+            with self.assertRaises(ValueError):
+                BACKUP.check_recovery(root, checkout, revision)
+            self.assertEqual(before, inventory(root))
+
+        revision = "a" * 40
+        reject(offline, self.checkout, revision)
+        offline.rename(self.home)
+        reject(self.home, self.root / "other", revision)
+        reject(self.home, self.checkout, "b" * 40)
+        for path in (workspace / "uv.lock", workspace / "pyproject.toml",
+                     state / "declined-extras.json", state / "declined-packages.json", plugin,
+                     self.home / "config.yaml"):
+            with self.subTest(path=path):
+                data = path.read_bytes()
+                path.write_bytes(data + b"\nplugins: {enabled: [other]}\n")
+                reject(self.home, self.checkout, revision)
+                path.write_bytes(data)
+        for path in (profile, self.home / "config.yaml"):
+            data = path.read_bytes()
+            path.write_text("memory: {provider: new}\n")
+            reject(self.home, self.checkout, revision)
+            path.write_bytes(data)
+        data = provider.read_bytes()
+        provider.write_text("version = '1.1'\n")
+        reject(self.home, self.checkout, revision)
+        provider.unlink()
+        reject(self.home, self.checkout, revision)
+        provider.write_bytes(data)
+        added = self.home / "plugins/model-providers/extra/plugin.yaml"
+        added.parent.mkdir(parents=True)
+        added.write_text("name: extra\n")
+        reject(self.home, self.checkout, revision)
+        added.unlink()
+        (self.home / "config.yaml").write_text("model: another\n")
+        self.assertEqual(BACKUP.check_recovery(self.home, self.checkout, revision), "verified")
+        # A retry after native repair may see a new UUID with identical frozen inputs.
+        new = workspace.parent.with_name("d" * 32)
+        workspace.parent.rename(new)
+        facts = state / "facts.json"
+        facts.write_text(facts.read_text().replace("b" * 32, new.name))
+        self.assertEqual(BACKUP.check_recovery(self.home, self.checkout, revision), "verified")
 
     def test_round_trip_and_retention(self):
         """Restore contents, links and modes, and prune only managed archives."""
@@ -155,6 +336,10 @@ class BackupStateTests(unittest.TestCase):
     def test_only_standard_uv_cache_is_reconstructed(self):
         """Exclude only uv cache directories while restoring user data and secrets."""
         files = {
+            "cache/partials/.locks/lock": b"disposable",
+            "cache/partials/download.part": b"partial data",
+            "cache/scratch/output": b"user output",
+            "cache/plugin-selection.json": b"user selection",
             ".cache/uv/archive-v0/package/module.py": b"disposable",
             "cache/uv/archive-v0/package/module.py": b"disposable",
             "cache/pnpm/store/package": b"disposable",
@@ -188,6 +373,7 @@ class BackupStateTests(unittest.TestCase):
         self.assertFalse((destination / ".cache/uv").exists())
         self.assertFalse((destination / "cache/uv").exists())
         self.assertFalse((destination / "cache/pnpm").exists())
+        self.assertFalse((destination / "cache/partials/.locks").exists())
         self.assertFalse((destination / "profiles/delegation/.cache/uv").exists())
         self.assertFalse((destination / "profiles/other/.cache/uv").exists())
         for path, content in files.items():

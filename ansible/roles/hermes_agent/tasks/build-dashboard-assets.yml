@@ -16,7 +16,7 @@
       environment:
         HOME: "{{ hermes_agent_home }}"
         HERMES_HOME: "{{ hermes_agent_home }}"
-        PATH: "{{ hermes_agent_home }}/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        PATH: "{{ hermes_agent_core_home }}/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
       become: true
       become_user: "{{ hermes_agent_user }}"
       changed_when: true

@@ -21,13 +21,16 @@ Environment=HERMES_AGENT_RUNTIME_GENERATION={{ hermes_agent_runtime_generation }
 Environment=CODEX_HOME={{ hermes_agent_codex_home }}
 RuntimeDirectory=hermes-gateway
 RuntimeDirectoryMode=0700
-Environment=HERMES_INSTALL_STATE_DIR=/run/hermes-gateway/install-state
 {% if hermes_agent_service_uses_ha %}
 EnvironmentFile=-{{ hermes_agent_home_assistant_mcp_token_env_file }}
 {% endif %}
 WorkingDirectory={{ hermes_agent_home }}/workspace
 ExecStartPre={{ hermes_agent_runtime_venv }}/bin/python -B {{ hermes_agent_install_dir }}/.hermes-managed-guard.py {{ hermes_agent_managed_dir }} {{ hermes_agent_group }}
+{% if hermes_agent_runtime_venv == hermes_agent_install_dir ~ '/venv' %}
 ExecStart={{ hermes_agent_runtime_venv }}/bin/python -B -m hermes_cli.main gateway run
+{% else %}
+ExecStart={{ hermes_agent_binary_path }} gateway run
+{% endif %}
 Restart=on-failure
 RestartSec=10
 {% include 'hermes-service-hardening.j2' %}

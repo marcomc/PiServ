@@ -35,79 +35,18 @@
           regex_findall('(?m)^[ \t]*([A-Za-z0-9_-]+)[ \t]{2,}.*$'))
          if 'MCP servers:' in hermes_agent_tool_catalog_output.stdout else [] }}
 
-- name: Identify the only supported hidden disabled toolset
-  ansible.builtin.set_fact:
-    hermes_agent_hidden_toolsets: >-
-      {{ ['a2a'] if 'a2a' in hermes_agent_disabled_toolsets and
-         'a2a' not in (hermes_agent_tool_catalog_rows | map(attribute=1) | list)
-         else [] }}
-
-- name: Prove hidden a2a is denied by the installed Hermes resolver
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/systemd-run
-      - --quiet
-      - --wait
-      - --pipe
-      - --service-type=exec
-      - "--uid={{ hermes_agent_user }}"
-      - "--gid={{ hermes_agent_group }}"
-      - --property=ProtectSystem=strict
-      - "--property=ReadWritePaths={{ hermes_agent_home }}"
-      - "--setenv=HERMES_MANAGED_DIR={{ hermes_agent_managed_dir }}"
-      - "--working-directory={{ hermes_agent_install_dir }}"
-      - "--setenv=HOME={{ hermes_agent_home }}"
-      - "--setenv=HERMES_HOME={{ hermes_agent_home }}"
-      - "--setenv=PATH=/usr/local/bin:/usr/bin:/bin"
-      - --
-      - "{{ hermes_agent_runtime_venv }}/bin/python"
-      - -B
-      - "{{ hermes_agent_install_dir }}/.hermes-probe-hidden-toolset.py"
-  become: true
-  register: hermes_agent_hidden_toolset_probe
-  changed_when: false
-  check_mode: false
-  when: "'a2a' in hermes_agent_hidden_toolsets"
-
-- name: Require the complete configured Hermes CLI tool catalog
+- name: Require a readable native Hermes tool catalog
   ansible.builtin.assert:
     that:
+      - hermes_agent_tool_catalog_rows | length > 0
+      - >-
+        hermes_agent_plugin_tool_catalog_rows | map(attribute=1) | list |
+        intersect(hermes_agent_catalog_mcp_names) | length == 0
       - >-
         hermes_agent_tool_catalog_rows | map(attribute=1) | list | length ==
         hermes_agent_tool_catalog_rows | map(attribute=1) | unique | list | length
       - >-
-        hermes_agent_tool_catalog_rows |
-        selectattr(0, 'equalto', 'enabled') | map(attribute=1) | list |
-        difference(hermes_agent_enabled_toolsets) | length == 0
-      - >-
-        hermes_agent_disabled_toolsets | difference(hermes_agent_hidden_toolsets) |
-        difference(hermes_agent_tool_catalog_rows |
-        selectattr(0, 'equalto', 'disabled') | map(attribute=1) | list) | length == 0
-      - >-
-        hermes_agent_tool_catalog_rows | map(attribute=1) | list | sort ==
-        (hermes_agent_enabled_toolsets + hermes_agent_disabled_toolsets) |
-        unique | difference(hermes_agent_hidden_toolsets) | sort
-      - >-
-        hermes_agent_plugin_tool_catalog_rows | map(attribute=1) | list | length ==
-        hermes_agent_plugin_tool_catalog_rows | map(attribute=1) | unique | list | length
-      - >-
-        hermes_agent_plugin_tool_catalog_rows | map(attribute=1) | list |
-        intersect(hermes_agent_enabled_toolsets + hermes_agent_catalog_mcp_names) | length == 0
-      - >-
-        hermes_agent_plugin_tool_catalog_rows |
-        selectattr(0, 'equalto', 'enabled') | map(attribute=1) | list |
-        intersect(hermes_agent_disabled_toolsets) | length == 0
-      - >-
-        hermes_agent_plugin_tool_catalog.split('\n') | map('trim') | reject('equalto', '') | list | length ==
-        hermes_agent_plugin_tool_catalog_rows | length
-      - >-
-        not hermes_agent_hidden_toolsets or
-        (hermes_agent_hidden_toolset_probe.stdout | from_json).a2a_disabled | bool
-      - >-
-        hermes_agent_builtin_tool_catalog.split('\n') |
-        map('trim') | reject('equalto', '') |
+        hermes_agent_builtin_tool_catalog.split('\n') | map('trim') | reject('equalto', '') |
         reject('match', '^(Built-in|Plugin) toolsets \(cli\):$') | list | length ==
         hermes_agent_tool_catalog_rows | length
-    fail_msg: >-
-      The complete visible Hermes CLI catalog must respect the configured policy.
-      A hidden a2a must also be denied by the installed runtime resolver.
+    fail_msg: The native Hermes CLI tool catalog could not be parsed.

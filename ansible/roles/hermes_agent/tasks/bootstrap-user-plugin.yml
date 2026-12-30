@@ -1,0 +1,121 @@
+---
+- name: Seed a native Hermes catalog plugin without enforcing the user's preferences
+  become: true
+  become_user: "{{ hermes_agent_user }}"
+  environment:
+    HOME: "{{ hermes_agent_home }}"
+    HERMES_HOME: "{{ hermes_agent_home }}"
+    HERMES_MANAGED_DIR: "{{ hermes_agent_managed_dir }}"
+  vars:
+    plugin_dir: "{{ hermes_agent_home }}/plugins/{{ hermes_agent_bootstrap_plugin }}"
+    receipt: "{{ hermes_agent_home }}/.hermes-plugin-bootstrap-{{ hermes_agent_bootstrap_plugin }}.done"
+    pending: "Bootstrap in progress.\n"
+    completed: "Bootstrap completed. User removal is preserved.\n"
+    needs_install: >-
+      {{ not hermes_agent_bootstrap_path.stat.exists and
+         (not hermes_agent_bootstrap_receipt.stat.exists or
+          hermes_agent_bootstrap_receipt.stat.checksum == pending | hash('sha256') or
+          hermes_agent_reseed_bootstrap_plugins | bool) }}
+  block:
+    - name: Inspect the user plugin installation
+      ansible.builtin.stat:
+        path: "{{ plugin_dir }}"
+        follow: false
+        get_checksum: false
+      register: hermes_agent_bootstrap_path
+
+    - name: Inspect the user plugin bootstrap receipt
+      ansible.builtin.stat:
+        path: "{{ receipt }}"
+        follow: false
+        checksum_algorithm: sha256
+      register: hermes_agent_bootstrap_receipt
+
+    - name: Authenticate the user plugin directory and receipt
+      ansible.builtin.assert:
+        that:
+          - >-
+            not hermes_agent_bootstrap_path.stat.exists or
+            (hermes_agent_bootstrap_path.stat.isdir and hermes_agent_bootstrap_path.stat.pw_name == hermes_agent_user)
+          - >-
+            not hermes_agent_bootstrap_receipt.stat.exists or
+            (hermes_agent_bootstrap_receipt.stat.isreg and hermes_agent_bootstrap_receipt.stat.nlink == 1 and
+             hermes_agent_bootstrap_receipt.stat.pw_name == hermes_agent_user and
+             hermes_agent_bootstrap_receipt.stat.mode == '0600' and
+             hermes_agent_bootstrap_receipt.stat.checksum in [pending | hash('sha256'), completed | hash('sha256')])
+
+    - name: Seed a missing plugin or adopt an existing installation once
+      when: >-
+        needs_install or not hermes_agent_bootstrap_receipt.stat.exists or
+        hermes_agent_bootstrap_receipt.stat.checksum == pending | hash('sha256')
+      block:
+        - name: Preview the pending user plugin bootstrap
+          ansible.builtin.debug:
+            msg: "Plugin {{ hermes_agent_bootstrap_plugin }} will be {{ needs_install | ternary('installed', 'adopted') }}."
+          changed_when: true
+          when: ansible_check_mode
+
+        - name: Apply native plugin bootstrap
+          when: not ansible_check_mode
+          block:
+            - name: Bootstrap a plugin missing from the service home
+              when: needs_install
+              block:
+                - name: Distinguish an interrupted installation from deliberate removal
+                  ansible.builtin.copy:
+                    content: "{{ pending }}"
+                    dest: "{{ receipt }}"
+                    mode: "0600"
+
+                - name: Install the selected user plugin with its native dependencies
+                  ansible.builtin.command:
+                    argv:
+                      - "{{ hermes_agent_binary_path }}"
+                      - plugins
+                      - install
+                      - "{{ hermes_agent_bootstrap_plugin }}"
+                      - --enable
+                      - --yes-deps
+                    chdir: "{{ hermes_agent_install_dir }}"
+                  changed_when: true
+                  no_log: true
+                  notify:
+                    - Restart Hermes Agent dashboard
+                    - Reload active Gateway after Agent configuration changes
+
+            - name: Read the native plugin registration
+              ansible.builtin.command:
+                argv: ["{{ hermes_agent_binary_path }}", plugins, list, --json]
+                chdir: "{{ hermes_agent_install_dir }}"
+              register: hermes_agent_bootstrap_inventory
+              changed_when: false
+              no_log: true
+
+            - name: Confirm the user installation on disk
+              ansible.builtin.stat:
+                path: "{{ plugin_dir }}"
+                follow: false
+                get_checksum: false
+              register: hermes_agent_bootstrap_installed
+
+            - name: Require an enabled new plugin or preserve an existing user selection
+              vars:
+                matches: >-
+                  {{ hermes_agent_bootstrap_inventory.stdout | from_json |
+                     selectattr('name', 'equalto', hermes_agent_bootstrap_plugin) | list }}
+              ansible.builtin.assert:
+                that:
+                  - hermes_agent_bootstrap_installed.stat.exists
+                  - hermes_agent_bootstrap_installed.stat.isdir and hermes_agent_bootstrap_installed.stat.pw_name == hermes_agent_user
+                  - matches | length == 1
+                  - matches[0].status in ['enabled', 'disabled']
+                  - >-
+                    (hermes_agent_bootstrap_path.stat.exists and not hermes_agent_bootstrap_receipt.stat.exists)
+                    or matches[0].status == 'enabled'
+                fail_msg: Native plugin registration is incomplete. Check the plugin with the Hermes CLI.
+
+            - name: Preserve future manual changes to this plugin
+              ansible.builtin.copy:
+                content: "{{ completed }}"
+                dest: "{{ receipt }}"
+                mode: "0600"

@@ -6,27 +6,18 @@
     - name: Load role defaults
       ansible.builtin.include_vars: "{{ playbook_dir }}/../defaults/main.yml"
 
-    - name: Require conservative generic toolset defaults
+    - name: Require opt in plugin defaults and native CLI selection
       ansible.builtin.assert:
         that:
-          - hermes_agent_enabled_toolsets == ['memory', 'skills']
-          - "'cronjob' in hermes_agent_disabled_toolsets"
+          - hermes_agent_bootstrap_plugins | length == 0
+          - not hermes_agent_reseed_bootstrap_plugins
+          - >-
+            hermes_agent_enabled_toolsets ==
+            ['hermes-cli', 'browser', 'code_execution', 'delegation', 'session_search', 'web', 'cronjob']
+          - hermes_agent_disabled_toolsets | length == 0
 
-    - name: Opt into scheduled jobs for a consuming deployment
+    - name: Render required dashboard authentication
       ansible.builtin.set_fact:
-        hermes_agent_enabled_toolsets: [memory, skills, cronjob]
-
-    - name: Require the explicit scheduled-job opt-in
-      ansible.builtin.assert:
-        that:
-          - "'cronjob' in hermes_agent_enabled_toolsets"
-          - "'cronjob' not in hermes_agent_disabled_toolsets"
-
-    - name: Configure synthetic integration values
-      ansible.builtin.set_fact:
-        hermes_agent_effective_version: "1.1.1"
-        hermes_agent_manage_home_assistant_mcp: true
-        hermes_agent_home_assistant_mcp_url: https://example.invalid/mcp
         hermes_agent_dashboard_manage_basic_auth: true
         hermes_agent_dashboard_basic_auth:
           username: fixture
@@ -34,23 +25,21 @@
           secret: fixture-secret
           session_ttl_seconds: 3600
 
-    - name: Render a policy with both existing integrations enabled
+    - name: Inspect the managed policy with authentication
       ansible.builtin.set_fact:
-        hermes_agent_test_rendered_policy: >-
-          {{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/config.yaml.j2') | from_yaml }}
+        hermes_agent_fixture_policy: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/config.yaml.j2') | from_yaml }}"
 
-    - name: Require managed security leaves and writable integration settings
+    - name: Require only dashboard authentication to be managed
       ansible.builtin.assert:
         that:
-          - hermes_agent_test_rendered_policy.platform_toolsets is not defined
-          - hermes_agent_test_rendered_policy.telemetry is not defined
-          - hermes_agent_test_rendered_policy.mcp_servers is not defined
-          - hermes_agent_test_rendered_policy.model is not defined
-          - hermes_agent_test_rendered_policy.fallback_providers is not defined
-          - hermes_agent_test_rendered_policy.plugins is not defined
-          - hermes_agent_test_rendered_policy.memory.memory_enabled is not defined
-          - hermes_agent_test_rendered_policy.memory.user_profile_enabled is not defined
-          - hermes_agent_test_rendered_policy.memory.write_approval
-          - hermes_agent_test_rendered_policy.dashboard.basic_auth.password_hash == 'fixture-hash'
-          - "'browser' in hermes_agent_test_rendered_policy.agent.disabled_toolsets"
-          - "'code_execution' in hermes_agent_test_rendered_policy.agent.disabled_toolsets"
+          - hermes_agent_fixture_policy.keys() | list == ['dashboard']
+          - hermes_agent_fixture_policy.dashboard.basic_auth.password_hash == 'fixture-hash'
+
+    - name: Disable dashboard authentication
+      ansible.builtin.set_fact:
+        hermes_agent_dashboard_manage_basic_auth: false
+
+    - name: Require an empty optional overlay
+      ansible.builtin.assert:
+        that:
+          - "(lookup('ansible.builtin.template', playbook_dir ~ '/../templates/config.yaml.j2') | from_yaml) == {}"

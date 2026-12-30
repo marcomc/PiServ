@@ -11,3 +11,21 @@
   register: hermes_agent_writable_state
   check_mode: false
   changed_when: hermes_agent_writable_state.stdout | trim == 'changed'
+
+# PM and plugin downloads otherwise create these with the controller's umask.
+# The path check above also covers existing ancestors. Only the service writes.
+- name: Create private backup and download paths before the first native install
+  when:
+    - hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
+    - not ansible_check_mode or not hermes_agent_writable_state.changed
+  become: true
+  become_user: "{{ hermes_agent_user }}"
+  ansible.builtin.file:
+    path: "{{ hermes_agent_home }}/{{ item }}"
+    state: directory
+    follow: false
+    mode: "0700"
+  loop:
+    - backups/config
+    - cache/partials/.locks
+  register: hermes_agent_private_package_paths

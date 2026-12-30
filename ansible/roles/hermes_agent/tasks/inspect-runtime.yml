@@ -10,8 +10,8 @@
 - name: Locate the installed Hermes dependency environment
   ansible.builtin.script:
     cmd: >-
-      resolve-runtime-python.py {{ hermes_agent_install_dir | quote }}
-      {{ hermes_agent_home | quote }}
+      ../files/resolve-runtime-python.py {{ hermes_agent_install_dir | quote }}
+      {{ hermes_agent_core_home | quote }} --core
     executable: /usr/bin/python3
   register: hermes_agent_runtime_environment
   changed_when: false

@@ -4,6 +4,13 @@ All notable changes to this role are documented here.
 
 ## [Unreleased]
 
+- Bootstrap optional native catalog plugins as the service user and preserve
+  manual changes, including removals and disabled plugins.
+- Separate privileged core installation from user package management. Start
+  consumers with the selected service dependencies and validate live leases.
+- Save native package selection and locked workspace inputs for verified
+  recovery while excluding regenerated environments.
+
 - Use Hermes-managed uvx for user-owned MCP packages and exclude
   standard uv caches from backups.
 

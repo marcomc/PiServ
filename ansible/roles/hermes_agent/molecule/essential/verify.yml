@@ -64,7 +64,7 @@
       loop:
         - /usr/local/lib/hermes-agent-runtime/tui/dist/entry.js
         - /usr/local/lib/hermes-agent-runtime/tui/.hermes-revision
-        - /var/lib/hermes-agent/node/bin/npm
+        - /var/lib/hermes-agent-core/node/bin/npm
         - /var/lib/hermes-agent/plugins/inference-provenance/plugin.yaml
         - /var/lib/hermes-agent/plugins/inference-provenance/__init__.py
         - /usr/local/libexec/hermes-agent-installer.inference-provenance.yml
@@ -187,7 +187,7 @@
     - name: Verify PM runtime ownership and convergence
       ansible.builtin.include_tasks: tasks/pm-ownership.yml
 
-    - name: Verify visible and hidden tool catalog policy
+    - name: Verify extensible tool catalog validation
       ansible.builtin.include_tasks: tasks/tool-catalog.yml
 
     # Pass simulated host facts as include parameters so earlier registered results cannot override them.

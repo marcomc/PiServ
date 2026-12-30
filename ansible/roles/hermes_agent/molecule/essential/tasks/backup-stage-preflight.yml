@@ -179,13 +179,16 @@
         hermes_agent_backup_writer_external: >-
           {{ lookup('ansible.builtin.template',
              lookup('env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/templates/hermes-agent-backup.service.j2',
-             template_vars={'hermes_agent_backup_external_artifact_files': ['/etc/example/artifact']}) }}
+             template_vars={'hermes_agent_backup_external_artifact_files': ['/etc/example/artifact'],
+                            'hermes_agent_user_selection': {'stdout': '/opt/fixture-user/selected/venv'}}) }}
       vars:
         hermes_agent_user: hermes-agent
         hermes_agent_group: hermes-agent
         hermes_agent_home: /var/lib/hermes-backup-stage-fixture
         hermes_agent_codex_home: /var/lib/hermes-backup-stage-fixture/codex
         hermes_agent_install_dir: /opt/hermes-backup-stage-fixture
+        hermes_agent_user_selection: {}
+        hermes_agent_runtime_venv: /opt/hermes-backup-stage-fixture/venv
         hermes_agent_backup_dir: /var/backups/hermes-backup-stage-fixture
         hermes_agent_backup_service_name: hermes-backup-fixture.service
         hermes_agent_backup_stage_service_name: hermes-backup-stage-fixture.service
@@ -199,6 +202,8 @@
           - "'NoNewPrivileges=true' in hermes_agent_backup_writer_external.splitlines()"
           - "'--external-artifact /etc/example/artifact' in hermes_agent_backup_writer_external"
           - "'--external-artifact' not in hermes_agent_backup_writer_empty"
+          - "'--pm-checkout' not in hermes_agent_backup_writer_empty"
+          - "'--pm-checkout /opt/hermes-backup-stage-fixture' in hermes_agent_backup_writer_external"
 
     - name: Render the staging unit with a non-default installation root
       ansible.builtin.template:

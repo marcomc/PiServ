@@ -16,4 +16,4 @@
         that:
           - >-
             ansible_failed_task.name ==
-            'Require the complete configured Hermes CLI tool catalog'
+            'Require a readable native Hermes CLI tool catalog'

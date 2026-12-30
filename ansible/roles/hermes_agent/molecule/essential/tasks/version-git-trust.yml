@@ -127,8 +127,9 @@
     - name: Reject a checkout path interpreted as a Git trust wildcard
       block:
         - name: Validate a wildcard checkout path
-          ansible.builtin.include_tasks: >-
-            {{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/tasks/runtime-user.yml
+          ansible.builtin.include_role:
+            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+            tasks_from: runtime-user.yml
           vars:
             hermes_agent_runtime_user_phase: preflight
             hermes_agent_group: nobody
@@ -144,6 +145,7 @@
           ansible.builtin.assert:
             that:
               - ansible_failed_task.name == 'Assert Hermes Agent runtime identity names are unprivileged'
+              - ansible_failed_result.assertion == "not hermes_agent_install_dir.endswith('/*')"
 
     - name: Run the actual Hermes installation validation without inherited trust
       ansible.builtin.include_tasks: >-

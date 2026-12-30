@@ -219,6 +219,128 @@ class WritableStateTests(unittest.TestCase):
         self.expect("changed")
         self.expect("unchanged")
 
+    def test_plugin_metadata_and_large_tree_are_writable_by_runtime(self):
+        plugins = self.home / "plugins"
+        plugins.mkdir(mode=0o700)
+        metadata = plugins / ".install-metadata.json"
+        metadata.write_text('{"example": {"revision": "original"}}')
+        metadata.chmod(0o600)
+        plugin = plugins / "example"
+        plugin.mkdir()
+        executable = plugin / "run"
+        executable.write_text("fixture")
+        executable.chmod(0o755)
+        for index in range(1100):
+            (plugin / f"file-{index}").touch()
+        self.expect("changed", check=True)
+        self.assertEqual(metadata.stat().st_uid, 0)
+        self.expect("changed")
+        self.assertEqual(metadata.stat().st_uid, self.uid)
+        self.assertEqual(stat.S_IMODE(executable.stat().st_mode), 0o755)
+        result = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "from pathlib import Path; import sys; p=Path(sys.argv[1]); "
+             "assert 'original' in p.read_text(); p.write_text('{\"updated\": true}')",
+             str(metadata)],
+            user=self.uid, group=self.gid, extra_groups=[], capture_output=True,
+            text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.expect("unchanged")
+
+    def test_linked_plugin_metadata_rejected_before_ownership_changes(self):
+        plugins = self.home / "plugins"
+        plugins.mkdir()
+        target = self.home / "private"
+        target.write_text("private")
+        os.link(target, plugins / ".install-metadata.json")
+        result = self.run_helper()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Linked plugin file", result.stderr)
+        self.assertEqual(plugins.stat().st_uid, 0)
+        self.assertEqual(target.stat().st_uid, 0)
+
+    def test_partial_cache_locks_are_repaired_without_touching_payloads(self):
+        partials = self.home / "cache/partials"
+        locks = partials / ".locks"
+        locks.mkdir(parents=True)
+        lock = locks / ("a" * 64)
+        lock.touch(mode=0o600)
+        payload = partials / "download.part"
+        payload.write_text("partial data")
+        payload.chmod(0o600)
+        self.expect("changed", check=True)
+        self.assertEqual(lock.stat().st_uid, 0)
+        with lock.open("rb") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertNotEqual(self.run_helper().returncode, 0)
+        self.assertEqual(partials.stat().st_uid, 0)
+        self.expect("changed")
+        for path in (self.home / "cache", partials, locks, lock):
+            self.assertEqual(path.stat().st_uid, self.uid)
+        self.assertEqual(payload.stat().st_uid, 0)
+        self.assertEqual(payload.read_text(), "partial data")
+        self.expect("unchanged")
+
+    def test_nonempty_partial_lock_rejected_before_changes(self):
+        locks = self.home / "cache/partials/.locks"
+        locks.mkdir(parents=True)
+        (locks / ("b" * 64)).write_text("unexpected")
+        self.assertNotEqual(self.run_helper().returncode, 0)
+        self.assertEqual(locks.stat().st_uid, 0)
+
+    def test_uv_cache_is_untouched_including_hardlinked_payload(self):
+        uv = self.home / "cache/uv"
+        (uv / "archive-v0").mkdir(parents=True)
+        marker = uv / ".seeded"
+        marker.write_text("a" * 64)
+        marker.chmod(0o600)
+        (uv / ".lock").touch()
+        payload = uv / "archive-v0/package"
+        payload.write_text("package")
+        os.link(payload, self.home / "linked-package")
+        before = payload.stat()
+        self.expect("changed")
+        self.assertEqual(marker.stat().st_uid, 0)
+        self.assertEqual(uv.stat().st_uid, 0)
+        self.assertEqual(payload.stat().st_uid, before.st_uid)
+        self.assertEqual(payload.stat().st_nlink, 2)
+        self.assertEqual(payload.read_text(), "package")
+        self.expect("unchanged")
+
+    def test_scratch_user_output_and_plugin_selection_are_writable(self):
+        scratch = self.home / "cache/scratch"
+        scratch.mkdir(parents=True, mode=0o700)
+        output = scratch / "output"
+        output.write_text("user output")
+        output.chmod(0o600)
+        selection = scratch.parent / "plugin-selection.json"
+        selection.write_text("{}")
+        selection.chmod(0o600)
+        self.expect("changed")
+        result = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "from pathlib import Path; import sys; "
+             "a,b=map(Path,sys.argv[1:]); assert a.read_text()=='user output'; "
+             "a.write_text('updated'); b.write_text('{\\\"enabled\\\":true}')",
+             str(output), str(selection)],
+            user=self.uid, group=self.gid, extra_groups=[], capture_output=True,
+            text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.expect("unchanged")
+
+    def test_selected_cache_paths_reject_symlinks_before_repair(self):
+        cache = self.home / "cache"
+        cache.mkdir()
+        target = self.home / "private"
+        target.write_text("private")
+        (cache / "plugin-selection.json").symlink_to(target)
+        result = self.run_helper()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(cache.stat().st_uid, 0)
+        self.assertEqual(target.stat().st_uid, 0)
+
     def test_symlink_rejected_before_any_mutation(self):
         self.fixture()
         self.locks[-1].unlink()

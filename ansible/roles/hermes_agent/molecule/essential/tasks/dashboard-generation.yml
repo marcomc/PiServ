@@ -47,6 +47,7 @@
   vars:
     hermes_agent_policy_unit: hermes-agent-dashboard.service
     hermes_agent_policy_handler: Restart Hermes Agent dashboard
+    hermes_agent_runtime_venv: /usr/local/lib/hermes-agent/venv
     hermes_agent_runtime_generation: >-
       {{ ('/usr/local/lib/hermes-agent/venv:' ~ (hermes_agent_test_runtime.content | b64decode)) | hash('sha256') }}
 

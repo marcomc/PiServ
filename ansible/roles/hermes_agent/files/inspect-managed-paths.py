@@ -40,9 +40,11 @@ def inode(path):
     return info.st_dev, info.st_ino
 
 
-def inspect(link, marker, target, roots, staging, outputs):
+def inspect(link, marker, target, roots, staging, outputs, core=None):
     parent = os.path.dirname(link)
     paths = list(dict.fromkeys([parent, *roots, staging, *outputs]))
+    if core:
+        paths.append(core)
     canonical = canonical_paths(paths)
     # Compare the link location, not the executable it currently points to.
     locations = [
@@ -50,6 +52,10 @@ def inspect(link, marker, target, roots, staging, outputs):
         for path in (link, marker)
     ]
     checks = {
+        "separate_core": not core or not any(
+            overlaps(canonical[core], other) for other in
+            [*locations, *(canonical[path] for path in [*roots, staging, *outputs])]
+        ),
         "link_outside_roots": not any(
             overlaps(location, canonical[root])
             for location in locations
@@ -69,6 +75,8 @@ def inspect(link, marker, target, roots, staging, outputs):
 
     # Keep duplicate declarations in the comparisons, but inspect each leaf once.
     identities = {path: inode(path) for path in paths}
+    if core and identities[core] is not None:
+        checks["separate_core"] = all(identities[core] != identities[path] for path in paths if path != core)
     output_ids = [identities[path] for path in outputs if identities[path] is not None]
     checks["distinct_staging_inode"] = identities[staging] is None or all(
         identities[staging] != identities[path] for path in [*roots, *outputs]

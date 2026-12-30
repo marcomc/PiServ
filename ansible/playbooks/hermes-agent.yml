@@ -4,6 +4,10 @@
   gather_facts: true
   become: true
   vars:
+    hermes_agent_bootstrap_plugins: >-
+      {{ (lookup('ansible.builtin.env', 'HERMES_BOOTSTRAP_PLUGINS') | from_json)
+         if lookup('ansible.builtin.env', 'HERMES_BOOTSTRAP_PLUGINS') | length > 0
+         else piserv_hermes_agent_bootstrap_plugins | default([]) }}
     hermes_agent_install_dir: /usr/local/lib/hermes-agent
     hermes_agent_home_assistant_mcp_token_env_file: >-
       {{ piserv_hermes_agent_home_assistant_mcp_token_env_file |
@@ -130,8 +134,7 @@
         - piserv_homeassistant_cli_manage | default(true) | bool
         - hermes_agent_service_uses_ha | default(false) | bool
         - hermes_agent_runtime_user_available | default(false) | bool
-        - "'terminal' in (hermes_agent_effective_policy.platform_toolsets.cli | default([]))"
-        - "'terminal' not in (hermes_agent_effective_policy.agent.disabled_toolsets | default([]))"
+        - "'terminal' in (hermes_agent_resolved_cli_tools.stdout | from_json).tools"
 
     - name: Check delegation prerequisites before either endpoint changes
       when: piserv_hermes_delegation_mcp_ssh_manage | bool

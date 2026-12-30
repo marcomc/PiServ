@@ -104,11 +104,15 @@ piserv_hermes_mcp_ssh_source_authorized_keys_path: >-
 # A separate restricted principal exposes a bounded agent turn. The existing
 # messaging bridge remains permanently bound to `hermes mcp-serve`.
 piserv_hermes_agent_home_assistant_mcp_name: home-assistant-assist
+piserv_hermes_agent_bootstrap_plugins:
+  - homeassistant
 piserv_hermes_agent_enabled_toolsets:
-  - file
-  - memory
-  - skills
-  - terminal
+  - hermes-cli
+  - browser
+  - code_execution
+  - delegation
+  - session_search
+  - web
   - cronjob
 piserv_hermes_delegation_mcp_ssh_manage: true
 piserv_hermes_delegation_mcp_ssh_user: codex-hermes-delegate

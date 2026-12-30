@@ -203,6 +203,21 @@
   ansible.builtin.include_tasks: configure-managed-overlay.yml
   when: hermes_agent_runtime_user_available
 
+- name: Initialize the service-owned dependency environment
+  ansible.builtin.include_tasks: bootstrap-user-runtime.yml
+  when:
+    - hermes_agent_runtime_user_available
+    - hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
+
+- name: Bootstrap selected user-owned Hermes plugins
+  ansible.builtin.include_tasks: bootstrap-user-plugin.yml
+  loop: "{{ hermes_agent_bootstrap_plugins }}"
+  loop_control:
+    loop_var: hermes_agent_bootstrap_plugin
+  when:
+    - hermes_agent_runtime_user_available
+    - not ansible_check_mode or hermes_agent_checkout.stat.exists
+
 - name: Ensure the Agent can resume last-good configuration backups
   ansible.builtin.include_tasks: seed-runtime-backup.yml
   when:

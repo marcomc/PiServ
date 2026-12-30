@@ -21,17 +21,18 @@ class MigrationCheckModeTest(unittest.TestCase):
             "Preserve writable configuration and existing MCP connectors before publication",
         )
         selected = [next(task for task in tasks if task["name"] == name) for name in names]
-        self.assertEqual(selected[0]["ansible.builtin.command"]["argv"][0], "/usr/bin/python3")
+        self.assertEqual(selected[0]["ansible.builtin.stat"]["path"],
+                         "/usr/lib/python3/dist-packages/yaml/__init__.py")
 
         for available in (False, True):
             with self.subTest(pyyaml_available=available), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 marker = root / "preview-ran"
                 probe, report, preview = copy.deepcopy(selected)
-                probe["ansible.builtin.command"]["argv"][0] = sys.executable
-                if not available:
-                    # Disable site packages to reproduce an interpreter without PyYAML.
-                    probe["ansible.builtin.command"]["argv"].insert(1, "-S")
+                package = root / "yaml-init"
+                if available:
+                    package.touch()
+                probe["ansible.builtin.stat"]["path"] = str(package)
                 # Keep the production guard and check_mode setting. Replace only
                 # the privileged migration command with an observable fixture.
                 preview["ansible.builtin.command"] = {"argv": ["/usr/bin/touch", str(marker)]}
@@ -51,7 +52,7 @@ class MigrationCheckModeTest(unittest.TestCase):
                         {"name": "Require the expected preview behavior", "ansible.builtin.assert": {
                             "that": [
                                 f"fixture_marker.stat.exists == {available}",
-                                f"(hermes_agent_system_pyyaml_probe.rc == 0) == {available}",
+                                f"hermes_agent_system_pyyaml_probe.stat.exists == {available}",
                                 f"(hermes_agent_overlay_migration is skipped) == {not available}",
                                 f"(hermes_agent_migration_preview_deferred is skipped) == {available}",
                             ],

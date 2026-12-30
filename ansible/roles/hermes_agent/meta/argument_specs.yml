@@ -81,6 +81,15 @@ argument_specs:
         type: str
         default: latest
         description: Resolve the official plugin repository HEAD or use a full commit.
+      hermes_agent_bootstrap_plugins:
+        type: list
+        elements: str
+        default: []
+        description: Native catalog plugins to install once as the runtime user.
+      hermes_agent_reseed_bootstrap_plugins:
+        type: bool
+        default: false
+        description: Reinstall missing bootstrap plugins without changing existing selections.
       hermes_agent_manage_mcp_http_bridge:
         type: bool
         default: true
@@ -213,11 +222,11 @@ argument_specs:
       hermes_agent_enabled_toolsets:
         type: list
         elements: str
-        description: Explicit Hermes CLI toolset allowlist.
+        description: Initial Hermes CLI toolset selection for the user configuration.
       hermes_agent_disabled_toolsets:
         type: list
         elements: str
-        description: Hermes toolsets explicitly disabled by policy.
+        description: Initial disabled Hermes toolsets for the user configuration.
       hermes_agent_dashboard_host:
         type: str
         default: 127.0.0.1

@@ -49,7 +49,7 @@ class ManagedPathTests(unittest.TestCase):
         self.root = base / "versions"
         self.extra = base / "other"
 
-    def check_paths(self, *extra):
+    def check_paths(self, *extra, core=None):
         return paths.inspect(
             str(self.link),
             str(self.marker),
@@ -57,6 +57,7 @@ class ManagedPathTests(unittest.TestCase):
             [str(self.root)],
             str(self.staging),
             [str(p) for p in (self.link, self.marker, self.target, *extra)],
+            core=core,
         )
 
     def test_missing_outputs_and_only_the_declared_symlink_pair(self):
@@ -94,6 +95,14 @@ class ManagedPathTests(unittest.TestCase):
         self.assertFalse(self.check_paths()["staging_outside_roots"])
         self.root = self.link
         self.assertFalse(self.check_paths()["link_outside_roots"])
+
+    def test_core_must_be_separate_even_with_uncreated_children(self):
+        self.assertTrue(all(self.check_paths(core=str(self.extra)).values()))
+        for path in (self.root, self.root.parent, self.target.parent, self.staging, self.link.parent):
+            self.assertFalse(self.check_paths(core=str(path))["separate_core"])
+        self.assertFalse(self.check_paths(self.extra / "child", core=str(self.extra))["separate_core"])
+        self.extra.symlink_to(self.root)
+        self.assertFalse(self.check_paths(core=str(self.extra))["separate_core"])
 
     def test_newlines_do_not_shift_realpath_results(self):
         name = os.fspath(self.extra) + "\n"
