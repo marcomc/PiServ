@@ -145,7 +145,7 @@
                         recursive=true) | to_yaml) | b64encode }}
         hermes_agent_effective_policy: >-
           {{ piserv_hermes_delegation_mcp_base_config |
-             combine({'model': {'provider': 'test-provider'},
+             combine({'model': {'default': 'user-selected-model', 'provider': 'test-provider'},
                       'agent': {'reasoning_effort': 'high',
                                 'reasoning_overrides': {'fixture-model': 'medium'},
                                 'private_setting': 'must-not-enter-delegation-config'}},
@@ -179,6 +179,8 @@
     - name: Require only effective reasoning settings in the rendered agent policy
       ansible.builtin.assert:
         that:
+          - hermes_delegation_reasoning_config.model.default == 'gpt-6-luna'
+          - hermes_delegation_reasoning_config.model.provider == 'openai-api'
           - hermes_delegation_reasoning_config.agent.reasoning_effort == 'high'
           - >-
             hermes_delegation_reasoning_config.agent.reasoning_overrides ==

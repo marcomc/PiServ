@@ -137,8 +137,8 @@
                {'disabled_toolsets': hermes_agent_effective_policy.agent.disabled_toolsets | default([])}
              ),
            'model': {
-             'default': hermes_agent_effective_policy.model.default | default(''),
-             'provider': hermes_agent_effective_policy.model.provider | default('')},
+             'default': 'gpt-6-luna',
+             'provider': 'openai-api'},
            'mcp_servers': hermes_agent_effective_policy.mcp_servers | default({})
          }) }}
   vars:
