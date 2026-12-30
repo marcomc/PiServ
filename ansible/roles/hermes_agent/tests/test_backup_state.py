@@ -190,6 +190,25 @@ class BackupStateTests(unittest.TestCase):
             if content != b"disposable":
                 self.assertEqual((destination / path).read_bytes(), content)
 
+    def test_pm_download_locks_are_excluded_but_other_cache_is_preserved(self):
+        """Transient PM locks may be root-owned and are recreated by Hermes."""
+        locks = self.home / "cache/partials/.locks"
+        locks.mkdir(parents=True)
+        (locks / ("a" * 64)).write_bytes(b"")
+        other = self.home / "cache/partials/download.part"
+        other.write_bytes(b"recoverable partial")
+        user_lock = self.home / "cache/other/.locks/user-data"
+        user_lock.parent.mkdir(parents=True)
+        user_lock.write_bytes(b"keep")
+        name, _ = BACKUP.backup(self.home, self.output, 30)
+        destination = self.root / "restore"
+        destination.mkdir(mode=0o700)
+        BACKUP.restore(self.output / name, destination)
+        self.assertFalse((destination / "cache/partials/.locks").exists())
+        self.assertEqual((destination / "cache/partials/download.part").read_bytes(),
+                         b"recoverable partial")
+        self.assertEqual((destination / "cache/other/.locks/user-data").read_bytes(), b"keep")
+
     def test_external_plugin_symlink_fails_without_publication(self):
         """An external user resource requires an explicit recovery plan."""
         plugin = self.home / "plugins/custom"

@@ -810,6 +810,9 @@ publication. Failed runs remove their partial archive and leave prior archives
 and retention untouched. SQLite databases are copied through the online backup
 API in one read transaction per database and checked for integrity. This keeps
 a consistent view of committed WAL data across batches on a read-only mount.
+Hermes downloader coordination locks under `cache/partials/.locks` are excluded
+and recreated by Hermes. Other downloader cache files remain in the archive.
+
 Hermes runtime installations under `installs`, backup snapshots, the standard `.cache/uv`
 directory and direct named-profile `.cache/uv` directories, database
 sidecars and Unix sockets are excluded. Other cache

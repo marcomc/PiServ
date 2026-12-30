@@ -505,6 +505,8 @@ def write_entry(archive, parent, name, relative, entries, stage, private, home, 
     info = os.stat(name, dir_fd=parent, follow_symlinks=False)
     if uv_cache_directory(relative) and stat.S_ISDIR(info.st_mode):
         return  # uvx recreates this dedicated cache from the configured packages.
+    if relative == "cache/partials/.locks" and stat.S_ISDIR(info.st_mode):
+        return  # Hermes PM recreates its download coordination locks.
     if stat.S_ISSOCK(info.st_mode):
         return  # Live Unix sockets cannot be restored.
     if stat.S_ISDIR(info.st_mode):
