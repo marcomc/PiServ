@@ -203,11 +203,27 @@
   ansible.builtin.include_tasks: configure-managed-overlay.yml
   when: hermes_agent_runtime_user_available
 
+- name: Reset pending service dependency synchronization
+  ansible.builtin.set_fact:
+    hermes_agent_pm_bootstrap_pending: false
+
 - name: Initialize the service-owned dependency environment
   ansible.builtin.include_tasks: bootstrap-user-runtime.yml
   when:
     - hermes_agent_runtime_user_available
     - hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
+    - not ansible_check_mode or not (hermes_agent_pm_path_transition_pending | default(false) | bool)
+
+- name: Record pending runtime and dependency work for the preview
+  ansible.builtin.set_fact:
+    hermes_agent_runtime_preview_pending: >-
+      {{ ansible_check_mode and
+         (not (hermes_agent_runtime_user_available | bool) or
+          hermes_agent_install_required | bool or
+          (hermes_agent_python_extras | length > 0 and
+           hermes_agent_runtime_venv == (hermes_agent_install_dir ~ '/venv')) or
+          hermes_agent_pm_path_transition_pending | default(false) | bool or
+          hermes_agent_pm_bootstrap_pending | default(false) | bool) }}
 
 - name: Bootstrap selected user-owned Hermes plugins
   ansible.builtin.include_tasks: bootstrap-user-plugin.yml
@@ -220,12 +236,14 @@
 
 - name: Preview Python extras on an uninstalled host
   ansible.builtin.debug:
-    msg: Hermes Python extras will be synchronized after the service PM bootstrap.
+    msg: Hermes Python extras require a package-managed core and service PM bootstrap before synchronization.
   changed_when: true
   when:
     - ansible_check_mode
     - hermes_agent_python_extras | length > 0
-    - not (hermes_agent_checkout.stat.exists | default(false))
+    - >-
+      not (hermes_agent_checkout.stat.exists | default(false)) or
+      hermes_agent_runtime_venv == (hermes_agent_install_dir ~ '/venv')
 
 - name: Require the service-owned PM for requested Python extras
   ansible.builtin.assert:
@@ -234,13 +252,17 @@
   when:
     - hermes_agent_python_extras | length > 0
     - hermes_agent_runtime_user_available
-    - not ansible_check_mode or hermes_agent_checkout.stat.exists
+    - not ansible_check_mode
 
 - name: Reconcile selected Hermes Python extras
   ansible.builtin.include_tasks: bootstrap-python-extras.yml
   when:
     - hermes_agent_runtime_user_available
     - not ansible_check_mode or hermes_agent_checkout.stat.exists
+    - >-
+      not ansible_check_mode or
+      hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
+    - not ansible_check_mode or not (hermes_agent_pm_path_transition_pending | default(false) | bool)
 
 - name: Ensure the Agent can resume last-good configuration backups
   ansible.builtin.include_tasks: seed-runtime-backup.yml
@@ -322,6 +344,7 @@
       hermes_agent_openai_api_key | length > 0
     - not ansible_check_mode or hermes_agent_openai_api_key | length == 0
     - not ansible_check_mode or hermes_agent_checkout.stat.exists
+    - not ansible_check_mode or not (hermes_agent_runtime_preview_pending | default(false) | bool)
 
 - name: Configure Hermes dashboard terminal UI runtime
   ansible.builtin.include_tasks: configure-dashboard-tui.yml
@@ -454,11 +477,22 @@
     hermes_agent_managed_unit_state_parent: >-
       {{ hermes_agent_dashboard_service_state_targets.results[1] }}
 
+- name: Report deferred service validation while runtime installation is pending
+  ansible.builtin.debug:
+    msg: >-
+      The pending Hermes runtime and service package transition cannot be
+      validated until apply; service policy and runtime probes are deferred.
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - hermes_agent_runtime_preview_pending | bool
+
 - name: Inspect effective policy before configuring service access
   ansible.builtin.include_tasks: validate-service-policy.yml
   when: >-
     not ansible_check_mode or
-    (hermes_agent_overlay_paths.results[1].stat.exists | default(false))
+    ((hermes_agent_overlay_paths.results[1].stat.exists | default(false)) and
+     not (hermes_agent_runtime_preview_pending | bool))
 
 - name: Inspect the optional Gateway for effective configuration changes
   ansible.builtin.stat:

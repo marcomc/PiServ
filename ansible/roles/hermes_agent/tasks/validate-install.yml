@@ -22,6 +22,7 @@
   when:
     - hermes_agent_runtime_user_available
     - hermes_agent_checkout.stat.exists
+    - not ansible_check_mode or not (hermes_agent_runtime_preview_pending | default(false) | bool)
 
 - name: Assert Hermes Agent version
   ansible.builtin.assert:
@@ -34,7 +35,8 @@
     - hermes_agent_checkout.stat.exists
     - >-
       not ansible_check_mode or
-      (hermes_agent_installed_revision.stdout | default('')) == hermes_agent_effective_repo_version
+      (not (hermes_agent_runtime_preview_pending | default(false) | bool) and
+       (hermes_agent_installed_revision.stdout | default('')) == hermes_agent_effective_repo_version)
 
 - name: Inspect authoritative Hermes configuration before live probes
   ansible.builtin.stat:
@@ -91,3 +93,4 @@
   when:
     - hermes_agent_manage_dashboard
     - hermes_agent_dashboard_dist.stat.exists
+    - not ansible_check_mode or not (hermes_agent_runtime_preview_pending | default(false) | bool)

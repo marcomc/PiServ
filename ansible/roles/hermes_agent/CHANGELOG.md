@@ -12,6 +12,8 @@ All notable changes to this role are documented here.
   recovery while excluding regenerated environments.
 - Support project-selected Python extras in the service-owned Hermes PM
   environment without changing the configured speech provider.
+- Defer dependent probes during a pending runtime or service PM bootstrap and
+  validate service PM paths before replacing the runtime.
 
 - Use Hermes-managed uvx for user-owned MCP packages and exclude
   standard uv caches from backups.

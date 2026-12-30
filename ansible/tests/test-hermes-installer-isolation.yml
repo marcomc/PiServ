@@ -34,6 +34,11 @@
               - "('--property=InaccessiblePaths=' ~ hermes_agent_home) in hermes_agent_isolated_command_prefix"
               - "('--setenv=HERMES_HOME=' ~ hermes_agent_core_home) in hermes_agent_isolated_command_prefix"
               - "'--setenv=HOME=/root' in hermes_agent_isolated_command_prefix"
+              - "'--setenv=HERMES_INSTALL_STATE_DIR=' in hermes_agent_isolated_command_prefix"
+              - "'--setenv=HERMES_INSTALL_ROOT=' in hermes_agent_isolated_command_prefix"
+              - "'--setenv=HERMES_RUNTIME_DIR=' in hermes_agent_isolated_command_prefix"
+              - "'--setenv=PYTHONPATH=' in hermes_agent_isolated_command_prefix"
+              - "'--setenv=PYTHONHOME=' in hermes_agent_isolated_command_prefix"
               - "'--property=CapabilityBoundingSet=~CAP_SYS_ADMIN' in hermes_agent_isolated_command_prefix"
               - hermes_agent_isolated_command_prefix[-1] == '--'
 

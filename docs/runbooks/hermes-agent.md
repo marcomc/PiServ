@@ -164,7 +164,11 @@ transcription requires suitable credentials and may incur API charges.
 The PiServ playbook maintains this extra on subsequent runs, including after
 manual removal, and repairs the recorded environment if its import fails.
 Check mode reads recorded extras without starting PM; it cannot verify imports
-or dependency currency. To stop maintaining the extra, remove both its entry
+or dependency currency. If a legacy runtime or service store needs migration,
+check mode reports pending work and defers dependent service probes. Apply
+refuses incompatible service PM paths before replacing the runtime; preserve
+the existing package state and follow a separately verified transition before
+retrying. To stop maintaining the extra, remove both its entry
 and import probe from the project playbook;
 this does not uninstall an existing copy. Desktop audio routed to this Agent is
 processed on PiServ when Local Whisper is selected.
