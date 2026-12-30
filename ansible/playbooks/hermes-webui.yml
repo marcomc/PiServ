@@ -10,6 +10,73 @@
   vars:
     hermes_webui_state: "{{ piserv_hermes_webui_state }}"
     hermes_webui_service_started: true
+    piserv_hermes_webui_refresh_only: false
+  pre_tasks:
+    - name: Inspect the existing WebUI before an Agent-triggered refresh
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - hermes-webui.service
+          - --property=ActiveState,UnitFileState
+      register: piserv_hermes_webui_existing_state
+      changed_when: false
+      check_mode: false
+      when: piserv_hermes_webui_refresh_only | bool
+
+    - name: Reject a failed or transitioning WebUI during Agent reconciliation
+      ansible.builtin.assert:
+        that:
+          - >-
+            'ActiveState=active' in piserv_hermes_webui_existing_state.stdout_lines or
+            'ActiveState=inactive' in piserv_hermes_webui_existing_state.stdout_lines
+        fail_msg: Inspect and recover the WebUI service before refreshing its Agent runtime.
+      when:
+        - piserv_hermes_webui_refresh_only | bool
+        - piserv_hermes_webui_state == 'present'
+
+    - name: Skip absent or inactive WebUI during Agent reconciliation
+      ansible.builtin.meta: end_host
+      when:
+        - piserv_hermes_webui_refresh_only | bool
+        - >-
+          piserv_hermes_webui_state != 'present' or
+          'ActiveState=active' not in piserv_hermes_webui_existing_state.stdout_lines
+
+    - name: Require a preservable active WebUI enablement state
+      ansible.builtin.assert:
+        that:
+          - >-
+            'UnitFileState=enabled' in piserv_hermes_webui_existing_state.stdout_lines or
+            'UnitFileState=disabled' in piserv_hermes_webui_existing_state.stdout_lines
+        fail_msg: Reconcile this WebUI service explicitly before refreshing its Agent runtime.
+      when: piserv_hermes_webui_refresh_only | bool
+
+    - name: Inspect existing WebUI credentials before a refresh
+      ansible.builtin.stat:
+        path: "{{ piserv_hermes_webui_repo_root | default('/usr/local/lib/hermes-webui') }}/{{ item }}"
+        follow: false
+        get_checksum: false
+      loop:
+        - .env
+        - .hermes-webui-password
+      register: piserv_hermes_webui_refresh_credentials
+      when: piserv_hermes_webui_refresh_only | bool
+
+    - name: Require existing private WebUI credentials before a refresh
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.isreg | default(false)
+          - item.stat.nlink | default(0) == 1
+          - item.stat.uid | default(-1) == 0
+          - item.stat.gid | default(-1) == 0
+          - item.stat.mode | default('') == '0600'
+        fail_msg: Restore the existing WebUI credentials or perform explicit credential recovery.
+      loop: "{{ piserv_hermes_webui_refresh_credentials.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: piserv_hermes_webui_refresh_only | bool
   tasks:
     - name: Require the intended WebUI service settings
       ansible.builtin.assert:
@@ -91,7 +158,11 @@
         hermes_webui_runtime_group: "{{ piserv_hermes_webui_runtime_group }}"
         hermes_webui_repo_root: "{{ piserv_hermes_webui_repo_root | default('/usr/local/lib/hermes-webui') }}"
         hermes_webui_password: "{{ piserv_hermes_webui_password | default('') }}"
-        hermes_webui_password_regenerate: "{{ piserv_hermes_webui_password_regenerate | bool }}"
+        hermes_webui_password_regenerate: >-
+          {{ false if piserv_hermes_webui_refresh_only | bool else piserv_hermes_webui_password_regenerate | bool }}
+        hermes_webui_service_enabled: >-
+          {{ ('UnitFileState=enabled' in piserv_hermes_webui_existing_state.stdout_lines)
+             if piserv_hermes_webui_refresh_only | bool else true }}
         hermes_webui_hermes_agent_dir: "{{ piserv_hermes_webui_hermes_agent_dir }}"
         hermes_webui_hermes_home: "{{ piserv_hermes_webui_hermes_home }}"
         hermes_webui_launcher_python: >-

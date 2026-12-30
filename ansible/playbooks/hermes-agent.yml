@@ -201,3 +201,8 @@
       ansible.builtin.systemd_service:
         name: ssh
         state: reloaded
+
+- name: Refresh an active Hermes WebUI after Agent reconciliation
+  ansible.builtin.import_playbook: hermes-webui.yml
+  vars:
+    piserv_hermes_webui_refresh_only: true

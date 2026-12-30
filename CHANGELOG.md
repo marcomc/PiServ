@@ -8,6 +8,8 @@
   including user-authorized device and network administration.
 - Install the Hermes Faster Whisper extra by default on PiServ while preserving
   the user's speech-to-text provider selection.
+- Refresh an already active WebUI after standalone Agent reconciliation when
+  its Hermes dependency generation changes.
 
 - Release SQLite snapshot connections and omit transient Hermes downloader locks
   and native uv and pnpm caches from scheduled backups.

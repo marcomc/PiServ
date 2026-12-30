@@ -272,7 +272,10 @@ if args[0] == 'show':
     print('DropInPaths=')
     print('FragmentPath=' + (str(unit) if unit.exists() else ''))
     print('LoadState=' + ('loaded' if unit.exists() else 'not-found'))
-    print('ActiveState=' + ('active' if Path('/tmp', service_name).exists() else 'inactive'))
+    state = ('failed' if Path('/tmp/fixture-webui-failed').exists() and service_name == 'hermes-webui.service'
+             else 'active' if Path('/tmp', service_name).exists() else 'inactive')
+    print('ActiveState=' + state)
+    print('UnitFileState=' + ('enabled' if Path('/tmp', service_name + '.enabled').exists() else 'disabled'))
 elif args[0] == 'is-enabled':
     enabled = Path('/tmp', service_name + '.enabled').exists()
     print('enabled' if enabled else 'disabled')
@@ -818,9 +821,49 @@ if (install / 'venv/rebuild').exists():
                 )
                 self.assertNotEqual(Path("/tmp/webui.pid").read_text(), previous_pid)
                 self.assertIn("changed=0", self.play("hermes-webui", live))
+                # Agent-only reconciliation must carry a changed PM generation
+                # into an already running WebUI without rotating its password.
+                refresh = {
+                    "piserv_hermes_webui_refresh_only": True,
+                    "piserv_hermes_webui_password_regenerate": True,
+                    "hermes_agent_runtime_generation": "f" * 64,
+                }
+                password_before = PASSWORD.read_bytes()
+                old_pid = Path("/tmp/webui.pid").read_text()
+                self.play("hermes-webui", live, refresh)
+                self.assertNotEqual(Path("/tmp/webui.pid").read_text(), old_pid)
+                self.assertEqual(PASSWORD.read_bytes(), password_before)
+                self.assertIn("HERMES_AGENT_RUNTIME_GENERATION=" + "f" * 64, env.read_text())
+                current_pid = Path("/tmp/webui.pid").read_text()
+                self.assertIn("changed=0", self.play("hermes-webui", live, refresh))
+                self.assertEqual(Path("/tmp/webui.pid").read_text(), current_pid)
+                self.command("systemctl", "disable", "hermes-webui.service")
+                refresh["hermes_agent_runtime_generation"] = "e" * 64
+                self.play("hermes-webui", live, refresh)
+                self.assertFalse(Path("/tmp/hermes-webui.service.enabled").exists())
+                self.assertEqual(PASSWORD.read_bytes(), password_before)
+                PASSWORD.unlink()
+                self.play(
+                    "hermes-webui", live, refresh,
+                    error="Restore the existing WebUI credentials",
+                )
+                self.assertFalse(PASSWORD.exists())
+                PASSWORD.write_bytes(password_before)
+                PASSWORD.chmod(0o600)
                 self.play("hermes-webui", settings)
                 self.assertEqual(json.loads(ROUTE.read_text()), desktop_config)
                 self.assertFalse(Path("/tmp/hermes-webui.service").exists())
+                before = env.read_bytes()
+                self.play("hermes-webui", live, refresh)
+                self.assertFalse(Path("/tmp/hermes-webui.service").exists())
+                self.assertEqual(env.read_bytes(), before)
+                failed_marker = Path("/tmp/fixture-webui-failed")
+                failed_marker.touch()
+                try:
+                    self.play("hermes-webui", live, refresh, error="Inspect and recover")
+                    self.play("hermes-webui", live, refresh, {"piserv_hermes_webui_state": "absent"})
+                finally:
+                    failed_marker.unlink()
                 self.play(
                     "hermes-desktop-tailnet",
                     {"piserv_hermes_desktop_tailnet_enabled": False,

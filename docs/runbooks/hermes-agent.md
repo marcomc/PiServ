@@ -169,6 +169,12 @@ and import probe from the project playbook;
 this does not uninstall an existing copy. Desktop audio routed to this Agent is
 processed on PiServ when Local Whisper is selected.
 
+The PiServ Agent playbook also reconciles an already active WebUI against the
+selected generation. It leaves an absent or stopped WebUI untouched and
+preserves service enablement and the existing password. When invoking the
+reusable Agent role directly, run `ansible-playbook
+ansible/playbooks/hermes-webui.yml` separately to refresh the WebUI.
+
 ## Planned Inference Routing
 
 Codex is an operator-pre-authorized inference provider. When route selection
