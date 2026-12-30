@@ -4,6 +4,9 @@
 
 - [Purpose](#purpose)
 - [Current State](#current-state)
+  - [2026-07-31 snapshot](#2026-07-31-snapshot)
+  - [Policy and Home Assistant](#policy-and-home-assistant)
+- [User configuration and plugin bootstrap](#user-configuration-and-plugin-bootstrap)
 - [Planned Inference Routing](#planned-inference-routing)
 - [Model Selection and Escalation](#model-selection-and-escalation)
 - [Upgrade validation and rollback](#upgrade-validation-and-rollback)
@@ -25,6 +28,8 @@ the operator's ChatGPT subscription. Hermes owns persistent memory, skills,
 sessions, and audit data; Codex is the initial inference provider.
 
 ## Current State
+
+### 2026-07-31 snapshot
 
 Historical live state observed on 2026-07-31:
 
@@ -56,10 +61,29 @@ The inspected upstream revision contained a tracked, process-specific
 `.lazy-refresh-incomplete` marker. The role removes it after installation so
 the unprivileged runtime does not attempt package repair on every command.
 
-For smart-home work, the PiServ policy directs the terminal tool to the
-root-owned `/usr/local/bin/hass-cli` wrapper. It is the primary Home Assistant
-REST and WebSocket control path when provisioned. The configured Assist MCP
-remains a secondary discovery and verification path.
+### Policy and Home Assistant
+
+For Home Assistant work, the policy permits `hass-cli`, Home Assistant and
+other appropriate authorized interfaces. The Agent playbook can provision the
+CLI from a compatible configured Home Assistant connector. The policy source
+is `ansible/playbooks/files/hermes-smart-home-AGENTS.md`; its deployed copy is
+mounted read-only into the workspace by the services.
+
+After changing this source, run the Agent, Gateway and WebUI playbooks in that
+order so each reconciles its own policy mount. An Agent-only run can leave the
+other services using the previous mounted file. Verify their effective policy
+and start a new conversation for the behavior check. The managed policy is
+tracked in Git; the user-home backup contains the underlying workspace file,
+not the policy mounted over it.
+
+On 2026-12-30, the proposed general-assistant policy was deployed early with
+`ansible.builtin.copy`, owned by `root:root` with mode `0644`. Both dashboards,
+the Gateway and WebUI were restarted; each running process exposed the new
+policy checksum, and WebUI `/health` returned HTTP 200. A second copy reported
+`changed=false`. The previous policy remains in a private host rollback
+directory. Until this change is merged, applying an older playbook may restore
+the previous policy. Integrate the reviewed source and repeat the service and
+new-conversation checks after the full deployment.
 
 The Agent playbook provisions the CLI after resolving the effective connector
 when the terminal is enabled and the connector has a plain HTTP(S)

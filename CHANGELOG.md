@@ -4,6 +4,9 @@
 
 ## [0.8.0] - Unreleased
 
+- Simplify the PiServ Hermes instructions for autonomous general assistance,
+  including user-authorized device and network administration.
+
 - Release SQLite snapshot connections and omit transient Hermes downloader locks
   and native uv and pnpm caches from scheduled backups.
 
