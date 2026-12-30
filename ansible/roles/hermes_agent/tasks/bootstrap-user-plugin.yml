@@ -6,6 +6,11 @@
     HOME: "{{ hermes_agent_home }}"
     HERMES_HOME: "{{ hermes_agent_home }}"
     HERMES_MANAGED_DIR: "{{ hermes_agent_managed_dir }}"
+    HERMES_INSTALL_STATE_DIR: ""
+    HERMES_INSTALL_ROOT: ""
+    HERMES_RUNTIME_DIR: ""
+    PYTHONPATH: ""
+    PYTHONHOME: ""
   vars:
     plugin_dir: "{{ hermes_agent_home }}/plugins/{{ hermes_agent_bootstrap_plugin }}"
     receipt: "{{ hermes_agent_home }}/.hermes-plugin-bootstrap-{{ hermes_agent_bootstrap_plugin }}.done"
@@ -61,6 +66,9 @@
             - name: Bootstrap a plugin missing from the service home
               when: needs_install
               block:
+                - name: Recheck service package paths before plugin installation
+                  ansible.builtin.include_tasks: preflight-user-pm.yml
+
                 - name: Distinguish an interrupted installation from deliberate removal
                   ansible.builtin.copy:
                     content: "{{ pending }}"

@@ -10,6 +10,8 @@
   the user's speech-to-text provider selection.
 - Refresh an already active WebUI after standalone Agent reconciliation when
   its Hermes dependency generation changes.
+- Preview pending legacy PM transitions and reject incompatible package stores
+  before replacing the Hermes runtime.
 
 - Release SQLite snapshot connections and omit transient Hermes downloader locks
   and native uv and pnpm caches from scheduled backups.

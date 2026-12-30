@@ -12,6 +12,22 @@
     hermes_webui_service_started: true
     piserv_hermes_webui_refresh_only: false
   pre_tasks:
+    - name: Report WebUI validation deferred by pending Agent bootstrap
+      ansible.builtin.debug:
+        msg: The WebUI runtime and authentication cannot be verified until Agent bootstrap completes.
+      changed_when: true
+      when:
+        - ansible_check_mode
+        - piserv_hermes_webui_refresh_only | bool
+        - hermes_agent_runtime_preview_pending | default(false) | bool
+
+    - name: Skip WebUI refresh preview until Agent bootstrap completes
+      ansible.builtin.meta: end_host
+      when:
+        - ansible_check_mode
+        - piserv_hermes_webui_refresh_only | bool
+        - hermes_agent_runtime_preview_pending | default(false) | bool
+
     - name: Inspect the existing WebUI before an Agent-triggered refresh
       ansible.builtin.command:
         argv:

@@ -12,6 +12,11 @@
       - --property=CapabilityBoundingSet=~CAP_SYS_ADMIN
       - --setenv=HOME=/root
       - "--setenv=HERMES_HOME={{ hermes_agent_core_home }}"
+      - --setenv=HERMES_INSTALL_STATE_DIR=
+      - --setenv=HERMES_INSTALL_ROOT=
+      - --setenv=HERMES_RUNTIME_DIR=
+      - --setenv=PYTHONPATH=
+      - --setenv=PYTHONHOME=
       - "--setenv=UV_PYTHON_INSTALL_DIR={{ hermes_agent_uv_python_install_dir }}"
       - "--setenv=UV_PYTHON_BIN_DIR={{ hermes_agent_uv_python_bin_dir }}"
       - --

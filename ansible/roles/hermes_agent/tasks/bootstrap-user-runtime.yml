@@ -6,6 +6,11 @@
     HOME: "{{ hermes_agent_home }}"
     HERMES_HOME: "{{ hermes_agent_home }}"
     HERMES_MANAGED_DIR: "{{ hermes_agent_managed_dir }}"
+    HERMES_INSTALL_STATE_DIR: ""
+    HERMES_INSTALL_ROOT: ""
+    HERMES_RUNTIME_DIR: ""
+    PYTHONPATH: ""
+    PYTHONHOME: ""
   block:
     - name: Inspect the service dependency roots and bootstrap revision
       ansible.builtin.stat:
@@ -43,11 +48,15 @@
       register: hermes_agent_pm_revision
       when: hermes_agent_pm_paths.results[4].stat.exists
 
+    - name: Record whether service dependency synchronization is pending
+      ansible.builtin.set_fact:
+        hermes_agent_pm_bootstrap_pending: >-
+          {{ hermes_agent_pm_restore.stat.exists or
+             not hermes_agent_pm_paths.results[3].stat.exists or
+             hermes_agent_pm_revision.content | default('') | b64decode | trim != hermes_agent_effective_repo_version }}
+
     - name: Prepare dependencies on fresh install, restore or an upstream revision change
-      when: >-
-        hermes_agent_pm_restore.stat.exists or
-        not hermes_agent_pm_paths.results[3].stat.exists or
-        hermes_agent_pm_revision.content | default('') | b64decode | trim != hermes_agent_effective_repo_version
+      when: hermes_agent_pm_bootstrap_pending | bool
       block:
         - name: Explain pending dependency synchronization
           ansible.builtin.debug:
@@ -58,6 +67,9 @@
         - name: Sync the native service store
           when: not ansible_check_mode
           block:
+            - name: Recheck service package paths before native synchronization
+              ansible.builtin.include_tasks: preflight-user-pm.yml
+
             - name: Replay restored package locks or install a fresh service runtime
               when: >-
                 hermes_agent_pm_restore.stat.exists or

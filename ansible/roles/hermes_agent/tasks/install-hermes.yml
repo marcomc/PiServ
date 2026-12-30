@@ -14,6 +14,29 @@
         hermes_agent_installed_revision.stdout != hermes_agent_effective_repo_version
       }}
 
+- name: Reset the pending package store transition state
+  ansible.builtin.set_fact:
+    hermes_agent_pm_path_transition_pending: false
+
+- name: Preflight the service package store before runtime mutation
+  ansible.builtin.include_tasks: preflight-user-pm.yml
+  when: >-
+    hermes_agent_install_required | bool or
+    hermes_agent_python_extras | length > 0 or
+    hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
+
+- name: Require a package-managed core before maintaining Python extras
+  ansible.builtin.assert:
+    that: >-
+      hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv') or
+      hermes_agent_install_required | bool
+    fail_msg: >-
+      Python extras require a package-managed Hermes core. Prepare the core and
+      service package store before applying this role.
+  when:
+    - not ansible_check_mode
+    - hermes_agent_python_extras | length > 0
+
 - name: Require a verified starting point for package-managed upgrades
   ansible.builtin.assert:
     that: hermes_agent_runtime_verified
@@ -141,6 +164,12 @@
             hermes_agent_previous_venv == (hermes_agent_install_dir ~ '/venv') or
             hermes_agent_runtime_venv not in [hermes_agent_previous_venv, hermes_agent_install_dir ~ '/venv']
         fail_msg: The installer and PM repair did not replace the previous package environment.
+
+    - name: Require a package-managed core after installing requested extras
+      ansible.builtin.assert:
+        that: hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
+        fail_msg: The installer did not publish the package-managed core required by Python extras.
+      when: hermes_agent_python_extras | length > 0
 
 - name: Inspect Hermes PM source build support
   ansible.builtin.stat:

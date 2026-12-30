@@ -293,6 +293,10 @@ Restart the dependent services after package changes to activate the new
 generation. Rerun the role to reconcile them with the current selection.
 The role adopts an existing valid user environment, initializes a fresh one
 and synchronizes packages on a core revision change.
+It checks known service PM paths before runtime replacement and refuses
+incompatible ownership or file types. Preserve and migrate existing state
+separately before retrying. Check mode reports pending bootstrap and defers
+dependent runtime validation; it cannot establish that the future runtime works.
 
 On initial provisioning, `hermes_agent_manage_home_assistant_mcp` seeds an
 initially enabled Home Assistant connector. A durable
