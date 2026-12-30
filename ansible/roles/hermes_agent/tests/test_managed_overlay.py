@@ -1,12 +1,15 @@
 """Focused tests for the managed overlay migration and startup checks."""
 
+import functools
 import importlib.util
 import io
 import json
 import os
+import pwd
 import stat
 import sys
 import tempfile
+import traceback
 import unittest
 import zipfile
 from types import SimpleNamespace
@@ -25,6 +28,64 @@ def load_module(name):
 migration = load_module("migrate-user-config")
 guard = load_module("managed-guard")
 backup = load_module("backup-state")
+
+
+def unprivileged_runtime(test):
+    """Run filesystem migration tests as a real non-root user when CI uses sudo."""
+    @functools.wraps(test)
+    def run(self):
+        if os.geteuid() != 0:
+            return test(self)
+
+        # Fork after imports so the test and its dependencies remain available
+        # even when the checkout or Python environment is private to root.
+        read_fd, write_fd = os.pipe()
+        pid = os.fork()
+        if pid == 0:
+            os.close(read_fd)
+            try:
+                account = None
+                for name in ("nobody", "daemon"):
+                    try:
+                        candidate = pwd.getpwnam(name)
+                    except KeyError:
+                        continue
+                    if candidate.pw_uid > 0 and candidate.pw_gid > 0:
+                        account = candidate
+                        break
+                if account is None:
+                    raise RuntimeError("No unprivileged test identity is available")
+                os.setgroups([])
+                os.setgid(account.pw_gid)
+                os.setuid(account.pw_uid)
+                if os.geteuid() == 0:
+                    raise RuntimeError("Failed to drop root privileges")
+                # A root-created per-user temporary directory may be private.
+                tempfile.tempdir = "/tmp"
+                result = unittest.TestResult()
+                type(self)(self._testMethodName).run(result)
+                report = {
+                    "ok": result.wasSuccessful() and result.testsRun == 1 and not result.skipped,
+                    "details": str(result.errors + result.failures + result.skipped),
+                }
+            except BaseException:
+                report = {"ok": False, "details": traceback.format_exc()}
+            try:
+                with os.fdopen(write_fd, "w", encoding="utf-8") as pipe:
+                    json.dump(report, pipe)
+            finally:
+                os._exit(0)
+
+        os.close(write_fd)
+        with os.fdopen(read_fd, encoding="utf-8") as pipe:
+            report = pipe.read()
+        _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0, "Unprivileged test process failed")
+        self.assertTrue(report, "Unprivileged test process returned no result")
+        outcome = json.loads(report)
+        self.assertTrue(outcome["ok"], outcome["details"])
+
+    return run
 
 
 class OverlayTests(unittest.TestCase):
@@ -67,6 +128,7 @@ class OverlayTests(unittest.TestCase):
         self.assertTrue(guard.contains(effective, policy))
         self.assertIn("manual", effective["mcp_servers"])
 
+    @unprivileged_runtime
     def test_migration_backs_up_exact_bytes_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp).resolve() / "config.yaml"
@@ -78,8 +140,6 @@ class OverlayTests(unittest.TestCase):
                 "legacy": {"mcp_servers": {"unifi-network": {"command": "unifi"}}},
                 "seed": self.seed,
             })
-            if os.geteuid() == 0:
-                self.skipTest("Migration requires an unprivileged runtime identity")
 
             def run(mode):
                 output = io.StringIO()
@@ -99,6 +159,7 @@ class OverlayTests(unittest.TestCase):
             self.assertEqual(run("--apply"), "current")
             self.assertEqual(len(list(path.parent.glob("config.yaml.pre-overlay-*"))), 1)
 
+    @unprivileged_runtime
     def test_migration_rejects_linked_config(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
@@ -172,14 +233,13 @@ class OverlayTests(unittest.TestCase):
             }
             guard.main()
 
+    @unprivileged_runtime
     def test_ha_seed_remove_redeploy_and_explicit_reseed(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp).resolve() / "config.yaml"
             seed = {**self.seed, "ha_name": "home-assistant", "ha_server": {"url": "new", "enabled": True},
                     "servers": {"home-assistant": {"url": "initial", "enabled": True}},
                     "defaults": {"model": {"default": "initial"}, "plugins": {"enabled": ["test"]}}}
-            if os.geteuid() == 0:
-                self.skipTest("Migration requires an unprivileged runtime identity")
             def run(**flags):
                 payload = {"legacy": {}, "seed": seed, **flags}
                 with mock.patch.object(sys, "argv", ["migrate", str(path), "--apply"]), \
@@ -214,9 +274,8 @@ class OverlayTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "marker missing"):
                 run(verify_only=True)
 
+    @unprivileged_runtime
     def test_deleted_ha_and_seed_marker_survive_backup_restore(self):
-        if os.geteuid() == 0:
-            self.skipTest("Fixture models the unprivileged runtime")
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
             home, output, restored = (root / part for part in ("home", "output", "restored"))
@@ -293,6 +352,7 @@ class OverlayTests(unittest.TestCase):
         self.assertNotIn("platform_toolsets", later)
         self.assertNotIn("ha", user["mcp_servers"])
 
+    @unprivileged_runtime
     def test_pending_ha_validation_survives_failure_and_manual_removal(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp).resolve() / "config.yaml"
@@ -326,6 +386,7 @@ class OverlayTests(unittest.TestCase):
             self.assertEqual(run(verify_only=True), "current")
             self.assertEqual(path.read_bytes(), before)
 
+    @unprivileged_runtime
     def test_pending_ha_validation_completes_only_on_success(self):
         with tempfile.TemporaryDirectory() as temp:
             marker = Path(temp).resolve() / ".hermes-mcp-bootstrap-v1"
@@ -337,6 +398,7 @@ class OverlayTests(unittest.TestCase):
                 migration.main()
             self.assertEqual(marker.read_bytes(), b"completed-v1\n")
 
+    @unprivileged_runtime
     def test_pending_validation_check_and_restored_state(self):
         import shutil
 
@@ -415,9 +477,8 @@ class OverlayTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 guard.check_user_config(home)
 
+    @unprivileged_runtime
     def test_non_mapping_user_config_is_never_replaced(self):
-        if os.geteuid() == 0:
-            self.skipTest("Fixture models the unprivileged runtime")
         for raw in (b"false\n", b"[]\n", b"null\n", b"123\n"):
             with self.subTest(raw=raw), tempfile.TemporaryDirectory() as temp:
                 path = Path(temp).resolve() / "config.yaml"
@@ -431,9 +492,8 @@ class OverlayTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), raw)
                 self.assertFalse((path.parent / ".hermes-mcp-bootstrap-v1").exists())
 
+    @unprivileged_runtime
     def test_oversized_user_config_is_rejected_before_reading(self):
-        if os.geteuid() == 0:
-            self.skipTest("Fixture models the unprivileged runtime")
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp).resolve() / "config.yaml"
             with path.open("wb") as stream:
@@ -442,9 +502,8 @@ class OverlayTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unsafe user configuration"):
                 migration.read_user(path)
 
+    @unprivileged_runtime
     def test_interrupted_initial_migration_fails_closed(self):
-        if os.geteuid() == 0:
-            self.skipTest("Fixture models the unprivileged runtime")
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp).resolve() / "config.yaml"
             original = b"model: {default: existing}\n"
