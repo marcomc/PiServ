@@ -1,4 +1,21 @@
 ---
+- name: Validate requested Hermes Python extras before changing the host
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_python_extras is sequence and hermes_agent_python_extras is not string
+      - hermes_agent_python_extras | unique | length == hermes_agent_python_extras | length
+      - hermes_agent_python_extras | reject('match', '^[a-z][a-z0-9-]*$') | list | length == 0
+      - hermes_agent_python_extra_imports is mapping
+      - hermes_agent_python_extra_imports.keys() | list | difference(hermes_agent_python_extras) | length == 0
+
+- name: Validate extra import probes before changing the host
+  ansible.builtin.assert:
+    that:
+      - item.value is sequence and item.value is not string and item.value is not mapping
+      - item.value | length > 0
+      - item.value | reject('match', '^[A-Za-z_][A-Za-z0-9_]*$') | list | length == 0
+  loop: "{{ hermes_agent_python_extra_imports | dict2items }}"
+
 - name: Validate the optional private OpenAI API key format
   ansible.builtin.assert:
     that:

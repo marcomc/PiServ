@@ -127,6 +127,8 @@ Until then, include the local role by its role directory name:
 | `hermes_agent_binary_path` | `/usr/local/bin/hermes` | Fixed Hermes CLI path installed upstream. |
 | `hermes_agent_repo_version` | `latest` | Resolve the latest stable GitHub release on each run, or specify a full commit SHA. |
 | `hermes_agent_version` | `latest` | Expected CLI version when explicitly pinning a commit. |
+| `hermes_agent_python_extras` | `[]` | Hermes PM extras maintained in the service user's environment; an omitted extra is not removed. |
+| `hermes_agent_python_extra_imports` | `{}` | Requested extra names mapped to modules that must import from the selected environment; failed imports trigger native PM repair. |
 | `hermes_agent_installer_url` | upstream commit URL | Installer URL for an explicit pin. |
 | `hermes_agent_installer_path` | `/usr/local/libexec/hermes-agent-installer` | Root-owned local installer path outside shared temporary directories. |
 | `hermes_agent_uv_python_install_dir` | `/usr/local/share/uv/python` | uv Python runtime directory. |

@@ -10,6 +10,8 @@ All notable changes to this role are documented here.
   consumers with the selected service dependencies and validate live leases.
 - Save native package selection and locked workspace inputs for verified
   recovery while excluding regenerated environments.
+- Support project-selected Python extras in the service-owned Hermes PM
+  environment without changing the configured speech provider.
 
 - Use Hermes-managed uvx for user-owned MCP packages and exclude
   standard uv caches from backups.

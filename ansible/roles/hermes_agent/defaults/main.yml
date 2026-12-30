@@ -11,6 +11,8 @@ hermes_agent_expected_repo_origin: https://github.com/NousResearch/hermes-agent.
 hermes_agent_binary_path: /usr/local/bin/hermes
 hermes_agent_repo_version: latest
 hermes_agent_version: latest
+hermes_agent_python_extras: []
+hermes_agent_python_extra_imports: {}
 hermes_agent_manage_mcp_serve: true
 hermes_agent_mcp_serve_min_version: "0.22.0"
 hermes_agent_mcp_plugin_revision: latest

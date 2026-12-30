@@ -7,6 +7,7 @@
   - [2026-07-31 snapshot](#2026-07-31-snapshot)
   - [Policy and Home Assistant](#policy-and-home-assistant)
 - [User configuration and plugin bootstrap](#user-configuration-and-plugin-bootstrap)
+- [Speech-to-text](#speech-to-text)
 - [Planned Inference Routing](#planned-inference-routing)
 - [Model Selection and Escalation](#model-selection-and-escalation)
 - [Upgrade validation and rollback](#upgrade-validation-and-rollback)
@@ -151,6 +152,28 @@ and compare the effective model, toolsets, write settings and connectors with
 the writable configuration. Reconcile only the values the operator intends to
 retain. Verify the native plugin catalog and permissions, client access, backup
 restore and a second convergence before retiring the old delegation path.
+
+## Speech-to-text
+
+The PiServ Agent playbook requests the `stt-whisper` extra in the
+service-owned Hermes environment. Hermes downloads model weights on first use.
+Installing the extra does not select a speech-to-text provider: use the Hermes
+settings to choose Local Whisper or OpenAI for the relevant profile. OpenAI
+transcription requires suitable credentials and may incur API charges.
+
+The PiServ playbook maintains this extra on subsequent runs, including after
+manual removal, and repairs the recorded environment if its import fails.
+Check mode reads recorded extras without starting PM; it cannot verify imports
+or dependency currency. To stop maintaining the extra, remove both its entry
+and import probe from the project playbook;
+this does not uninstall an existing copy. Desktop audio routed to this Agent is
+processed on PiServ when Local Whisper is selected.
+
+The PiServ Agent playbook also reconciles an already active WebUI against the
+selected generation. It leaves an absent or stopped WebUI untouched and
+preserves service enablement and the existing password. When invoking the
+reusable Agent role directly, run `ansible-playbook
+ansible/playbooks/hermes-webui.yml` separately to refresh the WebUI.
 
 ## Planned Inference Routing
 

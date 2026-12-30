@@ -9,6 +9,11 @@
          if lookup('ansible.builtin.env', 'HERMES_BOOTSTRAP_PLUGINS') | length > 0
          else piserv_hermes_agent_bootstrap_plugins | default([]) }}
     hermes_agent_install_dir: /usr/local/lib/hermes-agent
+    hermes_agent_python_extras:
+      - stt-whisper
+    hermes_agent_python_extra_imports:
+      stt-whisper:
+        - faster_whisper
     hermes_agent_home_assistant_mcp_token_env_file: >-
       {{ piserv_hermes_agent_home_assistant_mcp_token_env_file |
          default(hermes_agent_home ~ '/home-assistant-mcp.env') }}
@@ -196,3 +201,8 @@
       ansible.builtin.systemd_service:
         name: ssh
         state: reloaded
+
+- name: Refresh an active Hermes WebUI after Agent reconciliation
+  ansible.builtin.import_playbook: hermes-webui.yml
+  vars:
+    piserv_hermes_webui_refresh_only: true
