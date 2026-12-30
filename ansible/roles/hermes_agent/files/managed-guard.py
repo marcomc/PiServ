@@ -1,10 +1,44 @@
 """Fail closed before starting a service if native managed policy is unavailable."""
 
+import importlib.util
 import json
 import os
 import stat
 import sys
 from pathlib import Path
+
+
+SYSTEM_YAML = Path("/usr/lib/python3/dist-packages/yaml")
+
+
+def validate_system_yaml(package):
+    """Require a root-controlled Debian PyYAML package."""
+    for path in (*reversed(package.parents), package, *package.rglob("*")):
+        info = path.lstat()
+        if info.st_uid != 0 or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
+            raise ValueError("Untrusted system PyYAML")
+        if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            raise ValueError("Invalid system PyYAML package")
+        if path in package.parents or path == package:
+            if not stat.S_ISDIR(info.st_mode):
+                raise ValueError("Invalid system PyYAML directory")
+    if not (package / "__init__.py").is_file():
+        raise ValueError("Missing system PyYAML package")
+
+
+def load_system_yaml():
+    """Load only Debian's PyYAML, without adding dist-packages to sys.path."""
+    package = SYSTEM_YAML
+    validate_system_yaml(package)
+    spec = importlib.util.spec_from_file_location(
+        "yaml", package / "__init__.py", submodule_search_locations=[str(package)]
+    )
+    if spec is None or spec.loader is None:
+        raise ValueError("Cannot load system PyYAML")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["yaml"] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def trusted_policy(directory, group, name="config.yaml"):
@@ -47,7 +81,7 @@ def check_selection(config, allowed, denied, plugin_toolsets=()):
     if not isinstance(servers, dict) or set(cli) & set(denied):
         raise ValueError("Denied toolset selected")
     if any(not isinstance(name, str) for name in plugin_toolsets) or (
-        set(plugin_toolsets) & (set(allowed) | set(denied) | set(servers))
+        set(plugin_toolsets) & (set(allowed) | set(servers))
     ):
         raise ValueError("Plugin toolset collides with a managed toolset or MCP server")
     if set(servers) & (set(allowed) | set(denied)):
@@ -79,7 +113,7 @@ def main():
     """Verify the installed Hermes loader actually applies the managed layer."""
     import grp
 
-    import yaml
+    yaml = load_system_yaml()
 
     directory = Path(sys.argv[1])
     if os.environ.get("HERMES_MANAGED_DIR") != str(directory):
