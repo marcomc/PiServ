@@ -156,6 +156,8 @@ class BackupStateTests(unittest.TestCase):
         """Exclude only uv cache directories while restoring user data and secrets."""
         files = {
             ".cache/uv/archive-v0/package/module.py": b"disposable",
+            "cache/uv/archive-v0/package/module.py": b"disposable",
+            "cache/pnpm/store/package": b"disposable",
             "profiles/delegation/.cache/uv/archive-v0/package/module.py": b"disposable",
             "profiles/other/.cache/uv/package": b"disposable",
             "profiles/delegation/.cache/other/token": b"profile private",
@@ -184,6 +186,8 @@ class BackupStateTests(unittest.TestCase):
         self.assertTrue((destination / "profiles/linked/.cache/uv").is_symlink())
         self.assertEqual(os.readlink(destination / "profiles/linked/.cache/uv"), "../../../cache/other")
         self.assertFalse((destination / ".cache/uv").exists())
+        self.assertFalse((destination / "cache/uv").exists())
+        self.assertFalse((destination / "cache/pnpm").exists())
         self.assertFalse((destination / "profiles/delegation/.cache/uv").exists())
         self.assertFalse((destination / "profiles/other/.cache/uv").exists())
         for path, content in files.items():

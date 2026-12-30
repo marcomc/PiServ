@@ -503,8 +503,8 @@ def write_entry(archive, parent, name, relative, entries, stage, private, home, 
     if relative in (MANIFEST, OVERLAY, EXTERNAL, ARTIFACTS):
         raise ValueError("Source conflicts with reserved archive name")
     info = os.stat(name, dir_fd=parent, follow_symlinks=False)
-    if uv_cache_directory(relative) and stat.S_ISDIR(info.st_mode):
-        return  # uvx recreates this dedicated cache from the configured packages.
+    if (uv_cache_directory(relative) or relative in {"cache/uv", "cache/pnpm"}) and stat.S_ISDIR(info.st_mode):
+        return  # Hermes and its package managers recreate these dedicated caches.
     if relative == "cache/partials/.locks" and stat.S_ISDIR(info.st_mode):
         return  # Hermes PM recreates its download coordination locks.
     if stat.S_ISSOCK(info.st_mode):

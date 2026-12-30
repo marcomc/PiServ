@@ -5,7 +5,7 @@
 ## [0.8.0] - Unreleased
 
 - Release SQLite snapshot connections and omit transient Hermes downloader locks
-  from scheduled backups.
+  and native uv and pnpm caches from scheduled backups.
 
 - Load Debian PyYAML explicitly in the Hermes startup guard when the PM
   environment does not provide it, without modifying the managed runtime.
