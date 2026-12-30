@@ -26,6 +26,8 @@ def load_module(name):
     return module
 
 
+# Capture before any test drops privileges. CI checkouts may be root-only.
+MIGRATION_SOURCE = (Path(__file__).resolve().parents[1] / "files/migrate-user-config.py").read_bytes()
 migration = load_module("migrate-user-config")
 guard = load_module("managed-guard")
 backup = load_module("backup-state")
@@ -161,7 +163,8 @@ class OverlayTests(unittest.TestCase):
             (shadow / "yaml.py").write_text("raise RuntimeError('untrusted import')\n")
             before = (config.read_bytes(), config.stat().st_mode, config.stat().st_mtime_ns)
             payload = json.dumps({"initial": True, "legacy": {}, "seed": self.seed})
-            helper = Path(__file__).resolve().parents[1] / "files/migrate-user-config.py"
+            helper = root / "migrate-user-config.py"
+            helper.write_bytes(MIGRATION_SOURCE)
             result = subprocess.run(
                 [sys.executable, "-I", "-B", str(helper), str(config), "--check"],
                 input=payload, text=True, capture_output=True, check=False,
