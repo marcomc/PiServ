@@ -4,6 +4,8 @@
 
 ## [0.8.0] - Unreleased
 
+- Release SQLite snapshot connections after successful or failed Hermes backups.
+
 - Load Debian PyYAML explicitly in the Hermes startup guard when the PM
   environment does not provide it, without modifying the managed runtime.
 

@@ -1,6 +1,7 @@
 """Create and verify a private Hermes state archive."""
 
 import argparse
+import contextlib
 import datetime
 import fcntl
 import hashlib
@@ -473,8 +474,8 @@ def snapshot_database(home, relative, output):
             raise TimeoutError(f"SQLite snapshot timed out: {relative}")
 
     try:
-        with sqlite3.connect(uri, uri=True, timeout=5) as source:
-            with sqlite3.connect(output) as target:
+        with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=5)) as source:
+            with contextlib.closing(sqlite3.connect(output)) as target:
                 # Keep the same read snapshot across batches. Reopening the WAL
                 # view on a read-only mount can restart every batch at page one.
                 source.execute("BEGIN")

@@ -199,6 +199,40 @@ class BackupStateTests(unittest.TestCase):
             BACKUP.backup(self.home, self.output, 30)
         self.assertEqual(list(self.output.iterdir()), [])
 
+    def test_snapshot_closes_connections_on_success_and_failure(self):
+        """Release SQLite handles after successful and failed snapshots."""
+        path = self.home / "state.db"
+        connection = sqlite3.connect(path)
+        connection.execute("CREATE TABLE fixture (value TEXT)")
+        connection.close()
+        original = sqlite3.connect
+
+        class FailedBackup(sqlite3.Connection):
+            def backup(self, *args, **kwargs):
+                raise sqlite3.OperationalError("fixture")
+
+        for fail in (False, True):
+            opened = []
+
+            def connect(*args, **kwargs):
+                if fail and not opened:
+                    kwargs["factory"] = FailedBackup
+                db = original(*args, **kwargs)
+                opened.append(db)
+                return db
+
+            with mock.patch.object(BACKUP.sqlite3, "connect", side_effect=connect):
+                output = self.root / ("fail.db" if fail else "ok.db")
+                if fail:
+                    with self.assertRaisesRegex(ValueError, "SQLite snapshot failed"):
+                        BACKUP.snapshot_database(self.home, "state.db", output)
+                else:
+                    BACKUP.snapshot_database(self.home, "state.db", output)
+            self.assertEqual(len(opened), 2)
+            for db in opened:
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    db.execute("SELECT 1")
+
     def test_sqlite_wal_snapshot(self):
         """Restore committed WAL data without copying live sidecars."""
         db = sqlite3.connect(self.home / "state.db")
