@@ -883,6 +883,35 @@ The timer remained enabled and active, and the staging directory was removed
 after the run. The next check is the scheduled service result and archive
 validation after the next timer activation.
 
+### User state and historical copies
+
+Run the disposable round-trip regression from the repository root:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
+  -s ansible/roles/hermes_agent/tests -p test_backup_state.py
+```
+
+It covers manual MCP configuration, credentials, memory, skills, plugins,
+jobs and a profile's committed SQLite history. A passing fixture does not
+prove that a live archive contains external resources or a working runtime.
+For live recovery, select a verified archive and use the isolated restore
+procedure above. Keep restored jobs and messaging inactive. Verify the
+registered external files, runtime revision and dependency fingerprint
+before starting any restored service.
+
+A scheduled home archive omits the installed runtime and host units. Keep a
+matching runtime recovery copy and verify it before relying on an archive for a
+complete host recovery.
+
+When reviewing historical copies, compare message fingerprints from consistent
+SQLite snapshots that include committed WAL data. Matching session IDs alone
+is insufficient. Compare configuration, skills and cron files separately by
+relative path and content. Preserve missing files and distinct historical
+versions in a private recovery copy before deduplicating identical content.
+Keep recovered cron jobs inactive during review and record the source snapshot
+for each retained version. Defer cleanup until the recovery copy is verified.
+
 ## Recovery
 
 Inspect service logs:

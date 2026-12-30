@@ -107,6 +107,51 @@ class BackupStateTests(unittest.TestCase):
                          "custom-mcp/.git/config", "tools/manual-mcp"):
                 self.assertEqual(archive.read(name), b"user-managed")
 
+    def test_user_state_and_profile_round_trip(self):
+        """Preserve editable user state and secrets in both home and profile."""
+        files = {
+            "config.yaml": b"mcp_servers: {manual: {command: uvx}}\n",
+            "auth.json": b'{"token": "fixture"}',
+            ".env": b"TOKEN=fixture\n",
+            "memories/MEMORY.md": b"remembered\n",
+            "skills/custom/SKILL.md": b"custom skill\n",
+            "plugins/custom/__init__.py": b"# user plugin\n",
+            "cron/jobs.json": b'[{"enabled": false}]',
+            "profiles/other/config.yaml": b"plugins: {disabled: [custom]}\n",
+            "profiles/other/auth.json": b'{"token": "profile fixture"}',
+            "profiles/other/memories/MEMORY.md": b"profile memory\n",
+            "profiles/other/skills/custom/SKILL.md": b"profile skill\n",
+            "profiles/other/cron/jobs.json": b"[]",
+        }
+        for name, content in files.items():
+            path = self.home / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            path.chmod(0o600)
+        db = sqlite3.connect(self.home / "profiles/other/state.db")
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower(), "wal")
+        db.execute("CREATE TABLE messages (text TEXT)")
+        db.execute("INSERT INTO messages VALUES ('profile history')")
+        db.commit()
+        self.assertGreater((self.home / "profiles/other/state.db-wal").stat().st_size, 0)
+        name, _ = BACKUP.backup(self.home, self.output, 30)
+        destination = self.root / "restore"
+        destination.mkdir(mode=0o700)
+        BACKUP.restore(self.output / name, destination)
+        for path, content in files.items():
+            restored = destination / path
+            self.assertEqual(restored.read_bytes(), content)
+            self.assertEqual(stat.S_IMODE(restored.stat().st_mode), 0o600)
+        self.assertFalse((destination / "profiles/other/state.db-wal").exists())
+        restored_db = sqlite3.connect(
+            (destination / "profiles/other/state.db").as_uri() + "?mode=ro&immutable=1", uri=True
+        )
+        self.addCleanup(restored_db.close)
+        self.assertEqual(restored_db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+        self.assertEqual(restored_db.execute("SELECT text FROM messages").fetchall(),
+                         [("profile history",)])
+
     def test_only_standard_uv_cache_is_reconstructed(self):
         """Exclude only uv cache directories while restoring user data and secrets."""
         files = {
@@ -208,7 +253,11 @@ class BackupStateTests(unittest.TestCase):
         db.execute("CREATE TABLE fixture (value TEXT)")
         db.execute("INSERT INTO fixture VALUES ('dormant')")
         db.commit()
+        self.assertEqual(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0], 0)
         db.close()
+        # Some SQLite builds retain empty WAL/SHM files after the last close.
+        for suffix in ("-wal", "-shm"):
+            Path(str(self.home / "dormant.db") + suffix).unlink(missing_ok=True)
         self.assertFalse((self.home / "dormant.db-wal").exists())
         name, _ = BACKUP.backup(self.home, self.output, 30)
         destination = self.root / "restore"
