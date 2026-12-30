@@ -46,14 +46,35 @@ use the runtime account. The application listens on IPv4 loopback only.
 | `hermes_webui_repo_version` | Exact 40-character upstream commit. |
 | `hermes_webui_repo_update` | Permit a deliberate update to a new pin. Local source changes fail validation. |
 | `hermes_webui_bind_port` | Loopback port, default 8787. |
-| `hermes_webui_managed_config`, `hermes_webui_workspace_policy` | Optional read-only configuration and workspace policy sources. |
+| `hermes_webui_managed_dir` | Required Agent managed directory, containing `config.yaml`. |
+| `hermes_webui_workspace_policy` | Optional read-only workspace policy source. |
 | `hermes_webui_agent_generation` | Optional SHA-256 fingerprint of the installed Agent runtime. A new value triggers a restart. |
-| `hermes_webui_agent_env_file` | Optional prevalidated Agent integration environment file. |
+| `hermes_webui_agent_env_files` | Optional list of Agent integration environment files within the shared home. |
 
-The caller must validate any optional policy sources and integration
+The caller must validate the policy sources and integration
 environment before supplying them. The service uses the same home and
 permissions as the Agent. Limit client access to trusted operators through
 an authenticated private proxy.
+
+Supply the environment files needed by user-configured integrations through
+the generic list. The launcher reads them in order as the runtime user.
+Keep credentials in those files and restrict access to the runtime identity
+and administrators. Reserved runtime variables cannot be supplied this way.
+Restart the service after changing an environment file.
+
+The service reads the Agent's native managed overlay through a runtime adapter.
+It writes user settings to the shared home’s `config.yaml`, keeping managed
+values out of the user document. Models, providers, fallback settings, plugins,
+MCPs and skills remain user editable unless the Agent explicitly manages a leaf.
+Cron job records live separately in the shared home. The Agent may seed the
+Home Assistant MCP on first setup. Removing it from the user configuration does
+not cause the WebUI to recreate it.
+
+The adapter checks the pinned `api/config.py`, `api/routes.py`,
+`api/profiles.py` and `api/streaming.py` hashes. It also checks the Agent
+construction and session cache structure before protecting session tool
+overrides. Updating the WebUI revision requires reviewing the adapter and
+updating those hashes and tests. The delivered checkout remains clean.
 
 ## Credentials
 
@@ -77,7 +98,7 @@ control runtime and boot separately. The role verifies the process owns its
 loopback socket, anonymous session access is rejected and an authenticated
 login can list sessions. It compares configured read-only mounts to the
 source inodes in the running process namespace and logs out the probe.
-The environment also records the pinned revision. A normal deployment
+The environment also records the pinned revision and policy fingerprints. A normal deployment
 recovers after a source, mount or credential update interrupted before
 the restart.
 
@@ -94,6 +115,9 @@ before changing the upstream pin or identity.
 
 ## Testing
 
-Run `python3 -m unittest discover -s tests -v` as root in a disposable Linux
-container from the role directory. The credential tests exercise first
-install, rotation, lock contention, alias rejection and interrupted writes.
+Run `python3 -B -m unittest discover -s tests -v` from the role directory.
+The credential tests require a disposable Linux container as root. To exercise
+the pinned WebUI config, profile and MCP routes, set `HERMES_WEBUI_SOURCE` to
+an isolated checkout of the pinned revision and install PyYAML. These tests use
+a simulated managed scope and lock. Verify the native Agent integration on a
+disposable deployment before release.

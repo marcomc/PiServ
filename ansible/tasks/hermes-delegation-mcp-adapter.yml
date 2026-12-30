@@ -18,17 +18,29 @@
   changed_when: false
   check_mode: false
 
+- name: Inspect the authoritative Hermes configuration for delegation
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_managed_config_path }}"
+    follow: false
+  register: piserv_hermes_delegation_mcp_base_config_state
+  changed_when: false
+  check_mode: false
+
 - name: Classify a fresh check-mode Hermes delegation simulation
   ansible.builtin.set_fact:
     piserv_hermes_delegation_mcp_is_fresh_check_mode: >-
       {{ ansible_check_mode and
       (not piserv_hermes_delegation_mcp_managed_parent_state.stat.exists or
-      not piserv_hermes_delegation_mcp_managed_state.stat.exists) }}
+      not piserv_hermes_delegation_mcp_managed_state.stat.exists or
+      not piserv_hermes_delegation_mcp_base_config_state.stat.exists) }}
 
 - name: Authenticate delegation publication ancestors before mutation
   ansible.builtin.include_tasks: >-
     hermes-delegation-mcp-publication-ancestors.yml
-  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+  when: >-
+    not piserv_hermes_delegation_mcp_is_fresh_check_mode or
+    piserv_hermes_delegation_mcp_managed_parent_state.stat.exists or
+    piserv_hermes_delegation_mcp_managed_state.stat.exists
 
 - name: Authenticate the Hermes delegation managed-scope parent
   ansible.builtin.assert:
@@ -42,7 +54,7 @@
     fail_msg: >-
       Deploy the authenticated root-owned Hermes install directory before
       publishing the delegation managed scope.
-  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+  when: piserv_hermes_delegation_mcp_managed_parent_state.stat.exists
 
 - name: Record delegation artifacts deferred on a fresh check-mode host
   ansible.builtin.set_fact:
@@ -74,7 +86,7 @@
     fail_msg: >-
       The delegation managed scope must be absent or an authenticated
       root-controlled directory.
-  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
+  when: piserv_hermes_delegation_mcp_managed_state.stat.exists
 
 - name: Create the Hermes delegation managed scope
   ansible.builtin.file:
@@ -83,15 +95,6 @@
     owner: root
     group: "{{ hermes_agent_group }}"
     mode: "0750"
-  when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
-
-- name: Inspect the authoritative Hermes configuration for delegation
-  ansible.builtin.stat:
-    path: "{{ hermes_agent_managed_config_path }}"
-    follow: false
-  register: piserv_hermes_delegation_mcp_base_config_state
-  changed_when: false
-  check_mode: false
   when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
 
 - name: Require the authoritative Hermes configuration for delegation
@@ -122,8 +125,25 @@
 - name: Parse the authoritative Hermes configuration for delegation
   ansible.builtin.set_fact:
     piserv_hermes_delegation_mcp_base_config: >-
-      {{ piserv_hermes_delegation_mcp_base_config_content.content |
-      b64decode | from_yaml }}
+      {{ piserv_hermes_delegation_mcp_managed_config
+         | combine({
+           'platform_toolsets': {'cli': hermes_agent_effective_policy.platform_toolsets.cli | default([])}
+         }, recursive=true)
+         | combine({
+           'agent': (piserv_hermes_delegation_mcp_managed_config.agent | default({})) |
+             combine(
+               hermes_agent_effective_policy.agent | default({}) | dict2items |
+               selectattr('key', 'in', ['reasoning_effort', 'reasoning_overrides']) | items2dict,
+               {'disabled_toolsets': hermes_agent_effective_policy.agent.disabled_toolsets | default([])}
+             ),
+           'model': {
+             'default': hermes_agent_effective_policy.model.default | default(''),
+             'provider': hermes_agent_effective_policy.model.provider | default('')},
+           'mcp_servers': hermes_agent_effective_policy.mcp_servers | default({})
+         }) }}
+  vars:
+    piserv_hermes_delegation_mcp_managed_config: >-
+      {{ piserv_hermes_delegation_mcp_base_config_content.content | b64decode | from_yaml }}
   no_log: true
   when: not piserv_hermes_delegation_mcp_is_fresh_check_mode
 
@@ -578,7 +598,7 @@
         (piserv_hermes_delegation_mcp_config.mcp_servers | default({})) |
         list | sort == piserv_hermes_delegation_mcp_integration_toolsets | sort
       - >-
-        not (piserv_hermes_agent_manage_home_assistant_mcp | bool) or
+        not (hermes_agent_service_uses_ha | bool) or
         (piserv_hermes_delegation_mcp_config.mcp_servers[
         piserv_hermes_agent_home_assistant_mcp_name].command ==
         '/usr/bin/python3' and

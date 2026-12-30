@@ -5,6 +5,8 @@
   become: true
   vars_files:
     - ../vars/hermes-webui.yml
+    - - ../vars/hermes-agent.yml
+      - ../vars/hermes-agent.yml.example
   vars:
     hermes_webui_state: "{{ piserv_hermes_webui_state }}"
     hermes_webui_service_started: true
@@ -27,6 +29,11 @@
         hermes_agent_group: "{{ piserv_hermes_webui_runtime_group }}"
         hermes_agent_install_dir: "{{ piserv_hermes_webui_hermes_agent_dir }}"
         hermes_agent_home: "{{ piserv_hermes_webui_hermes_home }}"
+        hermes_agent_home_assistant_mcp_name: >-
+          {{ piserv_hermes_agent_home_assistant_mcp_name | default('home-assistant-assist') }}
+        hermes_agent_home_assistant_mcp_token_env_file: >-
+          {{ piserv_hermes_agent_home_assistant_mcp_token_env_file |
+             default(piserv_hermes_webui_hermes_home ~ '/home-assistant-mcp.env') }}
         hermes_agent_dashboard_bind_read_only_paths:
           - source: /etc/hermes-agent/policies/smart-home-AGENTS.md
             destination: "{{ hermes_agent_home }}/workspace/AGENTS.md"
@@ -91,7 +98,11 @@
           {{ (hermes_agent_runtime_venv | default(hermes_webui_hermes_agent_dir ~ '/venv'))
              ~ '/bin/python' }}
         hermes_webui_agent_generation: "{{ hermes_agent_runtime_generation | default('') }}"
-        hermes_webui_managed_config: "{{ hermes_webui_hermes_agent_dir }}/.hermes-config.yaml"
+        hermes_webui_managed_dir: "{{ hermes_webui_hermes_agent_dir }}/.hermes-managed"
         hermes_webui_workspace_policy: /etc/hermes-agent/policies/smart-home-AGENTS.md
-        hermes_webui_agent_env_file: >-
-          {{ hermes_webui_hermes_home ~ '/home-assistant-mcp.env' if hermes_agent_service_uses_ha | default(false) else '' }}
+        hermes_webui_agent_env_files: >-
+          {{ (([piserv_hermes_agent_home_assistant_mcp_token_env_file |
+                default(piserv_hermes_webui_hermes_home ~ '/home-assistant-mcp.env')]
+               if (hermes_agent_service_uses_ha | default(false) | bool) else [])
+             + (piserv_hermes_webui_agent_env_files | default([])))
+             | reject('equalto', '') | unique(case_sensitive=true) | list }}

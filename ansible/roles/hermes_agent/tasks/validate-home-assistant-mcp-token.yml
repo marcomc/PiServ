@@ -49,10 +49,11 @@
   ansible.builtin.assert:
     that:
       - >-
-        (hermes_agent_home_assistant_mcp_token_contents.content | b64decode) is
-        match('^' ~ hermes_agent_home_assistant_mcp_token_env_var ~ '=[^\\r\\n]+\\n?$')
+        ((hermes_agent_home_assistant_mcp_token_contents.content | b64decode) |
+         regex_findall('(?m)^' ~ hermes_agent_home_assistant_mcp_token_env_var ~ '=[^\\r\\n]+$') |
+         length) == 1
     fail_msg: >-
-      The Home Assistant MCP token file must contain exactly the configured
-      environment variable with a non-empty single-line value.
+      The Home Assistant MCP environment file must contain one populated
+      assignment for the configured token variable.
   no_log: true
   when: hermes_agent_manage_home_assistant_mcp

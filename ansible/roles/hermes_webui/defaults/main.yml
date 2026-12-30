@@ -9,9 +9,9 @@ hermes_webui_hermes_home: /var/lib/hermes-agent
 hermes_webui_hermes_agent_dir: /usr/local/lib/hermes-agent
 hermes_webui_launcher_python: "{{ hermes_webui_hermes_agent_dir }}/venv/bin/python"
 hermes_webui_agent_generation: ""
-hermes_webui_managed_config: ""
+hermes_webui_managed_dir: "{{ hermes_webui_hermes_agent_dir }}/.hermes-managed"
 hermes_webui_workspace_policy: ""
-hermes_webui_agent_env_file: ""
+hermes_webui_agent_env_files: []
 hermes_webui_repo_root: /usr/local/lib/hermes-webui
 hermes_webui_repo_url: https://github.com/nesquena/hermes-webui.git
 hermes_webui_repo_version: d13e9221202b6645794927301f17aeef59a0e7da

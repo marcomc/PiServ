@@ -19,16 +19,29 @@ from urllib.parse import quote
 
 
 MANIFEST = ".hermes-backup-manifest.json"
+OVERLAY = ".hermes-managed-overlay"
+OVERLAY_MANIFEST = ".hermes-overlay-stage.json"
+EXTERNAL = ".hermes-external-files"
+EXTERNAL_MANIFEST = ".hermes-external-stage.json"
+ARTIFACTS = ".hermes-external-artifacts"
 ARCHIVE = re.compile(r"hermes-backup-\d{8}T\d{12}Z\.zip")
-# Keep user data while excluding regenerable runtime trees and database sidecars.
-EXCLUDED_DIRS = {
-    "hermes-agent", "__pycache__", ".git", "node_modules", "backups",
-    "state-snapshots", "checkpoints", "browser-profiles", "browser-profile",
-    ".venv", "venv", "site-packages", ".cache", ".tox", ".nox",
-    ".pytest_cache", ".mypy_cache", ".ruff_cache",
-}
-ROOT_RUNTIME = {"installs", "node", "tools", "browser_profiles"}
-KEPT_CACHE = {"images", "audio", "videos", "documents", "screenshots", "citations"}
+# Package-manager installations can be restored by reinstalling the pinned runtime.
+# Runtime backup snapshots are excluded to avoid recursively archiving backups.
+ROOT_EXCLUDED = {"installs", "backups"}
+# Only the standard uv cache is disposable. Other home caches may contain user data.
+UV_CACHE = ".cache/uv"
+PROFILE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
+
+
+def uv_cache_directory(name):
+    """Match only the configured home or direct named-profile uv cache."""
+    parts = name.split("/")
+    return name == UV_CACHE or (
+        len(parts) == 4 and parts[0] == "profiles"
+        and PROFILE_ID.fullmatch(parts[1]) is not None
+        and parts[2:] == [".cache", "uv"]
+    )
+
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 CHUNK = 1024 * 1024
@@ -104,7 +117,7 @@ def open_directory(root, parts):
         raise
 
 
-def stage_private(home, stage):
+def stage_private(home, stage, managed_dir=None, guard=None, external=()):
     """Copy only installer records the runtime cannot read, without changing them."""
     if os.geteuid() != 0 or not home.is_absolute() or home.resolve() != home:
         raise ValueError("Staging requires root and a canonical home")
@@ -113,6 +126,7 @@ def stage_private(home, stage):
         stat.S_IMODE(info.st_mode) != 0o750 or info.st_gid != os.getegid()
     ) or any(stage.iterdir()):
         raise ValueError("Require an empty systemd-owned private staging directory")
+    validate_external_sources(home, external)
     try:
         root = os.open(home, DIR_FLAGS)
         try:
@@ -158,6 +172,11 @@ def stage_private(home, stage):
                         records[name] = metadata(before, "file")
                 finally:
                     os.close(parent)
+            if (managed_dir is None) != (guard is None):
+                raise ValueError("Both managed overlay paths are required")
+            if managed_dir is not None:
+                stage_overlay(stage, managed_dir, guard)
+            stage_external(stage, home, external)
             manifest = stage / MANIFEST
             manifest.write_text(json.dumps(records, sort_keys=True), encoding="utf-8")
             os.chmod(manifest, 0o640)
@@ -168,19 +187,251 @@ def stage_private(home, stage):
         raise
 
 
+def stage_overlay(stage, managed_dir, guard):
+    """Stage only authenticated root-owned policy and guard files."""
+    if not managed_dir.is_absolute() or managed_dir.name != ".hermes-managed" or (
+        guard != managed_dir.parent / ".hermes-managed-guard.py"
+    ):
+        raise ValueError("Unexpected managed overlay paths")
+    for path in (managed_dir, *managed_dir.parents):
+        info = path.lstat()
+        if path.resolve() != path or not stat.S_ISDIR(info.st_mode) or (
+            info.st_uid != 0 or info.st_mode & 0o022
+        ):
+            raise ValueError("Untrusted managed overlay directory")
+    target = stage / OVERLAY
+    target.mkdir(mode=0o750)
+    records = {OVERLAY: dict(metadata(managed_dir.stat(), "directory"), uid=0, gid=0, mode=0o700)}
+    for source, name, mode in (
+        (managed_dir / "config.yaml", "config.yaml", 0o640),
+        (managed_dir / "tool-policy.json", "tool-policy.json", 0o640),
+        (guard, "guard.py", 0o644),
+        (managed_dir.parent / ".hermes-venv-managed.yml", "venv-state.yml", 0o600),
+    ):
+        fd = os.open(source, FILE_FLAGS)
+        with os.fdopen(fd, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            expected_gid = os.getegid() if name in ("config.yaml", "tool-policy.json") else 0
+            if not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or (
+                before.st_gid != expected_gid or before.st_nlink != 1
+                or stat.S_IMODE(before.st_mode) != mode
+            ):
+                raise ValueError("Untrusted managed overlay file")
+            with (target / name).open("xb") as output:
+                shutil.copyfileobj(stream, output, CHUNK)
+            os.chmod(target / name, 0o640)
+            after = os.fstat(stream.fileno())
+            if identity(before) != identity(source.lstat()) or (
+                before.st_size, before.st_mtime_ns, before.st_ctime_ns
+            ) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                raise ValueError("Managed overlay changed during staging")
+            records[OVERLAY + "/" + name] = metadata(before, "file")
+    manifest = stage / OVERLAY_MANIFEST
+    manifest.write_text(json.dumps(records, sort_keys=True), encoding="utf-8")
+    os.chmod(manifest, 0o640)
+
+
+def validate_external_sources(home, paths):
+    """Authenticate the entire exact-file inventory before staging mutations."""
+    if len(paths) > 64 or len(set(paths)) != len(paths):
+        raise ValueError("Invalid external credential inventory")
+    identities = set()
+    for source in paths:
+        if not source.is_absolute() or source.resolve() != source or (
+            source == home or home in source.parents or source in home.parents
+        ):
+            raise ValueError("External credential path must be canonical and outside the home")
+        for parent in (source.parent, *source.parent.parents):
+            info = parent.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                raise ValueError("Untrusted external credential ancestor")
+        fd = os.open(source, FILE_FLAGS)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or (
+                info.st_nlink != 1 or info.st_mode & 0o137 or info.st_size > 1048576
+            ) or identity(info) != identity(source.lstat()):
+                raise ValueError("External credential must be a private root-owned regular file")
+            if identity(info) in identities:
+                raise ValueError("External credential paths must have distinct inodes")
+            identities.add(identity(info))
+
+
+
+def validate_external_artifacts(home, paths, runtime_uid):
+    """Authenticate explicitly registered artifacts without opening as root."""
+    if len(paths) > 64 or len(set(paths)) != len(paths):
+        raise ValueError("Invalid external artifact inventory")
+    identities = set()
+    for source in paths:
+        if not source.is_absolute() or source.resolve() != source or (
+            source == home or home in source.parents or source in home.parents
+        ):
+            raise ValueError("External artifact must be canonical and outside the home")
+        for parent in (source.parent, *source.parent.parents):
+            info = parent.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                raise ValueError("Untrusted external artifact ancestor")
+        info = source.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, runtime_uid) or (
+            info.st_nlink != 1 or info.st_mode & 0o022
+        ):
+            raise ValueError("External artifact must be a protected regular file")
+        if identity(info) in identities:
+            raise ValueError("External artifact paths must have distinct inodes")
+        identities.add(identity(info))
+
+
+def write_artifacts(archive, home, paths, entries):
+    """Stream registered artifacts as the unprivileged archive writer."""
+    if not paths:
+        return
+    validate_external_artifacts(home, paths, os.geteuid())
+    if ARTIFACTS in entries:
+        raise ValueError("Home conflicts with external artifact archive path")
+    info = home.stat()
+    entries[ARTIFACTS] = dict(metadata(info, "directory"), mode=0o700)
+    mapping = []
+    for number, source in enumerate(paths):
+        name = f"{number:04d}"
+        dest = ARTIFACTS + "/" + name
+        before_path = source.lstat()
+        fd = os.open(source, FILE_FLAGS)
+        with os.fdopen(fd, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if identity(before) != identity(before_path) or before.st_uid not in (0, os.geteuid()) or (
+                not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_mode & 0o022
+            ):
+                raise ValueError("External artifact changed before reading")
+            digest = hashlib.sha256()
+            size = copy_payload(archive, dest, stream, digest)
+            after = os.fstat(stream.fileno())
+            if identity(after) != identity(source.lstat()) or (
+                before.st_size, before.st_mtime_ns, before.st_ctime_ns
+            ) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                raise ValueError("External artifact changed while reading")
+            entries[dest] = dict(metadata(before, "file"), size=size, sha256=digest.hexdigest())
+        mapping.append({"entry": name, "source": str(source)})
+    data = json.dumps(mapping, sort_keys=True).encode()
+    name = ARTIFACTS + "/inventory.json"
+    archive.writestr(name, data)
+    entries[name] = dict(metadata(info, "file"), mode=0o600, size=len(data),
+                         sha256=hashlib.sha256(data).hexdigest())
+
+
+def stage_external(stage, home, paths):
+    """Copy explicit root-owned credential files into the private staging tree."""
+    validate_external_sources(home, paths)
+    root = stage / EXTERNAL
+    root.mkdir(mode=0o750)
+    records = {}
+    inventory = []
+    for number, source in enumerate(paths):
+        if not source.is_absolute() or source.resolve() != source or (
+            source == home or home in source.parents or source in home.parents
+        ):
+            raise ValueError("External credential path must be canonical and outside the home")
+        for parent in (source.parent, *source.parent.parents):
+            info = parent.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                raise ValueError("Untrusted external credential ancestor")
+        fd = os.open(source, FILE_FLAGS)
+        with os.fdopen(fd, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or (
+                before.st_nlink != 1 or before.st_mode & 0o137 or before.st_size > 1048576
+            ):
+                raise ValueError("External credential must be a private root-owned regular file")
+            name = f"{number:04d}"
+            target = root / name
+            with target.open("xb") as output:
+                shutil.copyfileobj(stream, output, CHUNK)
+            os.chmod(target, 0o640)
+            after = os.fstat(stream.fileno())
+            if identity(before) != identity(source.lstat()) or (
+                before.st_size, before.st_mtime_ns, before.st_ctime_ns
+            ) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                raise ValueError("External credential changed during staging")
+            records[EXTERNAL + "/" + name] = metadata(before, "file")
+            inventory.append({"entry": name, "source": str(source)})
+    mapping = root / "inventory.json"
+    mapping.write_text(json.dumps(inventory, sort_keys=True), encoding="utf-8")
+    os.chmod(mapping, 0o640)
+    records[EXTERNAL] = {"kind": "directory", "uid": 0, "gid": 0, "mode": 0o700,
+                         "mtime_ns": root.stat().st_mtime_ns}
+    records[EXTERNAL + "/inventory.json"] = dict(metadata(mapping.stat(), "file"), mode=0o600)
+    manifest = stage / EXTERNAL_MANIFEST
+    manifest.write_text(json.dumps(records, sort_keys=True), encoding="utf-8")
+    os.chmod(manifest, 0o640)
+
+
+def write_external(archive, stage, entries):
+    """Write staged credential payloads into a reserved isolated restore directory."""
+    records = json.loads((stage / EXTERNAL_MANIFEST).read_text(encoding="utf-8"))
+    if EXTERNAL not in records or EXTERNAL + "/inventory.json" not in records:
+        raise ValueError("Missing external inventory")
+    for name in sorted(records):
+        record = records[name]
+        if name in entries or record.get("uid") != 0:
+            raise ValueError("Invalid external archive record")
+        if name == EXTERNAL:
+            if record.get("kind") != "directory" or record.get("mode") != 0o700:
+                raise ValueError("Invalid external archive directory")
+            entries[name] = record
+            continue
+        leaf = name.removeprefix(EXTERNAL + "/")
+        if not (leaf == "inventory.json" or re.fullmatch(r"[0-9]{4}", leaf)) or (
+            record.get("kind") != "file" or record.get("mode", 0) & 0o137
+        ):
+            raise ValueError("Invalid external archive file")
+        fd = os.open(stage / name, FILE_FLAGS)
+        with os.fdopen(fd, "rb") as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1:
+                raise ValueError("Invalid staged external credential")
+            digest = hashlib.sha256()
+            size = copy_payload(archive, name, source, digest)
+            entries[name] = dict(record, size=size, sha256=digest.hexdigest())
+
+
+def write_overlay(archive, stage, entries):
+    """Archive the staged overlay separately from the writable home tree."""
+    records = json.loads((stage / OVERLAY_MANIFEST).read_text(encoding="utf-8"))
+    expected = {OVERLAY, OVERLAY + "/config.yaml", OVERLAY + "/tool-policy.json",
+                OVERLAY + "/guard.py", OVERLAY + "/venv-state.yml"}
+    if set(records) != expected or records[OVERLAY]["kind"] != "directory":
+        raise ValueError("Invalid managed overlay inventory")
+    for name in sorted(expected):
+        if name in entries:
+            raise ValueError("Home conflicts with managed overlay archive path")
+        record = records[name]
+        if record["uid"] != 0 or (name == OVERLAY and record["mode"] != 0o700):
+            raise ValueError("Invalid managed overlay ownership")
+        if name == OVERLAY:
+            entries[name] = record
+            continue
+        mode = (0o644 if name.endswith("/guard.py") else
+                0o600 if name.endswith("/venv-state.yml") else 0o640)
+        if record["kind"] != "file" or record["mode"] != mode:
+            raise ValueError("Invalid managed overlay file metadata")
+        fd = os.open(stage / name, FILE_FLAGS)
+        with os.fdopen(fd, "rb") as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1:
+                raise ValueError("Invalid staged overlay file")
+            digest = hashlib.sha256()
+            size = copy_payload(archive, name, source, digest)
+            entries[name] = dict(record, size=size, sha256=digest.hexdigest())
+
+
 def excluded(name):
-    """Exclude reproducible trees and transient database sidecars."""
+    """Exclude package-manager installations, backup snapshots and transient files."""
     parts = name.split("/")
-    if any(part in EXCLUDED_DIRS - {"hermes-agent"} for part in parts):
-        return True
     root = parts[2:] if len(parts) > 2 and parts[0] == "profiles" else parts
     return (
-        bool(root) and root[0] in ROOT_RUNTIME
-        or parts[0] == "hermes-agent"
-        or root[:2] == ["runtime", "provider-plugins"]
-        or len(root) > 1 and root[0] == "cache" and root[1] not in KEPT_CACHE
+        bool(root) and root[0] in ROOT_EXCLUDED
         or parts[-1] in {".backup.lock", "gateway.pid", "cron.pid"}
-        or name.endswith((".pyc", ".pyo", ".db-wal", ".db-shm", ".db-journal"))
+        or name.endswith((".db-wal", ".db-shm", ".db-journal"))
     )
 
 
@@ -244,13 +495,15 @@ def snapshot_database(home, relative, output):
             raise ValueError(f"SQLite source changed during snapshot: {relative}")
 
 
-def write_entry(archive, parent, name, relative, entries, stage, private, home, output):
+def write_entry(archive, parent, name, relative, entries, stage, private, home, output, artifacts=()):
     """Archive an entry using directory descriptors and no-follow opens."""
     if excluded(relative):
         return
-    if relative == MANIFEST:
-        raise ValueError("Source conflicts with reserved manifest name")
+    if relative in (MANIFEST, OVERLAY, EXTERNAL, ARTIFACTS):
+        raise ValueError("Source conflicts with reserved archive name")
     info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    if uv_cache_directory(relative) and stat.S_ISDIR(info.st_mode):
+        return  # uvx recreates this dedicated cache from the configured packages.
     if stat.S_ISSOCK(info.st_mode):
         return  # Live Unix sockets cannot be restored.
     if stat.S_ISDIR(info.st_mode):
@@ -262,7 +515,7 @@ def write_entry(archive, parent, name, relative, entries, stage, private, home, 
             for child in sorted(os.listdir(fd)):
                 write_entry(
                     archive, fd, child, relative + "/" + child, entries,
-                    stage, private, home, output,
+                    stage, private, home, output, artifacts,
                 )
         finally:
             os.close(fd)
@@ -300,6 +553,13 @@ def write_entry(archive, parent, name, relative, entries, stage, private, home, 
             entries[relative] = record
     elif stat.S_ISLNK(info.st_mode):
         target = os.fsencode(os.readlink(name, dir_fd=parent))
+        parts = relative.split("/")
+        managed = parts[2:] if len(parts) > 2 and parts[0] == "profiles" else parts
+        resolved = (home / relative).parent.joinpath(os.fsdecode(target)).resolve(strict=False)
+        if managed and managed[0] in {"plugins", "skills", "cron"} and (
+            resolved != home and home not in resolved.parents and resolved not in artifacts
+        ):
+            raise ValueError(f"User resource points outside the backup home: {relative}")
         archive.writestr(relative, target)
         record = metadata(info, "symlink")
         record.update(size=len(target), sha256=hashlib.sha256(target).hexdigest())
@@ -388,7 +648,7 @@ def prune(directory, keep, days):
             os.unlink(name, dir_fd=directory)
 
 
-def backup(home, output, days, stage=None):
+def backup(home, output, days, stage=None, require_overlay=False, artifacts=()):
     """Create, verify and atomically publish a private backup."""
     if days < 1:
         raise ValueError("Retention must be at least one day")
@@ -427,8 +687,14 @@ def backup(home, output, days, stage=None):
             with zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
                 for name in sorted(os.listdir(source)):
                     write_entry(
-                        archive, source, name, name, entries, stage, private, home, output,
+                        archive, source, name, name, entries, stage, private, home, output, artifacts,
                     )
+                write_artifacts(archive, home, artifacts, entries)
+                if require_overlay:
+                    if stage is None:
+                        raise ValueError("Managed overlay requires private staging")
+                    write_overlay(archive, stage, entries)
+                    write_external(archive, stage, entries)
                 if not private.keys() <= entries.keys():
                     raise ValueError("A staged private record is missing from the source")
                 if entries.get("config.yaml", {}).get("kind") != "file":
@@ -509,9 +775,18 @@ def main():
     create.add_argument("output", type=Path)
     create.add_argument("--retention-days", type=int, required=True)
     create.add_argument("--private-stage", action="store_true")
+    create.add_argument("--managed-overlay-stage", action="store_true")
+    create.add_argument("--external-artifact", type=Path, action="append", default=[])
     stage = commands.add_parser("stage")
     stage.add_argument("home", type=Path)
     stage.add_argument("directory", type=Path)
+    stage.add_argument("--managed-dir", type=Path)
+    stage.add_argument("--guard", type=Path)
+    stage.add_argument("--external", type=Path, action="append", default=[])
+    check_sources = commands.add_parser("check-sources")
+    check_sources.add_argument("home", type=Path)
+    check_sources.add_argument("kind", choices=("credential", "artifact"))
+    check_sources.add_argument("paths", type=Path, nargs="+")
     extract = commands.add_parser("restore")
     extract.add_argument("archive", type=Path)
     extract.add_argument("destination", type=Path)
@@ -522,12 +797,22 @@ def main():
         name, count = backup(
             args.home, args.output, args.retention_days,
             private_stage(args.home) if args.private_stage else None,
+            args.managed_overlay_stage, args.external_artifact,
         )
         print(f"Published {name} with {count} entries")
     elif args.command == "stage":
         if args.directory != private_stage(args.home):
             raise SystemExit("Unexpected staging directory")
-        stage_private(args.home, args.directory)
+        stage_private(args.home, args.directory, args.managed_dir, args.guard, args.external)
+    elif args.command == "check-sources":
+        if args.kind == "credential":
+            validate_external_sources(args.home, args.paths)
+        else:
+            validate_external_artifacts(args.home, args.paths, os.geteuid())
+            for path in args.paths:
+                descriptor = os.open(path, FILE_FLAGS)
+                os.close(descriptor)
+        print("External sources validated")
     elif args.command == "restore":
         restore(args.archive, args.destination)
         print("Isolated restore completed")

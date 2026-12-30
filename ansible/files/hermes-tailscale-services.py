@@ -100,6 +100,9 @@ def desired_service(hostname, upstream):
 
 
 def specs(suffix, webui_root, webui_user="hermes-agent"):
+    if (not os.path.isabs(webui_root) or os.path.normpath(webui_root) != webui_root
+            or webui_root.startswith("//") or webui_root == "/" or re.search(r"\s", webui_root)):
+        raise Conflict("The WebUI root must be a canonical absolute path")
     return [
         ("svc:hermes", "hermes." + suffix, "http://127.0.0.1:9119",
          "hermes-agent-dashboard.service", "dashboard", "hermes-agent"),
@@ -156,6 +159,35 @@ def root_owned_file(path):
             os.close(fd)
 
 
+def verify_webui_entrypoint(path, uid):
+    """Verify the checkout under the WebUI runtime owner's control.
+
+    The runtime user can change the code it executes. This check excludes
+    third-party writers and path aliases at inspection time. It does not
+    authenticate checkout contents or protect against the runtime user.
+    """
+    path = Path(path)
+    if (uid == 0 or not path.is_absolute() or path.name != "server.py"
+            or path.parent.name != "source" or ".." in path.parts):
+        raise Conflict("The WebUI entry point is not recognized")
+    source = path.parent
+    for parent in source.parents:
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise Conflict("The WebUI installation has an unsafe ancestor")
+    info = source.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o022:
+        raise Conflict("The WebUI checkout has an unsafe owner or mode")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != uid
+                or info.st_mode & 0o022 or info.st_nlink != 1):
+            raise Conflict("The WebUI entry point has an unsafe owner or mode")
+    finally:
+        os.close(fd)
+
+
 def verify_unit_and_argv(unit, marker, port, user, properties, unit_content, args, wrapper, launcher):
     fragment = "/etc/systemd/system/" + unit
     expected_marker = "# Managed by marcomc.hermes_agent" if marker == "dashboard" else "# Managed by marcomc.hermes_webui"
@@ -178,9 +210,13 @@ def verify_unit_and_argv(unit, marker, port, user, properties, unit_content, arg
                 or args[4:] != expected[1:]):
             raise Conflict("The dashboard process does not match its managed launcher")
     else:
-        expected = [args[0], "-B", marker] if args else []
-        if args != expected or len(args) != 3:
+        # The marker is the ordinary entry point from the configured root.
+        root = os.path.dirname(os.path.dirname(marker))
+        ordinary = [args[0], "-B", marker] if args else []
+        managed = [args[0], "-B", root + "/python/managed-overlay.py", root + "/source"] if args else []
+        if not args or args not in (ordinary, managed):
             raise Conflict("The WebUI process does not match its managed launcher")
+        expected = args
     expected_command = " ".join(expected)
     unit_commands = [line[10:] for line in unit_content.splitlines() if line.startswith("ExecStart=")]
     effective = properties.get("ExecStart", "")
@@ -199,7 +235,8 @@ def listener_identity(unit, marker, port, user):
     if pid <= 1:
         raise Conflict("A managed upstream service is inactive")
     process = Path("/proc") / str(pid)
-    if process.stat().st_uid != pwd.getpwnam(user).pw_uid:
+    user_uid = pwd.getpwnam(user).pw_uid
+    if process.stat().st_uid != user_uid:
         raise Conflict("A managed upstream process has an unexpected user")
     raw_args = (process / "cmdline").read_bytes().split(b"\0")
     if not raw_args or raw_args[-1] != b"" or any(not arg for arg in raw_args[:-1]):
@@ -209,6 +246,11 @@ def listener_identity(unit, marker, port, user):
     wrapper = root_owned_file("/usr/local/bin/hermes") if marker == "dashboard" else ""
     launcher = root_owned_file("/usr/local/lib/hermes-agent/.hermes/bin/hermes") if marker == "dashboard" else ""
     verify_unit_and_argv(unit, marker, port, user, properties, unit_content, args, wrapper, launcher)
+    if marker != "dashboard":
+        root = os.path.dirname(os.path.dirname(marker))
+        verify_webui_entrypoint(marker, user_uid)
+        if len(args) == 4:
+            root_owned_file(root + "/python/managed-overlay.py")
     executable = process / "exe"
     info = executable.stat()
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022

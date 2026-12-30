@@ -98,14 +98,27 @@ Assistant broker through the same authenticated control socket.
 The broker validates the socket directory and forwards
 bounded JSON-RPC frames only to the configured target. It opens the canonical
 systemd credential without following links, validates its owner and mode, and
-parses one bounded assignment as data. `LoadCredential` copies the fixed
-service-owned source into the transient unit's private read-only credential
-directory instead of interpreting it as a root `EnvironmentFile`.
+parses bounded plain `NAME=value` assignments as data. URL and header
+`${NAME}` references resolve only from this file. Values must be unquoted
+ASCII without control characters or backslashes. Duplicate names are rejected.
+`LoadCredential` copies the service-owned source into the transient unit's
+private read-only credential directory. The generated broker is root-only.
+The broker reserves transport headers and accepts the configured HTTP(S)
+endpoint path and query, including reverse-proxy prefixes. Requests cannot
+change the configured destination. It rejects missing references and unsafe
+header values.
 Its systemd unit has a runtime limit and control-group cleanup. The supervisor
 confirms the broker has stopped before acknowledging turn cleanup. The wrapper
 stops the adapter and supervisor on exit. The broker exits when its client
 disconnects, including during a blocked upstream request. A subsequent turn
 receives a new broker.
+If the Home Assistant broker fails before its socket becomes ready and its
+cleanup is confirmed, the turn continues without Home Assistant toolsets and
+reports their unavailability. Provider startup and unconfirmed cleanup failures
+still abort the turn. A remote Home Assistant outage after local socket readiness
+returns a broker error when a tool is called. It does not trigger this startup
+fallback. Invalid or missing runtime credentials can also cause the startup
+fallback. Correct the credential or connector configuration before retrying.
 One cross-process lock serializes all turns that use the delegation home. Each
 turn also runs under a Linux subreaper that stops and reaps the dedicated
 gateway and any other descendants that create new sessions. If cleanup cannot
@@ -128,6 +141,24 @@ temporary storage, a root-managed policy scope, a read-only workspace policy bin
 `ProtectSystem=strict` limits terminal and file writes to the explicitly
 writable Hermes home even though recoverable Hermes approval prompts are
 disabled for delegated turns.
+
+## External credential masks
+
+When delegation is enabled, declare
+`piserv_hermes_delegation_mcp_credential_paths` in the ignored
+`ansible/vars/hermes-agent.yml` file. List the absolute credential files or
+directories to hide from delegated processes, for example
+
+```yaml
+piserv_hermes_delegation_mcp_credential_paths:
+  - /etc/example-service
+```
+
+Carry forward all existing masks before upgrading. An explicit `[]` permits
+an installation with no external masks. The same list applies to the SSH
+wrapper and catalog discovery. Paths must contain only letters, digits,
+slashes, dots, underscores or hyphens, with no traversal components.
+Review the local list in check mode before deployment.
 
 ## Deploy
 

@@ -1,0 +1,79 @@
+---
+- name: Verify Home Assistant capability follows the user configuration
+  hosts: localhost
+  gather_facts: false
+  vars:
+    hermes_agent_home_assistant_mcp_name: home-assistant
+    hermes_agent_dashboard_bind_read_only_paths: []
+    hermes_agent_service_inaccessible_paths: []
+    hermes_agent_service_user_config_sha256: fixture
+    hermes_agent_runtime_generation: fixture
+    hermes_agent_runtime_venv: /opt/hermes/venv
+    hermes_agent_home: /var/lib/hermes-agent
+    hermes_agent_install_dir: /opt/hermes
+    hermes_agent_user: hermes-agent
+    hermes_agent_group: hermes-agent
+    hermes_agent_managed_dir: /opt/hermes/.hermes-managed
+    hermes_agent_binary_path: /usr/local/bin/hermes
+    hermes_agent_codex_home: /var/lib/hermes-agent/codex
+    hermes_agent_home_assistant_mcp_token_env_file: /does-not-exist/token.env
+    hermes_agent_manage_home_assistant_mcp: true
+    hermes_agent_manage_backup: false
+    hermes_agent_manage_dashboard_chat: false
+    hermes_agent_dashboard_host: 127.0.0.1
+    hermes_agent_dashboard_port: 9119
+    hermes_agent_effective_policy:
+      agent:
+        disabled_toolsets: []
+      platform_toolsets:
+        cli: [memory]
+      mcp_servers:
+        home-assistant:
+          enabled: false
+  tasks:
+    - name: Derive capabilities for a disabled connector
+      ansible.builtin.include_tasks: ../tasks/derive-service-capabilities.yml
+
+    - name: Render the restart unit without requiring a token
+      ansible.builtin.set_fact:
+        hermes_agent_test_unit: "{{ lookup('ansible.builtin.template', '../templates/hermes-agent-dashboard.service.j2') }}"
+
+    - name: Require disabled Home Assistant to have no environment file
+      ansible.builtin.assert:
+        that:
+          - not hermes_agent_service_uses_ha
+          - "'EnvironmentFile=' not in hermes_agent_test_unit"
+
+    - name: Select a deleted connector fixture
+      ansible.builtin.set_fact:
+        hermes_agent_effective_policy:
+          agent:
+            disabled_toolsets: []
+          platform_toolsets:
+            cli: [memory]
+          mcp_servers: {}
+
+    - name: Derive capabilities after deletion
+      ansible.builtin.include_tasks: ../tasks/derive-service-capabilities.yml
+
+    - name: Require the deleted connector to remain inactive
+      ansible.builtin.assert:
+        that: not hermes_agent_service_uses_ha
+
+    - name: Select an enabled connector fixture
+      ansible.builtin.set_fact:
+        hermes_agent_effective_policy:
+          agent:
+            disabled_toolsets: []
+          platform_toolsets:
+            cli: [memory]
+          mcp_servers:
+            home-assistant:
+              enabled: true
+
+    - name: Derive capabilities for an enabled connector
+      ansible.builtin.include_tasks: ../tasks/derive-service-capabilities.yml
+
+    - name: Require the enabled connector to be active
+      ansible.builtin.assert:
+        that: hermes_agent_service_uses_ha

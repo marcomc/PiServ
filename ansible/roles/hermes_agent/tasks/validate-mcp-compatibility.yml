@@ -1,47 +1,4 @@
 ---
-- name: Validate UniFi Network MCP discovery as the runtime identity
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/systemd-run
-      - --quiet
-      - --wait
-      - --pipe
-      - --service-type=exec
-      - "--uid={{ hermes_agent_user }}"
-      - "--gid={{ hermes_agent_group }}"
-      - --
-      - "{{ hermes_agent_runtime_venv }}/bin/python"
-      - -B
-      - -c
-      - "{{ lookup('ansible.builtin.file', 'probe-mcp.py') }}"
-      - unifi
-  register: hermes_agent_unifi_probe
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  no_log: true
-  when:
-    - hermes_agent_runtime_user_available
-    - hermes_agent_manage_unifi_network_mcp | bool
-    - not ansible_check_mode
-
-- name: Require UniFi Network MCP discovery
-  ansible.builtin.assert:
-    that:
-      - hermes_agent_unifi_probe.rc == 0
-      - "'MCP discovery succeeded:' in hermes_agent_unifi_probe.stdout"
-    fail_msg: UniFi Network MCP discovery failed under the runtime identity.
-  when:
-    - hermes_agent_manage_unifi_network_mcp | bool
-    - not ansible_check_mode
-
-- name: Validate the configured UniFi Hermes client
-  ansible.builtin.import_tasks: validate-unifi-client.yml
-  when:
-    - hermes_agent_runtime_user_available
-    - hermes_agent_manage_unifi_network_mcp | bool
-    - not ansible_check_mode
-
 - name: Validate messaging MCP discovery
   when:
     - hermes_agent_runtime_user_available
@@ -61,11 +18,11 @@
           - "--gid={{ hermes_agent_group }}"
           - "--setenv=HOME={{ hermes_agent_home }}"
           - "--setenv=HERMES_HOME={{ hermes_agent_home }}"
+          - "--setenv=PATH=/usr/local/bin:/usr/bin:/bin"
           - --
           - "{{ hermes_agent_runtime_venv }}/bin/python"
           - -B
-          - -c
-          - "{{ lookup('ansible.builtin.file', 'probe-mcp.py') }}"
+          - "{{ hermes_agent_install_dir }}/.hermes-probe-mcp.py"
           - bridge
           - "{{ hermes_agent_binary_path }}"
       become: true
@@ -85,7 +42,10 @@
 - name: Validate Home Assistant MCP discovery and client access
   when:
     - hermes_agent_runtime_user_available
-    - hermes_agent_manage_home_assistant_mcp | bool
+    - hermes_agent_service_uses_ha | default(false) | bool
+    - >-
+      (hermes_agent_overlay_migration.stdout | default(''))
+      in ['changed-ha-pending', 'current-ha-pending']
     - hermes_agent_effective_version is version(hermes_agent_mcp_serve_min_version, '>=')
     - not ansible_check_mode
   block:
@@ -99,15 +59,16 @@
           - --service-type=exec
           - "--uid={{ hermes_agent_user }}"
           - "--gid={{ hermes_agent_group }}"
-          - "--property=EnvironmentFile={{ hermes_agent_home_assistant_mcp_token_env_file }}"
+          - "--property=EnvironmentFile=-{{ hermes_agent_home_assistant_mcp_token_env_file }}"
+          - "--setenv=HOME={{ hermes_agent_home }}"
+          - "--setenv=HERMES_HOME={{ hermes_agent_home }}"
+          - "--setenv=PATH=/usr/local/bin:/usr/bin:/bin"
           - --
           - "{{ hermes_agent_runtime_venv }}/bin/python"
           - -B
-          - -c
-          - "{{ lookup('ansible.builtin.file', 'probe-mcp.py') }}"
-          - http
-          - "{{ hermes_agent_home_assistant_mcp_url }}"
-          - "{{ hermes_agent_home_assistant_mcp_token_env_var }}"
+          - "{{ hermes_agent_install_dir }}/.hermes-probe-mcp.py"
+          - configured-http
+        stdin: "{{ hermes_agent_service_ha_connector | to_json }}"
       become: true
       register: hermes_agent_ha_probe
       changed_when: false
@@ -132,12 +93,11 @@
           - --service-type=exec
           - "--uid={{ hermes_agent_user }}"
           - "--gid={{ hermes_agent_group }}"
-          - "--property=EnvironmentFile={{ hermes_agent_home_assistant_mcp_token_env_file }}"
-          - >-
-            --property=BindReadOnlyPaths={{ hermes_agent_managed_config_path
-            }}:{{ hermes_agent_home }}/config.yaml
+          - "--property=EnvironmentFile=-{{ hermes_agent_home_assistant_mcp_token_env_file }}"
+          - "--setenv=HERMES_MANAGED_DIR={{ hermes_agent_managed_dir }}"
           - "--setenv=HOME={{ hermes_agent_home }}"
           - "--setenv=HERMES_HOME={{ hermes_agent_home }}"
+          - "--setenv=PATH=/usr/local/bin:/usr/bin:/bin"
           - --
           - "{{ hermes_agent_binary_path }}"
           - mcp
@@ -164,3 +124,23 @@
       ansible.builtin.assert:
         that: hermes_agent_client_connected | bool
         fail_msg: Hermes could not discover Home Assistant tools using its configured MCP client.
+
+- name: Complete pending HA validation after discovery or manual removal
+  when:
+    - hermes_agent_runtime_user_available
+    - not ansible_check_mode
+    - hermes_agent_effective_version is version(hermes_agent_mcp_serve_min_version, '>=')
+    - >-
+      (hermes_agent_overlay_migration.stdout | default(''))
+      in ['changed-ha-pending', 'current-ha-pending']
+  become: true
+  become_user: "{{ hermes_agent_user }}"
+  ansible.builtin.command:
+    argv:
+      - "{{ hermes_agent_runtime_venv }}/bin/python"
+      - -B
+      - "{{ hermes_agent_install_dir }}/.hermes-migrate-user-config.py"
+      - "{{ hermes_agent_home }}/config.yaml"
+      - --complete-ha-validation
+  changed_when: true
+  no_log: true

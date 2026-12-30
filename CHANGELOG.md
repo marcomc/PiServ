@@ -4,6 +4,15 @@
 
 ## [0.8.0] - Unreleased
 
+- Preserve user-managed Hermes models, plugins, MCP servers, skills and scheduled
+  jobs across Ansible runs, backups and restoration.
+- Use Hermes-managed `uvx` for user-owned MCP servers. Preserve its tool store
+  in backups and exclude regenerable standard uv caches.
+- Retire the UniFi-specific MCP installer while retaining existing installations,
+  credentials and user configuration for migration.
+- Seed the Home Assistant connector by default while allowing its manual update
+  or removal. Keep delegation credential masks in private host-local settings.
+
 - Support a separate authenticated LAN HTTPS hostname for Hermes WebUI,
   alongside the Desktop backend. Document the external DNS prerequisites.
 - Add an Ansible entry point for the two private Hermes Tailscale Service

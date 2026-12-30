@@ -1,0 +1,141 @@
+---
+# Run with --tags always,hermes-provider-key.
+- name: Exercise provider key convergence in a temporary directory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    hermes_agent_runtime_user_available: true
+    hermes_agent_checkout:
+      stat:
+        exists: true
+    hermes_agent_overlay_paths:
+      results:
+        - {}
+        - stat:
+            exists: true
+    hermes_agent_user: "{{ lookup('pipe', 'id -un') }}"
+    hermes_agent_group: "{{ lookup('pipe', 'id -gn') }}"
+    hermes_agent_home: "{{ hermes_agent_fixture_dir.path }}"
+  tasks:
+    - name: Require the focused task selection
+      ansible.builtin.assert:
+        that:
+          - "'hermes-provider-key' in ansible_run_tags"
+          - "'all' not in ansible_run_tags"
+      tags: [always]
+
+    - name: Create a private fixture directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: hermes_agent_fixture_dir
+      tags: [always]
+
+    - name: Seed manual environment settings
+      ansible.builtin.copy:
+        dest: "{{ hermes_agent_fixture_dir.path }}/.env"
+        content: |
+          OTHER_SETTING=preserved
+          OPENAI_API_KEY=manual-key
+        mode: "0600"
+      tags: [always]
+
+    - name: Apply an explicit key to an existing overlay
+      ansible.builtin.import_tasks: ../tasks/configure.yml
+      vars:
+        hermes_agent_openai_api_key: supplied-key
+
+    - name: Read the updated environment
+      ansible.builtin.slurp:
+        src: "{{ hermes_agent_fixture_dir.path }}/.env"
+      register: hermes_agent_updated_env
+      tags: [always]
+
+    - name: Require the supplied key and manual settings
+      ansible.builtin.assert:
+        that:
+          - (hermes_agent_updated_env.content | b64decode) == "OTHER_SETTING=preserved\nOPENAI_API_KEY=supplied-key\n"
+      tags: [always]
+
+    - name: Run the provider-key notifications
+      ansible.builtin.meta: flush_handlers
+      tags: [always]
+
+    - name: Require the Gateway refresh notification
+      ansible.builtin.assert:
+        that: hermes_agent_fixture_gateway_refreshed | default(false)
+      tags: [always]
+
+    - name: Reset the fixture notification state
+      ansible.builtin.set_fact:
+        hermes_agent_fixture_gateway_refreshed: false
+      tags: [always]
+
+    - name: Apply the same explicit key again
+      ansible.builtin.import_tasks: ../tasks/configure.yml
+      vars:
+        hermes_agent_openai_api_key: supplied-key
+
+    - name: Flush repeated provisioning notifications
+      ansible.builtin.meta: flush_handlers
+      tags: [always]
+
+    - name: Inspect the converged environment
+      ansible.builtin.stat:
+        path: "{{ hermes_agent_fixture_dir.path }}/.env"
+      register: hermes_agent_converged_env
+      tags: [always]
+
+    - name: Require repeated provisioning to be idempotent
+      ansible.builtin.assert:
+        that:
+          - not hermes_agent_provider_key_update.changed
+          - not (hermes_agent_fixture_gateway_refreshed | default(false))
+      tags: [always]
+
+    - name: Restore a manually managed key
+      ansible.builtin.copy:
+        dest: "{{ hermes_agent_fixture_dir.path }}/.env"
+        content: |
+          OTHER_SETTING=preserved
+          OPENAI_API_KEY=manual-key
+        mode: "0600"
+      tags: [always]
+
+    - name: Inspect the manually managed environment
+      ansible.builtin.stat:
+        path: "{{ hermes_agent_fixture_dir.path }}/.env"
+      register: hermes_agent_manual_env
+      tags: [always]
+
+    - name: Leave the key empty to preserve manual state
+      ansible.builtin.import_tasks: ../tasks/configure.yml
+      vars:
+        hermes_agent_openai_api_key: ""
+
+    - name: Inspect the preserved environment
+      ansible.builtin.stat:
+        path: "{{ hermes_agent_fixture_dir.path }}/.env"
+      register: hermes_agent_preserved_env
+      tags: [always]
+
+    - name: Require unchanged content and private permissions
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_preserved_env.stat.checksum == hermes_agent_manual_env.stat.checksum
+          - hermes_agent_preserved_env.stat.checksum != hermes_agent_converged_env.stat.checksum
+          - hermes_agent_preserved_env.stat.mode == '0600'
+      tags: [always]
+
+    - name: Remove the private fixture directory
+      ansible.builtin.file:
+        path: "{{ hermes_agent_fixture_dir.path }}"
+        state: absent
+      tags: [always]
+  handlers:
+    - name: Restart Hermes Agent dashboard
+      ansible.builtin.debug:
+        msg: Fixture handler acknowledged.
+    - name: Reload active Gateway after Agent configuration changes
+      ansible.builtin.set_fact:
+        hermes_agent_fixture_gateway_refreshed: true

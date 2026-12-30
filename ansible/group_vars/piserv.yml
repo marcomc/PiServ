@@ -104,15 +104,6 @@ piserv_hermes_mcp_ssh_source_authorized_keys_path: >-
 # A separate restricted principal exposes a bounded agent turn. The existing
 # messaging bridge remains permanently bound to `hermes mcp-serve`.
 piserv_hermes_agent_home_assistant_mcp_name: home-assistant-assist
-piserv_hermes_agent_manage_unifi_network_mcp: true
-piserv_unifi_network_mcp_host: ""
-piserv_unifi_network_mcp_version: latest
-piserv_unifi_network_mcp_site: default
-piserv_unifi_network_mcp_verify_ssl: true
-piserv_unifi_network_mcp_ssl_fingerprint: ""
-piserv_unifi_network_mcp_username: ""
-piserv_unifi_network_mcp_allow_writes: true
-piserv_unifi_network_mcp_allow_deletes: true
 piserv_hermes_agent_enabled_toolsets:
   - file
   - memory
@@ -180,7 +171,7 @@ piserv_hermes_delegation_mcp_native_toolsets:
   - todo
 piserv_hermes_delegation_mcp_integration_toolsets: >-
   {{ [piserv_hermes_agent_home_assistant_mcp_name]
-  if (piserv_hermes_agent_manage_home_assistant_mcp | bool) else [] }}
+  if (hermes_agent_service_uses_ha | default(piserv_hermes_agent_manage_home_assistant_mcp) | bool) else [] }}
 # Both clients share this application-facing mount, one at a time.
 pcloudcc_mount_root: /mnt/pcloud
 pcloudcc_switching_enabled: true

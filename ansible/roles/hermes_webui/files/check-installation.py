@@ -76,7 +76,19 @@ def inspect(root, user, group, home, agent, rotate):
     if "python" in names:
         python = root / "python"
         controlled(python)
-        require({p.name for p in python.iterdir()} <= {"yaml"}, python)
+        helpers = {"managed-overlay.py", "credentials.py"}
+        require({p.name for p in python.iterdir()} <= {"yaml", *helpers}, python)
+        for name in helpers:
+            helper = python / name
+            if os.path.lexists(helper):
+                info = helper.lstat()
+                require(
+                    stat.S_ISREG(info.st_mode)
+                    and info.st_nlink == 1
+                    and info.st_uid == info.st_gid == 0
+                    and stat.S_IMODE(info.st_mode) == 0o644,
+                    helper,
+                )
         link = python / "yaml"
         if os.path.lexists(link):
             require(

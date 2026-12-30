@@ -94,6 +94,66 @@ class BackupStateTests(unittest.TestCase):
         self.assertFalse(BACKUP.valid_name("../escape"))
         self.assertFalse(BACKUP.valid_name("/escape"))
 
+    def test_user_mcp_dependencies_are_not_treated_as_runtime_cache(self):
+        """Retain manually managed MCP code and its nested dependencies."""
+        for name in ("custom-mcp/.venv/bin/tool", "custom-mcp/node_modules/pkg/index.js",
+                     "custom-mcp/.git/config", "tools/manual-mcp"):
+            path = self.home / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("user-managed")
+        name, _ = BACKUP.backup(self.home, self.output, 30)
+        with zipfile.ZipFile(self.output / name) as archive:
+            for name in ("custom-mcp/.venv/bin/tool", "custom-mcp/node_modules/pkg/index.js",
+                         "custom-mcp/.git/config", "tools/manual-mcp"):
+                self.assertEqual(archive.read(name), b"user-managed")
+
+    def test_only_standard_uv_cache_is_reconstructed(self):
+        """Exclude only uv cache directories while restoring user data and secrets."""
+        files = {
+            ".cache/uv/archive-v0/package/module.py": b"disposable",
+            "profiles/delegation/.cache/uv/archive-v0/package/module.py": b"disposable",
+            "profiles/other/.cache/uv/package": b"disposable",
+            "profiles/delegation/.cache/other/token": b"profile private",
+            "profiles/delegation/config.yaml": b"profile config",
+            "profiles/delegation/nested/.cache/uv/user": b"keep nested",
+            "profiles/delegation/.cache/uv-other/secret": b"keep adjacent",
+            "profiles/.hidden/.cache/uv/secret": b"keep non-profile",
+            "profiles/Bad/.cache/uv/secret": b"keep non-profile",
+            "cache/uvx/user": b"keep old path",
+            "cache/other/credentials": b"private",
+            ".cache/other/user-file": b"keep",
+            "config.yaml": b"mcp_servers: {manual: {command: uvx}}\n",
+            "credentials.env": b"private token",
+        }
+        for name, content in files.items():
+            path = self.home / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        linked = self.home / "profiles/linked/.cache/uv"
+        linked.parent.mkdir(parents=True)
+        linked.symlink_to("../../../cache/other", target_is_directory=True)
+        name, _ = BACKUP.backup(self.home, self.output, 30)
+        destination = self.root / "restore"
+        destination.mkdir(mode=0o700)
+        BACKUP.restore(self.output / name, destination)
+        self.assertTrue((destination / "profiles/linked/.cache/uv").is_symlink())
+        self.assertEqual(os.readlink(destination / "profiles/linked/.cache/uv"), "../../../cache/other")
+        self.assertFalse((destination / ".cache/uv").exists())
+        self.assertFalse((destination / "profiles/delegation/.cache/uv").exists())
+        self.assertFalse((destination / "profiles/other/.cache/uv").exists())
+        for path, content in files.items():
+            if content != b"disposable":
+                self.assertEqual((destination / path).read_bytes(), content)
+
+    def test_external_plugin_symlink_fails_without_publication(self):
+        """An external user resource requires an explicit recovery plan."""
+        plugin = self.home / "plugins/custom"
+        plugin.mkdir(parents=True)
+        (plugin / "dependency").symlink_to(self.root / "external")
+        with self.assertRaisesRegex(ValueError, "outside the backup home"):
+            BACKUP.backup(self.home, self.output, 30)
+        self.assertEqual(list(self.output.iterdir()), [])
+
     def test_sqlite_wal_snapshot(self):
         """Restore committed WAL data without copying live sidecars."""
         db = sqlite3.connect(self.home / "state.db")

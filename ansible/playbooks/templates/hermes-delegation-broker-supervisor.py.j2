@@ -15,12 +15,16 @@ import tempfile
 import time
 
 PROVIDER = "/usr/local/libexec/hermes-agent/hermes-delegation-provider.py"
-HOME_ASSISTANT = {{ (piserv_hermes_agent_manage_home_assistant_mcp | bool) | ternary('True', 'False') }}
+HOME_ASSISTANT = {{ (hermes_agent_service_uses_ha | default(piserv_hermes_agent_manage_home_assistant_mcp) | bool) | ternary('True', 'False') }}
 BROKER_WRAPPER = {{ piserv_hermes_delegation_mcp_broker_wrapper_path | to_json }}
 TIMEOUT = {{ piserv_hermes_delegation_mcp_timeout_seconds | int }}
 GRACE = {{ piserv_hermes_delegation_mcp_terminate_grace_seconds | int }}
 AGENT = {{ hermes_agent_user | to_json }}
 CONTROL = os.environ["HERMES_DELEGATION_CONTROL_SOCKET"]
+
+
+class BrokerReadinessError(RuntimeError):
+    """The broker did not become ready, after its cleanup was confirmed."""
 
 
 def receive_line(connection):
@@ -122,7 +126,7 @@ def broker(account, *, provider):
             except FileNotFoundError:
                 pass
             if launcher.poll() is not None or time.monotonic() >= deadline:
-                raise RuntimeError("broker startup failed")
+                raise BrokerReadinessError("broker startup failed")
             time.sleep(0.05)
         yield str(path)
     finally:
@@ -136,7 +140,14 @@ def serve_turn(connection):
     account = pwd.getpwnam(AGENT)
     with contextlib.ExitStack() as stack:
         provider = stack.enter_context(broker(account, provider=True))
-        ha = stack.enter_context(broker(account, provider=False)) if HOME_ASSISTANT else None
+        ha = None
+        if HOME_ASSISTANT:
+            try:
+                ha = stack.enter_context(broker(account, provider=False))
+            except BrokerReadinessError:
+                # The context manager has already confirmed cleanup. Other
+                # startup errors and all cleanup failures remain fatal.
+                pass
         connection.sendall(json.dumps({"socket": ha, "provider": provider}).encode() + b"\n")
         connection.settimeout(TIMEOUT + GRACE + 15)
         request = receive_line(connection)

@@ -72,6 +72,36 @@
     - name: Accept bounded Hermes delegation MCP settings
       ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
 
+    - name: Accept a custom effective HA connector with URL and header references
+      ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
+      vars:
+        hermes_agent_service_uses_ha: true
+        hermes_agent_service_ha_connector:
+          url: ${HA_BASE}/api/mcp
+          headers:
+            Authorization: Bearer ${HASS_MCP_TOKEN}
+            X-Client: ${CLIENT_ID}
+
+    - name: Reject a non-string HA header before broker publication
+      block:
+        - name: Validate an invalid HA header
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
+          vars:
+            hermes_agent_service_uses_ha: true
+            hermes_agent_service_ha_connector:
+              url: https://example.invalid/api/mcp
+              headers:
+                X-Client: 42
+
+        - name: Fail if the non-string header was accepted
+          ansible.builtin.fail:
+            msg: Invalid HA header was accepted.
+      rescue:
+        - name: Require failure in the connector validation
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Require an HTTP connector for the isolated HA broker'
+
     - name: Accept a native-only delegation policy when Home Assistant is disabled
       ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
       vars:

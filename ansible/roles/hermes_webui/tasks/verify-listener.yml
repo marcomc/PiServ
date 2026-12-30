@@ -1,20 +1,14 @@
 ---
 - name: Verify the managed WebUI listener and read-only policy mounts
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/python3
-      - -c
-      - "{{ lookup('ansible.builtin.file', 'inspect-service.py') }}"
-      - "{{ hermes_webui_service_name }}"
-      - "{{ hermes_webui_repo_root }}"
-      - "{{ hermes_webui_bind_port | string }}"
-      - "{{ hermes_webui_runtime_user }}"
-      - listener
-      - "{{ hermes_webui_hermes_home }}"
-      - "{{ hermes_webui_managed_config }}"
-      - "{{ hermes_webui_workspace_policy }}"
+  ansible.builtin.script:
+    cmd: >-
+      inspect-service.py {{ hermes_webui_service_name | quote }} {{ hermes_webui_repo_root | quote }}
+      {{ hermes_webui_bind_port | string | quote }} {{ hermes_webui_runtime_user | quote }} listener
+      {{ hermes_webui_hermes_home | quote }} {{ hermes_webui_managed_dir | quote }}
+      {{ hermes_webui_workspace_policy | default('', true) | quote }}
+    executable: /usr/bin/python3
   register: hermes_webui_socket
   changed_when: false
   retries: 30
   delay: 2
-  until: hermes_webui_socket.rc == 0 and hermes_webui_socket.stdout == 'current'
+  until: hermes_webui_socket.rc == 0 and (hermes_webui_socket.stdout | trim) == 'current'

@@ -56,3 +56,46 @@
       by the Hermes runtime user; system paths and directories owned by another
       service are not safe backup targets.
   when: hermes_agent_manage_backup
+
+- name: Require explicit, distinct external credential file paths
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_backup_external_files | length <= 64
+      - hermes_agent_backup_external_files | unique | length == hermes_agent_backup_external_files | length
+      - item is match('^(/[a-zA-Z0-9._-]+)+$')
+      - item is not search('/[.]{1,2}(/|$)')
+      - item is not match('^' ~ (hermes_agent_home | regex_escape) ~ '(/|$)')
+      - item is not match('^' ~ (hermes_agent_backup_dir | regex_escape) ~ '(/|$)')
+      - item | dirname not in ['/', '/tmp', '/var', '/etc', '/usr', '/run', '/home', '/opt']
+    fail_msg: External backup paths must name distinct files in dedicated directories.
+  loop: "{{ hermes_agent_backup_external_files }}"
+  when: hermes_agent_manage_backup
+
+- name: Authenticate external credential sources before service changes
+  ansible.builtin.script:
+    cmd: >-
+      {{ (role_path ~ '/files/backup-state.py') | quote }} check-sources {{ hermes_agent_home | quote }} credential
+      {{ hermes_agent_backup_external_files | map('quote') | join(' ') }}
+    executable: /usr/bin/python3
+  changed_when: false
+  check_mode: false
+  no_log: true
+  when:
+    - hermes_agent_manage_backup
+    - hermes_agent_backup_external_files | length > 0
+
+- name: Require explicit, distinct external artifact file paths
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_backup_external_artifact_files | length <= 64
+      - >-
+        (hermes_agent_backup_external_files + hermes_agent_backup_external_artifact_files) | unique | length ==
+        (hermes_agent_backup_external_files + hermes_agent_backup_external_artifact_files) | length
+      - item is match('^(/[a-zA-Z0-9._-]+)+$')
+      - item is not search('/[.]{1,2}(/|$)')
+      - item is not match('^' ~ (hermes_agent_home | regex_escape) ~ '(/|$)')
+      - item is not match('^' ~ (hermes_agent_backup_dir | regex_escape) ~ '(/|$)')
+      - item | dirname not in ['/', '/tmp', '/var', '/etc', '/usr', '/run', '/home', '/opt']
+    fail_msg: External artifacts must name distinct files in dedicated directories.
+  loop: "{{ hermes_agent_backup_external_artifact_files }}"
+  when: hermes_agent_manage_backup

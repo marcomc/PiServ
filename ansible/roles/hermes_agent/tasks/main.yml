@@ -60,6 +60,9 @@
 - name: Validate Hermes Agent runtime access to backup storage
   ansible.builtin.include_tasks: validate-backup-access.yml
 
+- name: Authenticate external artifacts as the backup identity
+  ansible.builtin.import_tasks: validate-backup-artifacts.yml
+
 - name: Install Hermes Agent system packages
   ansible.builtin.apt:
     name: "{{ hermes_agent_packages }}"
@@ -67,8 +70,18 @@
     update_cache: true
     cache_valid_time: 3600
 
-- name: Validate the operator-provisioned Home Assistant MCP token
+- name: Inspect managed policy before initial Home Assistant provisioning
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_managed_config_path }}"
+    follow: false
+  register: hermes_agent_existing_overlay
+  check_mode: false
+
+- name: Validate the Home Assistant MCP token when seeding
   ansible.builtin.import_tasks: validate-home-assistant-mcp-token.yml
+  when: >-
+    hermes_agent_reseed_home_assistant_mcp | bool or
+    not hermes_agent_existing_overlay.stat.exists
 
 - name: Install resolved Hermes Agent runtime
   ansible.builtin.import_tasks: install-hermes.yml

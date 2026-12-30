@@ -5,6 +5,7 @@
   gather_facts: false
   vars:
     hermes_agent_home: /var/lib/hermes-agent
+    hermes_agent_managed_config_path: /nonexistent-piserv-delegation-check-fixture/config.yaml
     hermes_agent_home_assistant_mcp_token_env_file: >-
       /var/lib/hermes-agent/home-assistant-mcp.env
     hermes_agent_binary_path: /usr/local/bin/hermes
@@ -67,6 +68,140 @@
       - todo
     piserv_hermes_delegation_mcp_integration_toolsets: []
   tasks:
+    - name: Exercise migration classification with an existing legacy scope
+      tags: [migration-classification]
+      vars:
+        piserv_hermes_delegation_mcp_managed_dir: "{{ migration_fixture.path }}/legacy/delegation"
+        hermes_agent_managed_config_path: "{{ migration_fixture.path }}/config.yaml"
+      block:
+        - name: Create a private migration fixture
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: hermes-migration-check-
+          register: migration_fixture
+          check_mode: false
+
+        - name: Create the legacy managed scope
+          ansible.builtin.file:
+            path: "{{ piserv_hermes_delegation_mcp_managed_dir }}"
+            state: directory
+            mode: "0700"
+          check_mode: false
+
+        - name: Extract the production inspection and classification tasks
+          ansible.builtin.copy:
+            dest: "{{ migration_fixture.path }}/classify.yml"
+            mode: "0600"
+            content: >-
+              {{ lookup('ansible.builtin.file', playbook_dir ~
+                 '/../tasks/hermes-delegation-mcp-adapter.yml') | from_yaml |
+                 selectattr('name', 'in', [
+                   'Inspect the Hermes delegation managed-scope parent',
+                   'Inspect the Hermes delegation managed scope',
+                   'Inspect the authoritative Hermes configuration for delegation',
+                   'Classify a fresh check-mode Hermes delegation simulation'
+                 ]) | list | to_nice_yaml(indent=2) }}
+          check_mode: false
+
+        - name: Classify the legacy scope without the authoritative configuration
+          ansible.builtin.include_tasks: "{{ migration_fixture.path }}/classify.yml"
+
+        - name: Require deferral only in check mode during migration
+          ansible.builtin.assert:
+            that:
+              - piserv_hermes_delegation_mcp_managed_state.stat.exists
+              - not piserv_hermes_delegation_mcp_base_config_state.stat.exists
+              - piserv_hermes_delegation_mcp_is_fresh_check_mode == ansible_check_mode
+
+        - name: Reject an unsafe existing scope during check-mode migration
+          when: ansible_check_mode
+          block:
+            - name: Replace the legacy scope with a symlink
+              ansible.builtin.file:
+                path: "{{ piserv_hermes_delegation_mcp_managed_dir }}"
+                state: absent
+              check_mode: false
+
+            - name: Link the legacy scope to the fixture parent
+              ansible.builtin.file:
+                src: "{{ migration_fixture.path }}/legacy"
+                path: "{{ piserv_hermes_delegation_mcp_managed_dir }}"
+                state: link
+              check_mode: false
+
+            - name: Inspect the unsafe scope without an authoritative configuration
+              ansible.builtin.include_tasks: "{{ migration_fixture.path }}/classify.yml"
+
+            - name: Require the unsafe scope to be deferred
+              ansible.builtin.assert:
+                that:
+                  - piserv_hermes_delegation_mcp_managed_state.stat.islnk
+                  - not piserv_hermes_delegation_mcp_base_config_state.stat.exists
+                  - piserv_hermes_delegation_mcp_is_fresh_check_mode
+
+            - name: Extract the production scope authentication task
+              ansible.builtin.copy:
+                dest: "{{ migration_fixture.path }}/authenticate.yml"
+                mode: "0600"
+                content: >-
+                  {{ [lookup('ansible.builtin.file', playbook_dir ~
+                     '/../tasks/hermes-delegation-mcp-adapter.yml') | from_yaml |
+                     selectattr('name', 'equalto', 'Authenticate the Hermes delegation managed scope') |
+                     first] | to_nice_yaml(indent=2) }}
+              check_mode: false
+
+            - name: Require rejection by production scope authentication
+              block:
+                - name: Authenticate the unsafe fixture scope
+                  ansible.builtin.include_tasks: "{{ migration_fixture.path }}/authenticate.yml"
+
+                - name: Fail if the unsafe scope was accepted
+                  ansible.builtin.fail:
+                    msg: An existing symlink must be rejected during check-mode deferral.
+              rescue:
+                - name: Require failure from the production authentication task
+                  ansible.builtin.assert:
+                    that:
+                      - >-
+                        ansible_failed_task.name ==
+                        'Authenticate the Hermes delegation managed scope'
+
+            - name: Remove the unsafe scope link
+              ansible.builtin.file:
+                path: "{{ piserv_hermes_delegation_mcp_managed_dir }}"
+                state: absent
+              check_mode: false
+
+            - name: Restore the legacy scope directory
+              ansible.builtin.file:
+                path: "{{ piserv_hermes_delegation_mcp_managed_dir }}"
+                state: directory
+                mode: "0700"
+              check_mode: false
+
+        - name: Publish the authoritative configuration in the fixture
+          ansible.builtin.copy:
+            dest: "{{ hermes_agent_managed_config_path }}"
+            content: "---\n{}\n"
+            mode: "0600"
+          check_mode: false
+
+        - name: Classify the migrated scope
+          ansible.builtin.include_tasks: "{{ migration_fixture.path }}/classify.yml"
+
+        - name: Require no deferral after the authoritative configuration exists
+          ansible.builtin.assert:
+            that:
+              - piserv_hermes_delegation_mcp_base_config_state.stat.exists
+              - not piserv_hermes_delegation_mcp_is_fresh_check_mode
+      always:
+        - name: Remove the private migration fixture
+          ansible.builtin.file:
+            path: "{{ migration_fixture.path }}"
+            state: absent
+          when: migration_fixture.path is defined
+          check_mode: false
+
     - name: Defer native-only delegation artifacts on a fresh check-mode host
       ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-adapter.yml
 

@@ -16,7 +16,7 @@
     path: "{{ item }}"
     follow: false
     checksum_algorithm: sha256
-  loop: "{{ [hermes_webui_managed_config, hermes_webui_workspace_policy] | reject('equalto', '') | list }}"
+  loop: "{{ [hermes_webui_managed_dir ~ '/config.yaml', hermes_webui_workspace_policy] | reject('equalto', '') | list }}"
   register: hermes_webui_policy_sources
   no_log: true
 
@@ -57,12 +57,17 @@
     - name: Install the pinned WebUI without modifying Agent dependencies
       ansible.builtin.include_tasks: source.yml
 
+    - name: Inspect the installed credential helper for check mode
+      ansible.builtin.stat:
+        path: "{{ hermes_webui_repo_root }}/python/credentials.py"
+        follow: false
+      register: hermes_webui_credential_helper
+
     - name: Publish WebUI credentials and environment together
       ansible.builtin.command:
         argv:
           - /usr/bin/python3
-          - -c
-          - "{{ lookup('ansible.builtin.file', 'credentials.py') }}"
+          - "{{ hermes_webui_repo_root }}/python/credentials.py"
           - "{{ hermes_webui_repo_root }}"
         stdin: >-
           {{ {'check': ansible_check_mode, 'rotate': hermes_webui_password_regenerate,
@@ -70,6 +75,7 @@
               'environment': lookup('ansible.builtin.template', 'hermes-webui.env.j2')} | to_json }}
       register: hermes_webui_credentials
       check_mode: false
+      when: not ansible_check_mode or hermes_webui_credential_helper.stat.exists
       changed_when: hermes_webui_credentials.stdout == 'changed'
       no_log: true
       notify: Restart hermes-webui

@@ -1,0 +1,14 @@
+---
+- name: Require safe service-specific inaccessible paths
+  ansible.builtin.assert:
+    that:
+      - item is match('^(/[a-zA-Z0-9._-]+)+$')
+      - item is not search('/[.]{1,2}(/|$)')
+      - item not in ['/', '/etc', '/var', '/usr', '/run', '/home', '/opt', '/tmp']
+      - item != hermes_agent_home
+      - not hermes_agent_home.startswith(item ~ '/')
+      - not item.startswith(hermes_agent_home ~ '/')
+      - item != hermes_agent_install_dir
+      - not hermes_agent_install_dir.startswith(item ~ '/')
+      - not item.startswith(hermes_agent_install_dir ~ '/')
+  loop: "{{ hermes_agent_service_inaccessible_paths }}"

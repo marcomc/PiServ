@@ -4,6 +4,11 @@
   gather_facts: true
   become: true
   vars:
+    hermes_agent_install_dir: /usr/local/lib/hermes-agent
+    hermes_agent_home_assistant_mcp_token_env_file: >-
+      {{ piserv_hermes_agent_home_assistant_mcp_token_env_file |
+         default(hermes_agent_home ~ '/home-assistant-mcp.env') }}
+    hermes_agent_managed_dir: "{{ hermes_agent_install_dir }}/.hermes-managed"
     hermes_agent_provider: openai-api
     hermes_agent_model: gpt-6-luna
     hermes_agent_fallback_providers:
@@ -47,6 +52,19 @@
       - ../vars/external-storage.yml
       - ../vars/external-storage.yml.example
   pre_tasks:
+    - name: Validate delegation credential paths
+      ansible.builtin.include_tasks: ../tasks/hermes-delegation-credential-paths.yml
+      when: piserv_hermes_delegation_mcp_ssh_manage | bool
+
+    - name: Validate the managed policy directory used by delegation
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_managed_dir is defined
+          - hermes_agent_managed_dir is match('^/[A-Za-z0-9_./-]+/[.]hermes-managed$')
+          - "'/../' not in hermes_agent_managed_dir"
+          - "'/./' not in hermes_agent_managed_dir"
+      when: piserv_hermes_delegation_mcp_ssh_manage | bool
+
     - name: Validate concrete external backup storage identity and layout
       ansible.builtin.include_tasks: ../tasks/external-storage-preflight.yml
 
@@ -54,10 +72,6 @@
       ansible.builtin.import_tasks: ../tasks/network/listener-preflight.yml
       vars:
         network_listener_bind_address: "{{ piserv_hermes_agent_dashboard_host }}"
-
-    - name: Identify managed Hermes services before UniFi changes
-      ansible.builtin.import_tasks: ../tasks/hermes-unifi-services.yml
-      when: piserv_hermes_agent_manage_unifi_network_mcp | bool
 
     - name: Authenticate and create the Hermes policy parent chain
       ansible.builtin.include_tasks: ../tasks/hermes-policy-parent-chain.yml
@@ -85,80 +99,6 @@
           (piserv_hermes_policy_directory_postcreate.stat.exists |
           default(false))
 
-    - name: Determine whether Hermes requires project CLI orchestration
-      ansible.builtin.set_fact:
-        piserv_hermes_homeassistant_cli_required: >-
-          {{
-            piserv_hermes_agent_manage_home_assistant_mcp | bool and
-            'terminal' in piserv_hermes_agent_enabled_toolsets
-          }}
-
-    - name: Determine whether the Hermes runtime identity is required
-      ansible.builtin.set_fact:
-        piserv_hermes_runtime_required: >-
-          {{ piserv_hermes_homeassistant_cli_required or
-             (piserv_hermes_agent_manage_unifi_network_mcp | bool) }}
-
-    - name: Preflight the Hermes runtime identity before project CLI setup
-      ansible.builtin.include_role:
-        name: hermes_agent
-        tasks_from: runtime-user.yml
-      vars:
-        hermes_agent_runtime_user_phase: preflight
-        hermes_agent_manage_backup: true
-        hermes_agent_backup_group: external-data
-      when: piserv_hermes_runtime_required
-
-    - name: Establish the Hermes runtime identity before project CLI setup
-      ansible.builtin.include_role:
-        name: hermes_agent
-        tasks_from: runtime-user.yml
-      vars:
-        hermes_agent_runtime_user_phase: mutate
-        hermes_agent_manage_backup: true
-        hermes_agent_backup_group: external-data
-      when: piserv_hermes_runtime_required
-
-    - name: Provision dedicated UniFi credentials from the operator vault
-      ansible.builtin.include_tasks: ../tasks/hermes-unifi-credentials.yml
-      when:
-        - piserv_hermes_agent_manage_unifi_network_mcp | bool
-        - piserv_unifi_network_mcp_provision_credentials | default(false) | bool
-        - hermes_agent_runtime_user_available | default(false)
-
-    - name: Install the UniFi Network MCP for Hermes
-      ansible.builtin.include_role:
-        name: unifi_network_mcp
-      vars:
-        unifi_network_mcp_host: "{{ piserv_unifi_network_mcp_host }}"
-        unifi_network_mcp_version: "{{ piserv_unifi_network_mcp_version }}"
-        unifi_network_mcp_site: "{{ piserv_unifi_network_mcp_site }}"
-        unifi_network_mcp_verify_ssl: "{{ piserv_unifi_network_mcp_verify_ssl }}"
-        unifi_network_mcp_ssl_fingerprint: "{{ piserv_unifi_network_mcp_ssl_fingerprint }}"
-        unifi_network_mcp_username: "{{ piserv_unifi_network_mcp_username }}"
-        unifi_network_mcp_allow_writes: "{{ piserv_unifi_network_mcp_allow_writes }}"
-        unifi_network_mcp_allow_deletes: "{{ piserv_unifi_network_mcp_allow_deletes }}"
-        unifi_network_mcp_runtime_user: hermes-agent
-        unifi_network_mcp_credential_group: hermes-agent
-      when:
-        - piserv_hermes_agent_manage_unifi_network_mcp | bool
-        - hermes_agent_runtime_user_available | default(false)
-
-    - name: Install Home Assistant CLI for the Hermes terminal
-      ansible.builtin.include_role:
-        name: homeassistant_cli
-      vars:
-        homeassistant_cli_runtime_user: hermes-agent
-        homeassistant_cli_runtime_group: hermes-agent
-        homeassistant_cli_server: >-
-          {{ piserv_hermes_agent_home_assistant_mcp_url
-          | regex_replace('/api/mcp/?$', '') }}
-        homeassistant_cli_token_env_file: >-
-          /var/lib/hermes-agent/home-assistant-mcp.env
-        homeassistant_cli_token_env_var: HASS_MCP_TOKEN
-      when:
-        - piserv_hermes_homeassistant_cli_required
-        - hermes_agent_runtime_user_available | default(false)
   roles:
     - role: hermes_agent
       vars:
@@ -175,8 +115,6 @@
           {{ piserv_hermes_agent_dashboard_basic_auth_username }}
         hermes_agent_manage_home_assistant_mcp: >-
           {{ piserv_hermes_agent_manage_home_assistant_mcp }}
-        hermes_agent_manage_unifi_network_mcp: >-
-          {{ piserv_hermes_agent_manage_unifi_network_mcp }}
         hermes_agent_home_assistant_mcp_name: >-
           {{ piserv_hermes_agent_home_assistant_mcp_name }}
         hermes_agent_home_assistant_mcp_url: >-
@@ -189,28 +127,24 @@
             source_managed_in_run: true
         hermes_agent_manage_backup: true
         hermes_agent_backup_group: external-data
+        hermes_agent_backup_external_files: >-
+          {{ piserv_hermes_agent_backup_external_files | default([]) }}
+        hermes_agent_backup_external_artifact_files: >-
+          {{ piserv_hermes_agent_backup_external_artifact_files | default([]) }}
         hermes_agent_backup_dir: /mnt/external-data/backups/hermes-agent
         hermes_agent_backup_on_calendar: "*-*-* 03:20:00"
         hermes_agent_backup_timezone: Europe/Rome
         # Re-enable only after a guarded 64K proof on hardware with more RAM.
         hermes_agent_manage_local_models: false
   post_tasks:
-    - name: Refresh Hermes after UniFi runtime changes
+    - name: Configure the CLI for the effective Home Assistant connector
+      ansible.builtin.include_tasks: ../tasks/hermes-homeassistant-cli.yml
       when:
-        - piserv_hermes_agent_manage_unifi_network_mcp | bool
-        - not ansible_check_mode
-      block:
-        - name: Compare the installed and applied UniFi runtime generations
-          ansible.builtin.import_tasks: ../tasks/hermes-unifi-runtime-generation.yml
-
-        - name: Determine whether the UniFi runtime changed
-          ansible.builtin.import_tasks: ../tasks/hermes-unifi-restart.yml
-
-        - name: Reconcile the installed UniFi consumers
-          ansible.builtin.import_tasks: ../tasks/hermes-unifi-agent-refresh.yml
-
-        - name: Record the successfully activated UniFi runtime generation
-          ansible.builtin.import_tasks: ../tasks/hermes-unifi-runtime-generation-commit.yml
+        - piserv_homeassistant_cli_manage | default(true) | bool
+        - hermes_agent_service_uses_ha | default(false) | bool
+        - hermes_agent_runtime_user_available | default(false) | bool
+        - "'terminal' in (hermes_agent_effective_policy.platform_toolsets.cli | default([]))"
+        - "'terminal' not in (hermes_agent_effective_policy.agent.disabled_toolsets | default([]))"
 
     - name: Validate delegation destinations before configuring either SSH endpoint
       ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml

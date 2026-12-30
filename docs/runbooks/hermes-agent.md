@@ -58,8 +58,23 @@ the unprivileged runtime does not attempt package repair on every command.
 
 For smart-home work, the PiServ policy directs the terminal tool to the
 root-owned `/usr/local/bin/hass-cli` wrapper. It is the primary Home Assistant
-REST and WebSocket control path; the configured Assist MCP remains a secondary
-discovery and verification path.
+REST and WebSocket control path when provisioned. The configured Assist MCP
+remains a secondary discovery and verification path.
+
+The Agent playbook provisions the CLI after resolving the effective connector
+when the terminal is enabled and the connector has a plain HTTP(S)
+`/api/mcp` endpoint and a single bearer token reference. It uses the configured
+private token file and reference name. Removed or disabled connectors skip CLI
+provisioning. Connectors with additional headers, URL references or other paths
+remain available through MCP and skip automatic CLI setup.
+
+Set `piserv_homeassistant_cli_manage` to false to disable automatic CLI setup.
+For explicit REST setup, run `ansible-playbook ansible/playbooks/homeassistant-cli.yml`
+after provisioning the Hermes identity and private token file. Set
+`piserv_homeassistant_cli_standalone_manage` to true and configure
+`piserv_homeassistant_cli_server`, and optionally
+`piserv_homeassistant_cli_token_env_file` and
+`piserv_homeassistant_cli_token_env_var`, for that entry point.
 
 ## Planned Inference Routing
 
@@ -172,7 +187,8 @@ existing clients.
 
 The default resolves the latest stable release on every deployment.
 PiServ accepts the upstream publisher risk of privileged installation for
-Hermes and UniFi MCP. A digest obtained with a release checks consistency
+Hermes. The generic uv installation uses the Python package index.
+A digest obtained with a release checks consistency
 but cannot independently authenticate a compromised publisher. Use reviewed
 pins to avoid automatic upgrades.
 
@@ -267,6 +283,31 @@ exposed upstairs stairs light, then invoked `HassTurnOn` and `HassTurnOff` in
 separate requests with a controlled four-second interval. Home Assistant
 confirmed both actions and the final state was `off`.
 
+A newly seeded or explicitly reseeded HA connector remains pending validation
+until both discovery probes pass. A failed deployment retries the probes on
+the next run without reseeding the connector. If the connector is manually
+removed or disabled, the next run clears the pending validation without
+recreating it. Restore the token and rerun to recover a pending connection,
+or explicitly reseed to replace the HA entry.
+
+The connector name identifies the user-owned HA entry. Agent validation uses
+that entry's current URL and headers, with environment references resolved from
+the configured private token file. Gateway and dashboard units load the same
+file when the entry is enabled. Removing or disabling the entry removes that
+binding on the next configuration run.
+
+Set `piserv_hermes_agent_home_assistant_mcp_token_env_file` to select a
+private `.env` file directly inside the Hermes home. The delegation broker
+resolves `${NAME}` references in the configured URL and headers from that
+file only. Use plain, unquoted `NAME=value` assignments. The broker rejects
+duplicate names, control characters, quotes and backslashes in values.
+
+The broker accepts HTTP(S) targets with the `/api/mcp` path and reserves
+the HTTP transport headers it manages itself. Other headers must have string
+values. The generated broker is root-only because literal connector settings
+can contain secrets. The delegated process receives a socket and never receives
+the credential file or resolved headers.
+
 ## Configure the Home Assistant Token
 
 Create a dedicated long-lived token in Home Assistant rather than reusing a
@@ -293,23 +334,23 @@ sudo install -o hermes-agent -g hermes-agent -m 0600 /dev/null \
 sudoedit /var/lib/hermes-agent/home-assistant-mcp.env
 ```
 
-The file must contain exactly one assignment:
+The file must contain one assignment for the configured token variable.
+Additional plain assignments can supply URL and header references:
 
 ```text
 HASS_MCP_TOKEN=<long-lived-access-token>
 ```
 
 Copy `ansible/vars/hermes-agent.yml.example` to the ignored
-`ansible/vars/hermes-agent.yml`, set
-`piserv_hermes_agent_manage_home_assistant_mcp: true`, and set the local MCP
-URL ending in `/api/mcp`. Then apply the role. Verify the token without
+`ansible/vars/hermes-agent.yml` and set the local MCP URL ending in `/api/mcp`.
+Home Assistant seeding is enabled by default; set
+`piserv_hermes_agent_manage_home_assistant_mcp: false` to opt out. Then apply
+the role. Verify the token without
 displaying it:
 
 ```sh
 sudo -u hermes-agent -H bash -c '
-set -a
-. /var/lib/hermes-agent/home-assistant-mcp.env
-set +a
+HASS_MCP_TOKEN="$(sed -n "s/^HASS_MCP_TOKEN=//p" /var/lib/hermes-agent/home-assistant-mcp.env)"
 test -n "$HASS_MCP_TOKEN"
 curl_config="$(mktemp)"
 trap "rm -f -- \"$curl_config\"" EXIT
@@ -322,7 +363,7 @@ echo HOME_ASSISTANT_AUTH_OK
 ```
 
 For a different Home Assistant host, replace only the final URL. Rotate the
-token by generating a replacement in Home Assistant, replacing the single file
+token by generating a replacement in Home Assistant, replacing the token
 assignment, restarting `hermes-agent-dashboard.service`, then revoking the old
 token in Home Assistant.
 
@@ -699,6 +740,40 @@ access redirected to login, UFW limited port `9119` to the trusted LAN, and
 
 ## Backup and Restore
 
+Register external files in the ignored `ansible/vars/hermes-agent.yml` before
+relying on a backup. Set `piserv_hermes_agent_backup_external_files` to the
+exact root-owned private credential files and
+`piserv_hermes_agent_backup_external_artifact_files` to the exact external
+artifact files readable by the Hermes backup identity. Both lists default to
+empty. Review the role's path, ownership, access and file-count requirements
+before applying them.
+
+Register the WebUI password and environment together when WebUI is used, along
+with credential files for every manually configured external connector. Register
+external artifacts required by skills, plugins or jobs, or maintain a verified
+separate recovery source. The user-owned `config.yaml`, manual MCP settings and
+skills in the Hermes home remain user-managed and are included in the home
+archive under the role's documented exclusions. External files are not included
+just because the user configuration refers to them.
+
+Restore into an isolated directory and inspect the external-file and artifact
+inventories before an administrator restores those files to their original
+paths. Reinstall runtime components separately where required. Preserve the
+WebUI password and environment as a matching pair.
+
+The local registration fixture verifies empty defaults and explicit file lists.
+An optional disposable-container fixture verifies backup and isolated restore
+of four synthetic external files with both supported private ownership modes.
+
+```sh
+python3 -B ansible/tests/test-hermes-backup-registration.py
+docker run --rm --network none \
+  --mount "type=bind,src=$PWD,dst=/project,readonly" --workdir /project \
+  --env PISERV_BACKUP_REGISTRATION_FIXTURE=1 --entrypoint /usr/bin/python3 \
+  geerlingguy/docker-debian13-ansible:latest \
+  -B /project/ansible/tests/test-hermes-backup-external-registration.py -v
+```
+
 Run an on-demand full backup:
 
 ```sh
@@ -721,21 +796,36 @@ Archives include credentials and therefore remain owned by `hermes-agent` in a
 for 30 days. Existing upstream-format archives are left untouched.
 
 The archive writer runs without capabilities as the Hermes identity. A separate
-systemd oneshot stages only root-owned installer records at the home and profile
+systemd oneshot stages root-owned installer records at the home and profile
 roots, including the corrupt spawn ledger, plugin installation metadata, JSON
-update receipts and the mobile-push preview key and lock. Its filesystem
-namespace exposes the Hermes home read-only,
-the system runtime and a private runtime directory. The directory is removed
-when the backup no longer needs it. Source permissions and private keys remain
-unchanged. Unexpected unreadable files fail the backup.
+update receipts and the mobile-push preview key and lock. It also stages the
+registered external private files. Its filesystem namespace exposes the Hermes
+home and registered external parent directories read-only, the system runtime
+and a private runtime directory. The directory is removed when the backup no
+longer needs it. Source permissions and private keys remain unchanged.
+Unexpected unreadable files fail the backup.
 
 The writer verifies every payload against its SHA-256 inventory before atomic
 publication. Failed runs remove their partial archive and leave prior archives
 and retention untouched. SQLite databases are copied through the online backup
 API in one read transaction per database and checked for integrity. This keeps
 a consistent view of committed WAL data across batches on a read-only mount.
-Regenerable runtime trees, caches, database
-sidecars and Unix sockets are excluded.
+Hermes runtime installations under `installs`, backup snapshots, the standard `.cache/uv`
+directory and direct named-profile `.cache/uv` directories, database
+sidecars and Unix sockets are excluded. Other cache
+directories, user configuration and credentials remain in scope. The Hermes package
+manager's `tools` store, including `facts.json` and installed uv binaries,
+remains in the home backup. Hermes can provision missing managed tools when
+the pinned upstream artifacts are reachable and lazy installs are allowed.
+Restore the store with its recorded ownership and permissions, or run
+`hermes pm install uv` as the Hermes service identity with the same `HOME`
+and `HERMES_HOME` before starting services on a clean host. The Agent's
+`installs` runtime is recreated by
+the playbook. Explicit uv or
+XDG cache overrides may use other paths that remain in scope. After an
+isolated restore, the next uvx launch recreates its cache from the configured
+package source. This requires network access for uncached packages. Pin package
+versions and retain access to the package source.
 
 Use the role's restore helper for new archives. It restores recorded ownership,
 permissions, timestamps and symlinks into an existing empty private directory.
@@ -760,6 +850,25 @@ their original upstream restore procedure.
 Test restore only into a separate temporary Hermes home until the persistence
 gate is complete. Never overwrite the live home without a fresh backup and an
 explicit maintenance window.
+
+### Optional native PM restore fixture
+
+From the repository root, set `HERMES_CLI` to a working Hermes executable and
+`HERMES_PM_TOOLS` to its populated PM tools directory containing `facts.json`,
+Python and uv. Run the fixture with a local Python 3 interpreter.
+
+```sh
+python3 -B ansible/tests/test-hermes-native-pm.py \
+  --hermes "$HERMES_CLI" --pm-tools "$HERMES_PM_TOOLS" \
+  --backup-helper ansible/roles/hermes_agent/files/backup-state.py
+```
+
+The fixture copies the selected tools into a temporary home, shadows `uvx` on
+PATH, and probes a synthetic MCP before and after backup and restore. It checks
+credential bytes and permissions and rebuilds the excluded cache offline.
+The local wheel lives outside the backed-up home and remains available during
+the simulated restore. The fixture removes its temporary files on exit. It
+does not test a clean PM download, external package availability or systemd.
 
 ### PiServ validation on 2026-12-28
 

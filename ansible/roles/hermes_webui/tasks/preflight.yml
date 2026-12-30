@@ -17,9 +17,16 @@
       - hermes_webui_service_started is boolean and hermes_webui_service_enabled is boolean
       - hermes_webui_repo_update is boolean
       - hermes_webui_agent_generation is string and hermes_webui_agent_generation is match('^([a-f0-9]{64})?\\Z')
-      - hermes_webui_agent_env_file in ['', hermes_webui_hermes_home ~ '/home-assistant-mcp.env']
-      - hermes_webui_managed_config in ['', hermes_webui_hermes_agent_dir ~ '/.hermes-config.yaml']
+      - hermes_webui_agent_env_files is sequence and hermes_webui_agent_env_files is not string
+      - hermes_webui_managed_dir == hermes_webui_hermes_agent_dir ~ '/.hermes-managed' or hermes_webui_state == 'absent'
     fail_msg: Invalid WebUI inputs. Use an unprivileged user, a pinned revision and bounded integer settings.
+
+- name: Require integration environment files within the shared home
+  ansible.builtin.assert:
+    that:
+      - item is match('^' ~ (hermes_webui_hermes_home | regex_escape) ~ '/[a-zA-Z0-9._-]+[.]env\\Z')
+      - item is not search('/[.]{1,2}(/|\\Z)')
+  loop: "{{ hermes_webui_agent_env_files }}"
 
 - name: Require canonical systemd paths
   ansible.builtin.assert:

@@ -34,8 +34,8 @@ def seed(source, home, check):
     if dest <= newest:
         raise ValueError("Check clock and backup chronology before retrying")
     data = source.read_bytes()
-    if not data or data != (home / "config.yaml").read_bytes():
-        raise ValueError("Expected identical managed and runtime Agent policies")
+    if not data:
+        raise ValueError("Expected a nonempty writable Agent configuration")
     if not check:
         with tempfile.NamedTemporaryFile(dir=root, delete=False) as staged:
             try:

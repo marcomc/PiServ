@@ -725,9 +725,9 @@ class HarnessValidationTests(unittest.TestCase):
         self.assertIn("--working-directory=/srv/hermes/workspace", remote_command)
         self.assertEqual(remote_command.count("ProtectSystem=strict"), 2)
         self.assertEqual(remote_command.count("NoNewPrivileges=yes"), 2)
-        self.assertEqual(remote_command.count("BindReadOnlyPaths="), 4)
+        self.assertEqual(remote_command.count("BindReadOnlyPaths="), 2)
         self.assertIn(HARNESS.MANAGED_POLICY_PATH, remote_command)
-        self.assertEqual(remote_command.count(HARNESS.MANAGED_CONFIG_PATH), 2)
+        self.assertEqual(remote_command.count("HERMES_MANAGED_DIR=" + HARNESS.MANAGED_DIR), 2)
         self.assertNotIn("set -a", remote_command)
         self.assertNotIn(". /var/lib/hermes-agent/home-assistant-mcp.env", remote_command)
         self.assertEqual(remote_command.count("--property=EnvironmentFile="), 2)
@@ -770,7 +770,7 @@ class HarnessValidationTests(unittest.TestCase):
 
         remote_command = run_command.call_args.args[0][-1]
         self.assertIn("https://homeassistant.local:8123/api/mcp", remote_command)
-        self.assertIn(HARNESS.MANAGED_CONFIG_PATH, remote_command)
+        self.assertIn(HARNESS.MANAGED_DIR, remote_command)
         self.assertIn("/opt/hermes/bin/hermes mcp test home-assistant-assist", remote_command)
         self.assertIn("--property=EnvironmentFile=/run/credentials/hermes/token.env", remote_command)
         self.assertIn(">/dev/null 2>&1", remote_command)

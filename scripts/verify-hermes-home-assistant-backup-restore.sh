@@ -30,7 +30,7 @@ if [[ "${risk}" != non-critical ]]; then
   exit 64
 fi
 
-target="$(piserv_ssh_target)"
+target="$(set -e; piserv_ssh_target)"
 proof_run_id="$(date -u +%Y%m%d%H%M%S)-$$"
 if [[ ! "${proof_run_id}" =~ ^[0-9]{14}-[0-9]+$ ]]; then
   printf 'Generated proof-run identifier is invalid: %s\n' "${proof_run_id}" >&2
@@ -120,10 +120,11 @@ ssh "${ssh_options[@]}" "${target}" \
 set -euo pipefail
 
 source_home=/var/lib/hermes-agent
-source_codex_home="${source_home}/codex"
 token_env_file="${source_home}/home-assistant-mcp.env"
 managed_policy=/etc/hermes-agent/policies/smart-home-AGENTS.md
-managed_config=/usr/local/lib/hermes-agent/.hermes-config.yaml
+managed_dir=/usr/local/lib/hermes-agent/.hermes-managed
+backup_helper=/usr/local/lib/hermes-agent/.hermes-agent-backup.py
+managed_guard=/usr/local/lib/hermes-agent/.hermes-managed-guard.py
 audit_helper="${HERMES_AUDIT_HELPER:?HERMES_AUDIT_HELPER is required}"
 api_url="${HOME_ASSISTANT_API_URL:?HOME_ASSISTANT_API_URL is required}"
 entity_id="${HOME_ASSISTANT_ENTITY:?HOME_ASSISTANT_ENTITY is required}"
@@ -137,7 +138,10 @@ work_dir="$(mktemp -d /run/hermes-home-assistant-restore.XXXXXX)"
 backup_stage="${work_dir}/backup-stage"
 evidence_dir="${work_dir}/evidence"
 restore_home="${work_dir}/restore"
-restored_config="${evidence_dir}/restored-config.yaml"
+restored_user_config="${restore_home}/config.yaml"
+restored_managed_dir="${work_dir}/.hermes-managed"
+restored_archive="${evidence_dir}/backup.zip"
+private_stage="${work_dir}/private-stage"
 initial_state=""
 restore_required=false
 primary_deadline_seconds=600
@@ -183,7 +187,7 @@ cleanup() {
       restore_prompt="Hermes backup-restore MCP emergency cleanup ${timestamp}. Use only the home-assistant-assist MCP server. Restore only ${entity_id} to ${initial_state}, verify it, and touch nothing else."
       emergency_source="piserv-backup-restore-emergency-${timestamp}-$$"
       if ! run_protected_hermes \
-        "${restore_home}" "${emergency_source}" "${restored_config}" "" \
+        "${restore_home}" "${emergency_source}" "${restored_managed_dir}" "" \
         chat --query "${restore_prompt}" --quiet \
         --toolsets home-assistant-assist --max-turns 20 --source "${emergency_source}" \
         >"${work_dir}/emergency-restore.log" 2>&1; then
@@ -235,28 +239,9 @@ if [[ ! -f "${token_env_file}" ]]; then
   exit 65
 fi
 
-run_as_source_hermes() {
-  timeout --signal=TERM --kill-after=10s "${operation_timeout_seconds}" \
-    runuser -u hermes-agent -- env \
-    HOME="${source_home}" \
-    HERMES_HOME="${source_home}" \
-    CODEX_HOME="${source_codex_home}" \
-    "$@"
-}
-
-run_as_restored_hermes() {
-  timeout --signal=TERM --kill-after=10s "${operation_timeout_seconds}" \
-    runuser -u hermes-agent --preserve-environment -- env \
-    HOME="${restore_home}" \
-    HERMES_HOME="${restore_home}" \
-    CODEX_HOME="${restore_home}/codex" \
-    bash -c 'cd -- "${HERMES_HOME}/workspace" && exec "$@"' bash "$@"
-}
-
 run_protected_hermes() {
   local hermes_home=$1
-  local source_tag=$2
-  local config_artifact=$3
+  local managed_directory=$3
   local writable_path=$4
   local command_status
   local read_write_paths=${hermes_home}
@@ -264,25 +249,23 @@ run_protected_hermes() {
   local workspace="${hermes_home}/workspace"
   local codex_home="${hermes_home}/codex"
 
-  test -f "${managed_policy}"
-  test -f "${config_artifact}"
-  test ! -L "${config_artifact}"
-  test "$(realpath -e -- "${config_artifact}")" = "${config_artifact}"
-  test "$(stat -c '%U:%G:%a' -- "${config_artifact}")" = \
-    'root:hermes-agent:640'
-  test -e "${hermes_home}/config.yaml"
+  test -f "${managed_policy}" || return 1
+  test -d "${managed_directory}" || return 1
+  test ! -L "${managed_directory}" || return 1
+  test "$(realpath -e -- "${managed_directory}")" = "${managed_directory}" || return 1
+  test "$(stat -c '%U:%G:%a' -- "${managed_directory}")" = 'root:hermes-agent:750' || return 1
+  test -e "${hermes_home}/config.yaml" || return 1
   if [[ -n "${writable_path}" ]]; then
-    test "${writable_path}" = "${backup_stage}"
-    test -d "${writable_path}"
-    test ! -L "${writable_path}"
-    test "$(realpath -e -- "${writable_path}")" = "${writable_path}"
-    test "$(stat -c '%U:%G:%a' -- "${writable_path}")" = \
-      'hermes-agent:hermes-agent:700'
+    test "${writable_path}" = "${backup_stage}" || return 1
+    test -d "${writable_path}" || return 1
+    test ! -L "${writable_path}" || return 1
+    test "$(realpath -e -- "${writable_path}")" = "${writable_path}" || return 1
+    test "$(stat -c '%U:%G:%a' -- "${writable_path}")" = 'hermes-agent:hermes-agent:700' || return 1
     read_write_paths+=" ${writable_path}"
   fi
   if [[ ! -e "${workspace}/AGENTS.md" ]]; then
     install -o hermes-agent -g hermes-agent -m 0600 /dev/null \
-      "${workspace}/AGENTS.md"
+      "${workspace}/AGENTS.md" || return 1
   fi
   ((inner_unit_sequence += 1))
   active_inner_unit="hermes-restore-proof-${proof_run_id}-${inner_unit_sequence}"
@@ -295,7 +278,7 @@ run_protected_hermes() {
     --property=ProtectSystem=strict \
     --property=ProtectHome=yes \
     --property="ReadWritePaths=${read_write_paths}" \
-    --property="BindReadOnlyPaths=${config_artifact}:${hermes_home}/config.yaml" \
+    --setenv="HERMES_MANAGED_DIR=${managed_directory}" \
     --property="EnvironmentFile=${token_env_file}" \
     --property="BindReadOnlyPaths=${managed_policy}:${workspace}/AGENTS.md" \
     --property="RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6" \
@@ -321,7 +304,7 @@ export_and_validate_audit() {
   local export_path="${work_dir}/${source_tag}.jsonl"
 
   run_protected_hermes \
-    "${hermes_home}" "${source_tag}" "${restored_config}" "" \
+    "${hermes_home}" "${source_tag}" "${restored_managed_dir}" "" \
     sessions export - --format jsonl --source "${source_tag}" \
     --newer-than 5m --redact >"${export_path}"
   timeout --signal=TERM --kill-after=10s "${operation_timeout_seconds}" \
@@ -353,12 +336,20 @@ print(urllib.parse.urlunsplit(
 ))
 PY
 )"
-  python3 - "${restored_config}" "${expected_url}" <<'PY'
-import pathlib
+  python3 - "${restored_user_config}" "${expected_url}" "${agent_uid}" <<'PY'
+import os
 import re
+import stat
 import sys
 
-lines = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+with os.fdopen(fd, "r", encoding="utf-8") as stream:
+    info = os.fstat(stream.fileno())
+    if not (stat.S_ISREG(info.st_mode) and info.st_uid == int(sys.argv[3])
+            and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600
+            and info.st_size <= 16777216):
+        raise SystemExit("Untrusted restored user configuration")
+    lines = stream.read().splitlines()
 in_servers = False
 in_target = False
 urls = []
@@ -374,14 +365,17 @@ for line in lines:
         continue
     if in_target and re.match(r"  [^ ]", line):
         break
-    match = re.fullmatch(r'''    url: ["']([^"']+)["']''', line)
+    match = re.fullmatch(r"    url: (.+)", line)
     if in_target and match:
-        urls.append(match.group(1))
+        value = match.group(1)
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in (chr(34), chr(39)):
+            value = value[1:-1]
+        urls.append(value)
 if urls != [sys.argv[2]]:
     raise SystemExit("restored Home Assistant MCP endpoint identity mismatch")
 PY
   run_protected_hermes \
-    "${restore_home}" "mcp-test" "${restored_config}" "" \
+    "${restore_home}" "mcp-test" "${restored_managed_dir}" "" \
     mcp test home-assistant-assist \
     >"${work_dir}/mcp-test.log" 2>&1
 }
@@ -429,43 +423,91 @@ setfacl --modify user:hermes-agent:--x "${work_dir}"
 install -d -o hermes-agent -g hermes-agent -m 0700 \
   "${backup_stage}" "${restore_home}" "${restore_home}/workspace"
 install -d -o root -g root -m 0700 "${evidence_dir}"
-run_protected_hermes \
-  "${source_home}" "backup" "${managed_config}" "${backup_stage}" \
-  backup --output "${backup_stage}" >/dev/null
+# Stage authenticated root policy separately from the writable home. The archive
+# writer runs as the service identity and can only read the root-owned stage.
+agent_uid="$(id -u hermes-agent)"
+agent_gid="$(id -g hermes-agent)"
+install -d -o root -g hermes-agent -m 0750 "${private_stage}"
+python3 -I - "${backup_helper}" "${source_home}" "${private_stage}" \
+  "${managed_dir}" "${managed_guard}" "${agent_gid}" <<'PY_STAGE'
+import os
+import runpy
+import sys
+from pathlib import Path
+
+helper, home, stage, managed, guard, gid = sys.argv[1:]
+os.setegid(int(gid))
+os.umask(0o027)
+module = runpy.run_path(helper)
+module["stage_private"](Path(home), Path(stage), Path(managed), Path(guard))
+PY_STAGE
+# The normal writer fixes the staging location under /run. Restrict this
+# in-process override to the private proof directory and keep the same checks.
+runuser -u hermes-agent -- python3 -I - "${backup_helper}" "${source_home}" \
+  "${backup_stage}" "${private_stage}" <<'PY_BACKUP'
+import runpy
+import sys
+from pathlib import Path
+
+helper, home, output, stage = sys.argv[1:]
+module = runpy.run_path(helper)
+backup = module["backup"]
+backup.__globals__["private_stage"] = lambda _: Path(stage)
+backup(Path(home), Path(output), 1, Path(stage), require_overlay=True)
+PY_BACKUP
 staged_archive="$(find "${backup_stage}" -maxdepth 1 -type f -name 'hermes-backup-*.zip' -print -quit)"
-if [[ -z "${staged_archive}" ]]; then
-  printf 'Hermes backup did not create an archive.\n' >&2
+if [[ -z "${staged_archive}" || -L "${staged_archive}" ]]; then
+  printf 'Private Hermes backup archive was not produced.\n' >&2
   exit 66
 fi
-archive_path="${evidence_dir}/$(basename -- "${staged_archive}")"
-install -o root -g root -m 0600 "${staged_archive}" "${archive_path}"
-install -o hermes-agent -g hermes-agent -m 0600 \
-  "${archive_path}" "${restore_home}/hermes-backup.zip"
-rm -rf -- "${backup_stage}"
+python3 -I - "${staged_archive}" "${restored_archive}" <<'PY_COPY'
+import os
+import pwd
+import shutil
+import stat
+import sys
 
-run_as_restored_hermes hermes import --force \
-  "${restore_home}/hermes-backup.zip" >/dev/null
-rm -f -- "${restore_home}/hermes-backup.zip"
-imported_config="${restore_home}/config.yaml"
-if [[ ! -f "${imported_config}" || -L "${imported_config}" ]] || \
-  [[ "$(realpath -e -- "${imported_config}")" != "${imported_config}" ]] || \
-  [[ "$(stat -c '%U:%G' -- "${imported_config}")" != \
-  'hermes-agent:hermes-agent' ]]; then
-  printf 'Imported Hermes configuration is absent or has unsafe provenance.\n' >&2
-  exit 67
-fi
-if [[ "$(realpath -m -- "${restored_config}")" == "${imported_config}" ]]; then
-  printf 'Imported and protected Hermes configuration paths must be distinct.\n' >&2
-  exit 67
-fi
-install -o root -g hermes-agent -m 0640 \
-  "${imported_config}" "${restored_config}"
-if [[ "$(stat -c '%d:%i' -- "${imported_config}")" == \
-  "$(stat -c '%d:%i' -- "${restored_config}")" ]] || \
-  ! cmp --silent -- "${imported_config}" "${restored_config}"; then
-  printf 'Protected restored configuration differs from the imported source.\n' >&2
-  exit 67
-fi
+source, destination = sys.argv[1:]
+fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+with os.fdopen(fd, "rb") as stream:
+    before = os.fstat(stream.fileno())
+    if not (stat.S_ISREG(before.st_mode) and before.st_uid == pwd.getpwnam("hermes-agent").pw_uid
+            and before.st_nlink == 1 and stat.S_IMODE(before.st_mode) == 0o600):
+        raise SystemExit("Untrusted proof archive")
+    output_fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(output_fd, "wb") as output:
+        shutil.copyfileobj(stream, output)
+    after = os.fstat(stream.fileno())
+    if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+        after.st_size, after.st_mtime_ns, after.st_ctime_ns
+    ):
+        raise SystemExit("Proof archive changed while copying")
+PY_COPY
+rm -rf -- "${backup_stage}"
+# Restore into an empty root-owned directory, then authenticate every policy
+# file against the root-staged originals before exposing the overlay.
+chown root:root "${restore_home}"
+chmod 0700 "${restore_home}"
+rmdir -- "${restore_home}/workspace"
+python3 -I "${backup_helper}" restore "${restored_archive}" "${restore_home}"
+mv -- "${restore_home}/.hermes-managed-overlay" "${evidence_dir}/.hermes-managed"
+test ! -L "${evidence_dir}/.hermes-managed"
+test "$(stat -c '%U:%G:%a' -- "${evidence_dir}/.hermes-managed")" = 'root:root:700'
+for name in config.yaml tool-policy.json guard.py venv-state.yml; do
+  restored="${evidence_dir}/.hermes-managed/${name}"
+  case "${name}" in
+    config.yaml|tool-policy.json) expected_metadata="0:${agent_gid}:640:1" ;;
+    guard.py) expected_metadata="0:0:644:1" ;;
+    venv-state.yml) expected_metadata="0:0:600:1" ;;
+    *) printf 'Unexpected managed overlay file.\n' >&2; exit 67 ;;
+  esac
+  test -f "${restored}" && test ! -L "${restored}"
+  test "$(stat -c '%u:%g:%a:%h' -- "${restored}")" = "${expected_metadata}"
+  cmp --silent -- "${restored}" "${private_stage}/.hermes-managed-overlay/${name}"
+done
+mv -- "${evidence_dir}/.hermes-managed" "${restored_managed_dir}"
+chgrp hermes-agent "${restored_managed_dir}"
+chmod 0750 "${restored_managed_dir}"
 authenticate_restored_mcp_endpoint
 
 if ! grep --fixed-strings --quiet 'Tools discovered:' "${work_dir}/mcp-test.log"; then
@@ -492,7 +534,7 @@ action_prompt="Hermes backup-restore MCP acceptance test ${timestamp}. Use only 
 action_source="piserv-backup-restore-action-${timestamp}-$$"
 restore_required=true
 run_protected_hermes \
-  "${restore_home}" "${action_source}" "${restored_config}" "" \
+  "${restore_home}" "${action_source}" "${restored_managed_dir}" "" \
   chat --query "${action_prompt}" --quiet \
   --toolsets home-assistant-assist --max-turns 20 --source "${action_source}" \
   >"${work_dir}/action.log" 2>&1
@@ -508,7 +550,7 @@ fi
 restore_prompt="Hermes backup-restore MCP cleanup ${timestamp}. Use only the home-assistant-assist MCP server. Restore only ${entity_id} to ${initial_state}, verify it, and touch nothing else."
 restore_source="piserv-backup-restore-cleanup-${timestamp}-$$"
 run_protected_hermes \
-  "${restore_home}" "${restore_source}" "${restored_config}" "" \
+  "${restore_home}" "${restore_source}" "${restored_managed_dir}" "" \
   chat --query "${restore_prompt}" --quiet \
   --toolsets home-assistant-assist --max-turns 20 --source "${restore_source}" \
   >"${work_dir}/restore.log" 2>&1
