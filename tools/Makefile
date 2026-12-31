@@ -16,6 +16,7 @@ help:
 	  'See tools/README.md for configuration and certificate trust.'
 
 install:
+	@$(MAKE) test
 	@$(MAKE) -C macos check-install
 	@$(MAKE) -C macos-routes check-install
 	@$(MAKE) -C macos install

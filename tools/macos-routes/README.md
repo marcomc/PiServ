@@ -61,6 +61,13 @@ route ownership before stopping the daemon. An older installation or existing
 resolver ownership state requires a separately reviewed transition. Preserve
 that state and do not install a second copy under another label.
 
-A root-owned lifecycle lock in `/var/run` serializes installation and removal.
-It remains until reboot so concurrent operations always share the same lock
-inode. The daemon's separate runtime lock is removed with the service.
+A root-owned private directory under `/var/db` holds the lifecycle lock,
+runtime lock and route state. The lifecycle lock remains in place so concurrent
+operations always share the same inode. The runtime lock is removed with the
+service.
+
+An interrupted or failed route addition may leave a pending record. If the
+route matches that record, the helper stops without claiming or deleting it.
+Review the actual route and pending record manually before recovery. A failed
+installation restores verified prior files and reloads the prior daemon when
+possible. Any rollback failure is reported for operator review.

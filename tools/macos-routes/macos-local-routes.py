@@ -11,8 +11,10 @@ import subprocess
 import sys
 
 LABEL = 'com.marcomc.home-local-routes'
-STATE = Path('/var/run') / (LABEL + '.json')
-LOCK = Path('/var/run') / (LABEL + '.lock')
+DATA_DIR = Path('/var/db') / LABEL
+STATE = DATA_DIR / 'routes.json'
+PENDING = DATA_DIR / 'pending.json'
+LOCK = DATA_DIR / 'runtime.lock'
 CONFIG = Path('/Library/Preferences') / (LABEL + '.json')
 TAILSCALE = '/Applications/Tailscale.app/Contents/MacOS/Tailscale'
 
@@ -24,8 +26,7 @@ def run(*args):
         return subprocess.CompletedProcess(args, 1, '', str(exc))
 
 
-def load_config(path):
-    data = json.loads(path.read_text())
+def parse_config(data):
     label = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
     if (not isinstance(data, dict) or set(data) != {'peer', 'service'}
             or not isinstance(data['peer'], str) or not re.fullmatch(label, data['peer'])
@@ -39,7 +40,12 @@ def load_config(path):
     raise ValueError('Service must be a DNS name')
 
 
+def load_config(path):
+    return parse_config(json.loads(path.read_text()))
+
+
 def private_ipv4(value):
+    # RFC 1918 address classes, never deployment route selections.
     address = ipaddress.ip_address(value)
     if address.version != 4 or not any(address in ipaddress.ip_network(net) for net in
                                        ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')):
@@ -146,14 +152,15 @@ def viable(view):
             and view['selected'] == view['tunnel'] and view['tunnel_https']))
 
 
-def read_state():
-    if STATE.is_symlink():
+def read_state(path=None):
+    path = STATE if path is None else path
+    if path.is_symlink():
         raise ValueError('Route state is a symlink')
-    if STATE.exists():
-        info = STATE.stat()
+    if path.exists():
+        info = path.stat()
         if os.geteuid() == 0 and (info.st_uid != 0 or info.st_mode & 0o077):
             raise ValueError('Unsafe route state ownership or permissions')
-    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    state = json.loads(path.read_text()) if path.exists() else {}
     if not isinstance(state, dict):
         raise ValueError('Invalid route state')
     for address, route in state.items():
@@ -166,21 +173,33 @@ def read_state():
     return state
 
 
-def save_state(state):
+def save_state(state, path=None):
+    path = STATE if path is None else path
     if not state:
-        STATE.unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
         return
     import tempfile
-    fd, name = tempfile.mkstemp(dir=STATE.parent, prefix=STATE.name + '.')
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + '.')
     try:
         with os.fdopen(fd, 'w') as stream:
             json.dump(state, stream)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(name, STATE)
+        os.replace(name, path)
     finally:
         if os.path.exists(name):
             os.unlink(name)
+
+
+def recover_pending(state):
+    pending = read_state(PENDING)
+    for address, route in pending.items():
+        if state.get(address) == route:
+            continue  # The successful add was already committed.
+        if host_route_exists(address):
+            raise ValueError('Ambiguous pending route; review it manually before continuing')
+    if pending:
+        save_state({}, PENDING)
 
 
 def locked(path=None):
@@ -201,6 +220,15 @@ def locked(path=None):
             yield
 
     return acquire()
+
+
+def host_route_exists(address):
+    result = run('/sbin/route', '-n', 'get', '-host', address)
+    destination = re.search(r'^\s*destination:\s*(\S+)', result.stdout, re.MULTILINE)
+    flags = re.search(r'flags: <([^>]*)>', result.stdout)
+    if result.returncode or destination is None or flags is None:
+        raise RuntimeError('Cannot establish whether the pending host route exists')
+    return destination.group(1) == address and 'HOST' in flags.group(1).split(',')
 
 
 def route_matches(address, route):
@@ -224,6 +252,8 @@ def change_route(action, address, route):
 
 
 def check_remove():
+    if read_state(PENDING):
+        raise ValueError('Pending route requires recovery before removal')
     state = read_state()
     for address, route in state.items():
         if not route_matches(address, route):
@@ -242,6 +272,7 @@ def remove_owned(state, address):
 
 def reconcile(config):
     state = read_state()
+    recover_pending(state)
     view = inspect(config)
     address = view['address']
     removed = False
@@ -259,21 +290,22 @@ def reconcile(config):
     if (address and view['tunnel'] and view['tunnel_https'] and iface == view['tunnel']
             and address not in state):
         for route in view['lan']:
-            # Persist intent before the route change so an interrupted process
-            # can reconcile only a matching route on its next invocation.
-            state[address] = route
-            save_state(state)
+            # Pending intent is never treated as ownership after an interrupted
+            # or failed add. Only a successful, verified add enters STATE.
+            save_state({address: route}, PENDING)
             try:
                 change_route('add', address, route)
             except RuntimeError as error:
                 print(error, file=sys.stderr)
-                if route_matches(address, route):
-                    raise RuntimeError('Route add failed but matching route exists') from error
-                del state[address]
-                save_state(state)
+                if host_route_exists(address):
+                    raise RuntimeError('Ambiguous route after failed add; review manually') from error
+                save_state({}, PENDING)
                 continue
             if not route_matches(address, route):
                 raise RuntimeError('Added route could not be verified; inspect routing manually')
+            state[address] = route
+            save_state(state)
+            save_state({}, PENDING)
             if https(config['service'], address):
                 return
             remove_owned(state, address)
@@ -293,6 +325,7 @@ def reconcile(config):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=CONFIG)
+    parser.add_argument('--config-stdin', action='store_true')
     group = parser.add_mutually_exclusive_group()
     for flag in ('plan', 'preflight', 'remove', 'check-remove', 'validate-config'):
         group.add_argument('--' + flag, action='store_true')
@@ -308,7 +341,7 @@ def main():
                 for address in list(state):
                     remove_owned(state, address)
         return
-    config = load_config(args.config)
+    config = parse_config(json.load(sys.stdin)) if args.config_stdin else load_config(args.config)
     if args.validate_config:
         return
     if args.plan or args.preflight:

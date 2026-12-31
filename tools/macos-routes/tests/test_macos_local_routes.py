@@ -2,6 +2,7 @@
 
 import importlib.util
 import ipaddress
+import plistlib
 import json
 from pathlib import Path
 import subprocess
@@ -40,7 +41,7 @@ class RouteTests(unittest.TestCase):
         validator = patch.object(routes, 'private_ipv4', side_effect=fixture_address)
         validator.start()
         self.addCleanup(validator.stop)
-        for name in ('STATE', 'LOCK'):
+        for name in ('STATE', 'PENDING', 'LOCK'):
             p = patch.object(routes, name, Path(temp.name) / name)
             p.start()
             self.addCleanup(p.stop)
@@ -63,6 +64,7 @@ class RouteTests(unittest.TestCase):
         with patch.object(routes, 'inspect', return_value=view), patch.object(
                 routes, 'route_interface', return_value='utun4'), patch.object(
                 routes, 'route_matches', return_value=False), patch.object(
+                routes, 'host_route_exists', return_value=False), patch.object(
                 routes, 'change_route', side_effect=RuntimeError('add failed')), patch.object(
                 routes, 'https', return_value=True) as probe:
             routes.reconcile({'service': 'service.example'})
@@ -75,6 +77,7 @@ class RouteTests(unittest.TestCase):
         with patch.object(routes, 'inspect', return_value=view), patch.object(
                 routes, 'route_interface', return_value='utun4'), patch.object(
                 routes, 'route_matches', return_value=False), patch.object(
+                routes, 'host_route_exists', return_value=False), patch.object(
                 routes, 'change_route', side_effect=RuntimeError('add failed')), patch.object(
                 routes, 'https', return_value=False):
             with self.assertRaisesRegex(RuntimeError, 'fallback'):
@@ -92,6 +95,42 @@ class RouteTests(unittest.TestCase):
             routes.reconcile({'service': 'service.example'})
         change.assert_called_once_with('delete', ADDRESS, LAN)
         self.assertFalse(routes.STATE.exists())
+
+    def test_failed_add_with_matching_concurrent_route_is_never_owned(self):
+        view = {'address': ADDRESS, 'lan': [LAN], 'tunnel': 'utun4',
+                'tunnel_https': True, 'system_https': False, 'selected': 'utun4'}
+        with patch.object(routes, 'inspect', return_value=view), patch.object(
+                routes, 'route_interface', return_value='utun4'), patch.object(
+                routes, 'route_matches', return_value=True), patch.object(
+                routes, 'host_route_exists', return_value=True), patch.object(
+                routes, 'change_route', side_effect=RuntimeError('add failed')) as change:
+            with self.assertRaisesRegex(RuntimeError, 'Ambiguous'):
+                routes.reconcile({'service': 'service.example'})
+            self.assertFalse(routes.STATE.exists())
+            self.assertEqual(routes.read_state(routes.PENDING), {ADDRESS: LAN})
+            with self.assertRaisesRegex(ValueError, 'Ambiguous'):
+                routes.reconcile({'service': 'service.example'})
+            with self.assertRaisesRegex(ValueError, 'Pending'):
+                routes.check_remove()
+            change.assert_called_once_with('add', ADDRESS, LAN)
+
+    def test_pending_unexpected_host_route_requires_manual_review(self):
+        routes.save_state({ADDRESS: LAN}, routes.PENDING)
+        with patch.object(routes, 'host_route_exists', return_value=True), patch.object(
+                routes, 'change_route') as change:
+            with self.assertRaisesRegex(ValueError, 'Ambiguous'):
+                routes.recover_pending({})
+            change.assert_not_called()
+        self.assertTrue(routes.PENDING.exists())
+
+    def test_interrupted_committed_intent_is_recovered_without_deleting_route(self):
+        routes.save_state({ADDRESS: LAN})
+        routes.save_state({ADDRESS: LAN}, routes.PENDING)
+        with patch.object(routes, 'change_route') as change:
+            routes.recover_pending(routes.read_state())
+        change.assert_not_called()
+        self.assertFalse(routes.PENDING.exists())
+        self.assertEqual(routes.read_state(), {ADDRESS: LAN})
 
     def test_tailscale_off_releases_owned_override_and_rechecks_system(self):
         routes.save_state({ADDRESS: LAN})
@@ -122,7 +161,8 @@ class RouteTests(unittest.TestCase):
 
         def change(action, address, route):
             actions.append(action)
-            self.assertEqual(routes.read_state()[address], route)
+            recorded = routes.PENDING if action == 'add' else routes.STATE
+            self.assertEqual(routes.read_state(recorded)[address], route)
 
         with patch.object(routes, 'inspect', return_value=view), patch.object(
                 routes, 'route_interface', return_value='utun4'), patch.object(
@@ -164,13 +204,14 @@ class LifecycleTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         for name in ('HELPER', 'PLIST', 'CONFIG', 'RECEIPT', 'RESOLVER_STATE',
-                     'OLD_HASH', 'REMOTE_STATE'):
+                     'OLD_HASH', 'REMOTE_STATE', 'LEGACY_STATE', 'LIFECYCLE_LOCK'):
             p = patch.object(life, name, Path(temp.name) / name)
             p.start()
             self.addCleanup(p.stop)
-        p = patch.object(life.routes, 'STATE', Path(temp.name) / 'state')
-        p.start()
-        self.addCleanup(p.stop)
+        for name in ('STATE', 'PENDING', 'LOCK'):
+            p = patch.object(life.routes, name, Path(temp.name) / name)
+            p.start()
+            self.addCleanup(p.stop)
         p = patch.object(life, 'loaded', return_value=False)
         self.loaded = p.start()
         self.addCleanup(p.stop)
@@ -210,6 +251,175 @@ class LifecycleTests(unittest.TestCase):
                 life.remove()
             command.assert_not_called()
 
+    def test_failed_bootstrap_restores_prior_files_and_daemon(self):
+        self.install_fixture()
+        config = life.CONFIG.with_name('new-config')
+        config.write_bytes(b'new config')
+        previous = {p: p.read_bytes() for p in (life.HELPER, life.PLIST, life.CONFIG, life.RECEIPT)}
+        active = [True]
+        calls = []
+
+        def launch(*args):
+            calls.append(args[0])
+            if args[0] == 'bootout':
+                active[0] = False
+            elif calls.count('bootstrap') == 1:
+                raise RuntimeError('bootstrap failed')
+            else:
+                active[0] = True
+
+        with patch.object(life, 'check_install', return_value=(True, True, (b'new helper', b'new plist', b'new config'))), patch.object(
+                life, 'loaded', side_effect=lambda: active[0]), patch.object(
+                life, 'command', side_effect=launch):
+            with self.assertRaisesRegex(RuntimeError, 'prior installation restored'):
+                life.install(config)
+        self.assertTrue(active[0])
+        self.assertEqual(calls, ['bootout', 'bootstrap', 'bootstrap'])
+        for path, content in previous.items():
+            self.assertEqual(path.read_bytes(), content)
+
+    def test_failed_remove_restarts_verified_prior_daemon(self):
+        self.install_fixture()
+        active = [True]
+        calls = []
+
+        def launch(*args):
+            calls.append(args[0])
+            active[0] = args[0] == 'bootstrap'
+
+        with patch.object(life, 'loaded', side_effect=lambda: active[0]), patch.object(
+                life, 'command', side_effect=launch), patch.object(
+                life.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)):
+            with self.assertRaisesRegex(RuntimeError, 'prior installation restored'):
+                life.remove()
+        self.assertTrue(active[0])
+        self.assertEqual(calls, ['bootout', 'bootstrap'])
+        self.assertTrue(life.RECEIPT.exists())
+
+    def test_remove_interrupted_before_state_save_restarts_verified_daemon(self):
+        self.install_fixture()
+        active = [True]
+        interrupted = [False]
+        calls = []
+
+        def launch(*args):
+            calls.append(args[0])
+            active[0] = args[0] == 'bootstrap'
+
+        def check_routes():
+            if interrupted[0]:
+                raise ValueError('route disappeared before state was saved')
+
+        def remove_command(*args, **kwargs):
+            interrupted[0] = True
+            return subprocess.CompletedProcess([], 1)
+
+        with patch.object(life, 'loaded', side_effect=lambda: active[0]), patch.object(
+                life, 'command', side_effect=launch), patch.object(
+                life.routes, 'check_remove', side_effect=check_routes), patch.object(
+                life.subprocess, 'run', side_effect=remove_command):
+            with self.assertRaisesRegex(RuntimeError, 'prior installation restored'):
+                life.remove()
+        self.assertTrue(active[0])
+        self.assertEqual(calls, ['bootout', 'bootstrap'])
+
+    def test_preflight_and_publication_use_same_configuration_snapshot(self):
+        config = life.CONFIG.with_name('input-config')
+        original = b'{"peer":"peer","service":"service.example"}'
+        config.write_bytes(original)
+        source_plist = life.CONFIG.with_name('source.plist')
+        source_plist.write_bytes(plistlib.dumps({'Label': life.LABEL,
+            'ProgramArguments': ['/usr/bin/python3', str(life.HELPER)]}))
+
+        def preflight(*args, **kwargs):
+            self.assertEqual(kwargs['input'], original)
+            config.write_bytes(b'{"peer":"other","service":"other.example"}')
+            return subprocess.CompletedProcess([], 0)
+
+        with patch.object(life, 'SOURCE_PLIST', source_plist), patch.object(
+                life, 'identities', return_value=(False, False)), patch.object(
+                life.subprocess, 'run', side_effect=preflight):
+            installed, active, snapshot = life.check_install(config)
+        self.assertFalse(installed or active)
+        self.assertEqual(snapshot[2], original)
+        with patch.object(life, 'check_install', return_value=(False, False, snapshot)), patch.object(
+                life, 'command'):
+            life.install(config)
+        self.assertEqual(life.CONFIG.read_bytes(), original)
+
+    def test_failed_publication_restores_prior_installation(self):
+        self.install_fixture()
+        config = life.CONFIG.with_name('input-config')
+        config.write_bytes(b'new')
+        previous = {p: p.read_bytes() for p in (life.HELPER, life.PLIST, life.CONFIG, life.RECEIPT)}
+        active = [True]
+        failed = [False]
+        write = life.write
+
+        def launch(*args):
+            active[0] = args[0] == 'bootstrap'
+
+        def publish(path, data, mode):
+            if path == life.PLIST and not failed[0]:
+                failed[0] = True
+                raise OSError('publication failed')
+            write(path, data, mode)
+
+        snapshot = (b'new helper', b'new plist', b'new config')
+        with patch.object(life, 'check_install', return_value=(True, True, snapshot)), patch.object(
+                life, 'loaded', side_effect=lambda: active[0]), patch.object(
+                life, 'command', side_effect=launch), patch.object(life, 'write', side_effect=publish):
+            with self.assertRaisesRegex(RuntimeError, 'prior installation restored'):
+                life.install(config)
+        self.assertTrue(active[0])
+        for path, data in previous.items():
+            self.assertEqual(path.read_bytes(), data)
+
+    def test_failed_fresh_install_removes_only_published_files(self):
+        config = life.CONFIG.with_name('new-config')
+        config.write_bytes(b'new config')
+        with patch.object(life, 'check_install', return_value=(False, False, (b'new helper', b'new plist', b'new config'))), patch.object(
+                life, 'loaded', return_value=False), patch.object(
+                life, 'command', side_effect=RuntimeError('bootstrap failed')):
+            with self.assertRaisesRegex(RuntimeError, 'prior installation restored'):
+                life.install(config)
+        for path in (life.HELPER, life.PLIST, life.CONFIG, life.RECEIPT):
+            self.assertFalse(path.exists())
+
+    def test_destination_parent_symlink_and_writable_directory_are_rejected(self):
+        base = life.RECEIPT.parent
+        target = base / 'target'
+        target.mkdir(mode=0o700)
+        link = base / 'link'
+        link.symlink_to(target, target_is_directory=True)
+        with self.assertRaises((ValueError, OSError)):
+            life.write(link / 'receipt', b'data', 0o600)
+        self.assertFalse((target / 'receipt').exists())
+        target.chmod(0o777)
+        with self.assertRaisesRegex(ValueError, 'Unsafe destination directory'):
+            life.write(target / 'receipt', b'data', 0o600)
+        self.assertFalse((target / 'receipt').exists())
+
+    def test_parent_inode_change_is_rejected(self):
+        parent = life.RECEIPT.parent / 'destination'
+        parent.mkdir(mode=0o700)
+        with life.parent_fd(parent / 'receipt') as fd:
+            parent.rename(parent.with_name('old'))
+            parent.mkdir(mode=0o700)
+            with self.assertRaisesRegex(ValueError, 'directory changed'):
+                life.same_parent(parent / 'receipt', fd)
+
+    def test_receipt_parent_is_checked_before_bootout(self):
+        self.install_fixture()
+        self.loaded.return_value = True
+        bad = life.RECEIPT.parent / 'unsafe'
+        bad.symlink_to(life.RECEIPT.parent, target_is_directory=True)
+        life.RECEIPT = bad / 'receipt'
+        with patch.object(life, 'command') as command:
+            with self.assertRaises((ValueError, OSError)):
+                life.remove()
+            command.assert_not_called()
+
     def test_lifecycle_lock_excludes_concurrent_operations(self):
         path = life.RECEIPT.with_name('lifecycle.lock')
         with routes.locked(path):
@@ -229,12 +439,13 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(life.identities(), (True, False))
         life.CONFIG.unlink()
         life.CONFIG.symlink_to(life.HELPER)
-        with self.assertRaisesRegex(ValueError, 'file type'):
+        with self.assertRaises((ValueError, OSError)):
             life.identities()
 
     def test_aggregate_checks_both_components_before_mutation(self):
         output = subprocess.run(['make', '-n', 'install'], cwd=ROOT.parent,
                                 capture_output=True, text=True, check=True).stdout
+        self.assertLess(output.index('unittest'), output.index('hermes_desktop.py install'))
         self.assertLess(output.index('check-install'), output.index('hermes_desktop.py install'))
         self.assertLess(output.index('route_lifecycle.py check-install'),
                         output.index('hermes_desktop.py install'))
