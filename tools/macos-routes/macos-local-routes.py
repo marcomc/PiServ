@@ -244,10 +244,10 @@ def host_route_exists(address):
     rows, malformed_target = route_table_inspection(result.stdout, address)
     if malformed_target or not rows:
         return None
-    target_rows = [row for row in rows if row[0] == address]
-    if len(target_rows) > 1:
+    static_rows = static_host_rows(rows, address)
+    if len(static_rows) > 1:
         return None
-    return bool(target_rows and 'H' in target_rows[0][2] and 'S' in target_rows[0][2])
+    return bool(static_rows)
 
 
 def route_table_rows(output):
@@ -273,6 +273,12 @@ def route_table_inspection(output, target=None):
             # preserve ownership state until the routing table can be inspected.
             malformed_target = True
     return rows, malformed_target
+
+
+def static_host_rows(rows, address):
+    """Return explicit host routes; cloned cache rows are not ownership evidence."""
+    return [row for row in rows
+            if row[0] == address and 'H' in row[2] and 'S' in row[2]]
 
 
 def route_matches(address, route):
@@ -329,13 +335,12 @@ def route_matches(address, route):
     rows, malformed_target = route_table_inspection(table.stdout, address)
     if malformed_target or not rows:
         return None
-    target_rows = [row for row in rows if row[0] == address]
-    if len(target_rows) > 1:
+    static_rows = static_host_rows(rows, address)
+    if len(static_rows) > 1:
         return None
     table_matches = False
-    for destination, gateway, table_flags, interface in target_rows:
-        if (destination != address or interface != route['interface']
-                or 'H' not in table_flags or 'S' not in table_flags):
+    for destination, gateway, table_flags, interface in static_rows:
+        if interface != route['interface']:
             continue
         if route['direct']:
             table_matches = 'G' not in table_flags
