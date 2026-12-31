@@ -714,15 +714,84 @@ def recovery_binding(home, checkout, revision, read, entries):
             "revision": revision, "inputs": digest}
 
 
-def check_recovery(home, checkout, revision):
+def service_can_read(path, fd, owner):
+    """Check access using the service identity without reading content."""
+    import pwd
+
+    try:
+        account = pwd.getpwuid(owner)
+    except KeyError as exc:
+        raise ValueError("Hermes service identity does not exist") from exc
+    group = account.pw_gid
+    groups = os.getgrouplist(account.pw_name, group)
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.setgroups(groups)
+            os.setgid(group)
+            os.setuid(owner)
+            mode = os.R_OK | (os.X_OK if stat.S_ISDIR(os.fstat(fd).st_mode) else 0)
+            readable = os.access(f"/proc/self/fd/{fd}", mode, effective_ids=True)
+            traversable = os.access(path.parent, os.X_OK, effective_ids=True)
+            os._exit(0 if readable and traversable else 1)
+        except OSError:
+            os._exit(1)
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status) == 0
+
+
+def check_recovery(home, checkout, revision, owner=None):
     """Check a pending restore without running PM or modifying any files."""
-    private_directory(home)
+    if owner is None:
+        private_directory(home)
+        owner = os.geteuid()
+    else:
+        info = home.lstat()
+        if (os.geteuid() != 0 or owner == 0 or not home.is_absolute() or home.resolve() != home
+                or not stat.S_ISDIR(info.st_mode) or info.st_uid != owner
+                or stat.S_IMODE(info.st_mode) != 0o700):
+            raise ValueError("Require a private service-owned recovery home")
+
+    checked_directories = set()
 
     def read(name):
-        with os.fdopen(os.open(home / name, FILE_FLAGS), "rb") as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                raise ValueError("Invalid Hermes recovery input")
-            return stream.read()
+        parts = name.split("/")
+        if any(part in ("", ".", "..") for part in parts):
+            raise ValueError("Invalid Hermes recovery path")
+        root = os.open(home, DIR_FLAGS)
+        try:
+            if owner != os.geteuid():
+                for index in range(len(parts)):
+                    directory = tuple(parts[:index])
+                    if directory in checked_directories:
+                        continue
+                    fd = open_directory(root, directory)
+                    try:
+                        if not service_can_read(home.joinpath(*directory), fd, owner):
+                            raise ValueError("Hermes service cannot list a recovery directory")
+                    finally:
+                        os.close(fd)
+                    checked_directories.add(directory)
+            parent = open_directory(root, parts[:-1])
+            try:
+                fd = os.open(parts[-1], FILE_FLAGS, dir_fd=parent)
+                with os.fdopen(fd, "rb") as stream:
+                    info = os.fstat(stream.fileno())
+                    private_root = (private_record(name) and info.st_uid == 0
+                                    and stat.S_IMODE(info.st_mode) == 0o600)
+                    readable_root = (owner != os.geteuid() and info.st_uid == 0
+                                     and plugin_input(name) and not private_record(name))
+                    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                            or not (info.st_uid == owner or private_root or readable_root)):
+                        raise ValueError("Invalid Hermes recovery input")
+                    if (owner != os.geteuid() and not private_root
+                            and not service_can_read(home / name, fd, owner)):
+                        raise ValueError("Hermes service cannot read a recovery input")
+                    return stream.read()
+            finally:
+                os.close(parent)
+        finally:
+            os.close(root)
 
     marker = json.loads(read(RECOVERY))
     if (marker["home"], marker["checkout"], marker["revision"]) != (str(home), str(checkout), revision):
@@ -959,6 +1028,7 @@ def main():
     recovery.add_argument("home", type=Path)
     recovery.add_argument("checkout", type=Path)
     recovery.add_argument("revision")
+    recovery.add_argument("--owner", type=int, help="Service UID for privileged read-only validation")
     extract = commands.add_parser("restore")
     extract.add_argument("archive", type=Path)
     extract.add_argument("destination", type=Path)
@@ -973,9 +1043,9 @@ def main():
         )
         print(f"Published {name} with {count} entries")
     elif args.command == "check-recovery":
-        if not os.geteuid():
-            raise SystemExit("Validate recovery as the Hermes runtime identity")
-        print(check_recovery(args.home, args.checkout, args.revision))
+        if not os.geteuid() and args.owner is None:
+            raise SystemExit("Specify the service UID for privileged recovery validation")
+        print(check_recovery(args.home, args.checkout, args.revision, args.owner))
     elif args.command == "stage":
         if args.directory != private_stage(args.home):
             raise SystemExit("Unexpected staging directory")
