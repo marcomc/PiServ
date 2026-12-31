@@ -10,6 +10,10 @@ name: Hermes Agent Role
       - ansible/playbooks/files/hermes-*
       - ansible/playbooks/templates/hermes-*
       - ansible/tasks/hermes-*
+      - ansible/roles/hermes_webui/files/inspect-service.py
+      - ansible/roles/hermes_webui/tasks/verify-listener.yml
+      - ansible/playbooks/hermes-webui.yml
+      - ansible/tests/test_hermes_desktop_preflight.py
       - ansible/vars/hermes-agent.yml.example
       - ansible/vars/external-storage.yml.example
       - ansible/tasks/external-storage-preflight.yml
@@ -29,6 +33,10 @@ name: Hermes Agent Role
       - ansible/playbooks/files/hermes-*
       - ansible/playbooks/templates/hermes-*
       - ansible/tasks/hermes-*
+      - ansible/roles/hermes_webui/files/inspect-service.py
+      - ansible/roles/hermes_webui/tasks/verify-listener.yml
+      - ansible/playbooks/hermes-webui.yml
+      - ansible/tests/test_hermes_desktop_preflight.py
       - ansible/vars/hermes-agent.yml.example
       - ansible/vars/external-storage.yml.example
       - ansible/tasks/external-storage-preflight.yml
@@ -108,6 +116,10 @@ jobs:
 
       - name: Run unit tests
         run: sudo env PYTHONDONTWRITEBYTECODE=1 "$(command -v python)" -m unittest discover -s tests -p 'test_*.py'
+
+      - name: Test the LAN WebUI preflight contract
+        run: python tests/test_hermes_desktop_preflight.py
+        working-directory: ansible
 
       - name: Test Desktop SSH lifecycle in Debian
         if: steps.scope.outputs.run_molecule == 'true'
