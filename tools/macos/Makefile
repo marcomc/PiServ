@@ -74,3 +74,12 @@ trust-test:
 
 trust-remove:
 	@python3 hermes_trust.py remove
+
+.PHONY: check-install check-remove
+check-install:
+	@python3 hermes_desktop.py check-install
+	@python3 hermes_cli.py check-install
+
+check-remove:
+	@python3 hermes_cli.py check-remove
+	@python3 hermes_desktop.py check-remove

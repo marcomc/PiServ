@@ -4,6 +4,8 @@
 
 ## [0.8.0] - Unreleased
 
+- Add macOS routing lifecycle tools that verify service paths and preserve
+  system DNS, with unified client and routing lifecycle commands.
 - Add an optional SSH principal for Hermes Desktop that uses the existing
   Hermes home and restricts SSH forwarding to loopback.
 - Provide macOS lifecycle commands for the Hermes Desktop trust launcher and
