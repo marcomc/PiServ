@@ -62,13 +62,14 @@ resolver ownership state requires a separately reviewed transition. Preserve
 that state and do not install a second copy under another label.
 
 macOS does not expose a creator identity for a routing-table entry. The helper
-therefore verifies the explicit static host-table row, destination, gateway and
-interface before deleting a recorded route. An external replacement with the
-same tuple is indistinguishable from the helper's route at the OS boundary and
-remains an operational limitation. A changed tuple or an inspection failure
-preserves state and stops for review. Incomplete or duplicate lookup fields and
-malformed or duplicate rows for the target address are also treated as unknown,
-even when unrelated table rows are valid.
+therefore verifies exactly one explicit static host-table row (`H+S`) with the
+recorded destination, gateway and interface before deleting a route. A derived
+cached row (`H` without `S`, commonly `UHWIi`) for the same destination is not
+ownership evidence and is ignored. Multiple static rows, malformed observations
+or an inspection failure preserve state and stop for review. An external
+replacement with the same tuple remains indistinguishable from the helper's
+route at the OS boundary; ordinary route commands cannot make the check/delete
+sequence atomic.
 
 A root-owned private directory under `/var/db` holds the lifecycle lock,
 runtime lock and route state. The lifecycle lock remains in place so concurrent
