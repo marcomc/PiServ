@@ -72,7 +72,8 @@ def route_interface(address):
 
 
 def https(service, address, interface=None):
-    args = ['/usr/bin/curl', '--noproxy', '*', '--ipv4', '--connect-timeout', '2',
+    # curl requires -q first to ignore user configuration, including insecure.
+    args = ['/usr/bin/curl', '-q', '--noproxy', '*', '--ipv4', '--connect-timeout', '2',
             '--max-time', '4', '--silent', '--show-error', '--output', '/dev/null',
             '--write-out', '%{http_code} %{remote_ip}']
     if interface:

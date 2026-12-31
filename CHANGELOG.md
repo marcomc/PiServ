@@ -4,6 +4,9 @@
 
 ## [0.8.0] - Unreleased
 
+- Ignore user curl configuration during macOS routing HTTPS checks so TLS
+  verification cannot be disabled by a curl configuration file.
+
 - Add macOS routing lifecycle tools that verify service paths and preserve
   system DNS, with unified client and routing lifecycle commands.
 - Add an optional SSH principal for Hermes Desktop that uses the existing
