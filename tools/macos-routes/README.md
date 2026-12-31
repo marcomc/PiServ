@@ -49,6 +49,12 @@ own override when the address or LAN path changes and checks the actual
 fallback. With Tailscale off it leaves ordinary LAN routing alone. Missing or
 ambiguous system DNS, untrusted TLS and unavailable paths are reported.
 
+The Tailscale status subprocess sets `TAILSCALE_BE_CLI=1`, the
+[documented scripted-CLI mode](https://tailscale.com/docs/reference/tailscale-cli?tab=macos)
+for the macOS client. Invalid or failed status inspection is treated as unknown
+and does not delete a verified owned LAN route; an explicit stopped/offline
+status remains a known unavailable state.
+
 The helper never publishes or changes DNS resolver files. Configure system
 DNS separately if it does not resolve the service correctly.
 

@@ -19,9 +19,10 @@ CONFIG = Path('/Library/Preferences') / (LABEL + '.json')
 TAILSCALE = '/Applications/Tailscale.app/Contents/MacOS/Tailscale'
 
 
-def run(*args):
+def run(*args, environment=None):
     try:
-        return subprocess.run(args, capture_output=True, text=True, timeout=6, check=False)
+        return subprocess.run(args, capture_output=True, text=True, timeout=6,
+                              check=False, env=environment)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return subprocess.CompletedProcess(args, 1, '', str(exc))
 
@@ -117,33 +118,79 @@ def lan_paths(service, address):
 
 
 def tunnel_peer(peer, address):
-    result = run(TAILSCALE, 'status', '--json')
+    # Force the documented scripted CLI mode in launchd's minimal environment.
+    environment = os.environ.copy()
+    environment['TAILSCALE_BE_CLI'] = '1'
+    result = run(TAILSCALE, 'status', '--json', environment=environment)
+    unknown = {'interface': None, 'state': 'unknown'}
+    offline = {'interface': None, 'state': 'offline'}
+    if result.returncode:
+        return unknown
     try:
         status = json.loads(result.stdout)
-        suffix = status['MagicDNSSuffix'].rstrip('.').lower()
-        if result.returncode or status['BackendState'] != 'Running' or not suffix:
-            return None
-        peers = [p for p in (status.get('Peer') or {}).values()
-                 if p.get('Online') is True and p.get('HostName', '').lower() == peer
-                 and p.get('DNSName', '').rstrip('.').lower() == f'{peer}.{suffix}']
-        if len(peers) != 1:
-            return None
+        if not isinstance(status, dict) or not isinstance(status.get('BackendState'), str):
+            return unknown
+        backend = status['BackendState']
+        # Stopped is an explicit terminal state and may omit MagicDNSSuffix.
+        if backend == 'Stopped':
+            return offline
+        if backend != 'Running':
+            return unknown
+        suffix = status.get('MagicDNSSuffix')
+        peers_data = status.get('Peer')
+        tailscale_ips = status.get('TailscaleIPs')
+        if (not isinstance(suffix, str) or not suffix.rstrip('.')
+                or not isinstance(peers_data, dict)
+                or not isinstance(tailscale_ips, list)
+                or not tailscale_ips
+                or not all(isinstance(value, str) and value for value in tailscale_ips)):
+            return unknown
+        try:
+            [ipaddress.ip_address(value) for value in tailscale_ips]
+        except ValueError:
+            return unknown
+        suffix = suffix.rstrip('.').lower()
+        peers = []
+        for value in peers_data.values():
+            if not isinstance(value, dict):
+                return unknown
+            hostname, dns_name = value.get('HostName'), value.get('DNSName')
+            if (not isinstance(hostname, str) or not hostname
+                    or not isinstance(dns_name, str) or not dns_name):
+                return unknown
+            if (hostname.lower() == peer
+                    and dns_name.rstrip('.').lower() == f'{peer}.{suffix}'):
+                peers.append(value)
+        if len(peers) > 1:
+            return unknown
+        if not peers:
+            return offline
         p = peers[0]
-        ips = [ipaddress.ip_address(ip) for ip in p.get('TailscaleIPs', [])]
+        if not isinstance(p.get('Online'), bool):
+            return unknown
+        if not p['Online']:
+            return offline
+        peer_ips = p.get('TailscaleIPs')
+        primary_routes = p.get('PrimaryRoutes')
+        if (not isinstance(peer_ips, list) or not peer_ips
+                or not isinstance(primary_routes, list)
+                or not all(isinstance(value, str) for value in peer_ips + primary_routes)):
+            return unknown
+        ips = [ipaddress.ip_address(ip) for ip in peer_ips]
         v4 = [str(ip) for ip in ips if ip.version == 4]
-        prefixes = [ipaddress.ip_network(n) for n in p.get('PrimaryRoutes') or []]
+        prefixes = [ipaddress.ip_network(n) for n in primary_routes]
         if len(v4) != 1 or not any(n.version == 4 and n.prefixlen > 0
                                    and private_ipv4(address) in n for n in prefixes):
-            return None
+            return offline
         iface = route_interface(v4[0])
         if not iface or not re.fullmatch(r'utun\d+', iface):
-            return None
+            return unknown
         output = run('/sbin/ifconfig', iface).stdout
-        if not set(re.findall(r'\binet\s+(\S+)', output)).intersection(status['TailscaleIPs']):
-            return None
-        return iface
-    except (KeyError, TypeError, ValueError):
-        return None
+        if not set(re.findall(r'\binet\s+(\S+)', output)).intersection(tailscale_ips):
+            return unknown
+        return {'interface': iface, 'state': 'ready'}
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return unknown
 
 
 def inspect(config):
@@ -151,17 +198,20 @@ def inspect(config):
     address = system_address(service)
     if not address:
         return {'address': None, 'lan': [], 'tunnel': None, 'system_https': False,
-                'tunnel_https': False, 'selected': None}
+                'tunnel_https': False, 'tunnel_state': 'unknown', 'selected': None}
     lan = lan_paths(service, address)
     tunnel = tunnel_peer(config['peer'], address)
-    return {'address': address, 'lan': lan, 'tunnel': tunnel,
+    return {'address': address, 'lan': lan, 'tunnel': tunnel['interface'],
+            'tunnel_state': tunnel['state'],
             'selected': route_interface(address), 'system_https': https(service, address),
-            'tunnel_https': bool(tunnel and https(service, address, tunnel))}
+            'tunnel_https': bool(tunnel['interface']
+                                 and https(service, address, tunnel['interface']))}
 
 
 def viable(view):
     return (view['system_https'] or bool(view['lan'] and view['tunnel']
-            and view['selected'] == view['tunnel'] and view['tunnel_https']))
+            and view['selected'] == view['tunnel'] and view['tunnel_https']
+            and view.get('tunnel_state', 'ready') == 'ready'))
 
 
 def read_state(path=None):
@@ -399,8 +449,9 @@ def reconcile(config):
         if not matches:
             del state[old]
             save_state(state)
-        elif (old != address or state[old] not in view['lan']
-              or not view['system_https'] or not view['tunnel']):
+        elif (view.get('tunnel_state', 'ready') != 'unknown'
+              and (old != address or state[old] not in view['lan']
+                   or not view['system_https'] or not view['tunnel'])):
             remove_owned(state, old)
             removed = True
     iface = route_interface(address) if address else None
