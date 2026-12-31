@@ -8,6 +8,8 @@
   Hermes home and restricts SSH forwarding to loopback.
 - Provide macOS lifecycle commands for the Hermes Desktop trust launcher and
   PiServ CLI, including status and isolated tests.
+- Validate restored PM inputs through a read-only privileged check so private
+  root-owned plugin records retain their original permissions.
 - Verify WebUI imports with the same managed Python environment used by its
   systemd service, avoiding a bootstrap re-execution during deployment.
 - Clear inherited legacy MCP configuration binds when applying the managed

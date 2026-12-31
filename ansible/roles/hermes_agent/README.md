@@ -27,6 +27,7 @@ This directory is prepared for later extraction into the planned
 - [Local Models](#local-models)
 - [Testing](#testing)
 - [Release](#release)
+- [Recovery validation](#recovery-validation)
 - [License](#license)
 
 ## Requirements
@@ -547,6 +548,18 @@ from this directory.
 See [docs/releasing.md](docs/releasing.md). The guide applies after this role
 directory is extracted into its own public repository; it does not publish or
 import anything from the current parent repository.
+
+## Recovery validation
+
+The restore preflight reads the frozen dependency inputs as root because
+archived installer metadata can be root-owned and private. It checks the
+service-owned home and restricts reads to regular, unlinked files owned by
+the service, readable plugin declarations or recognized private root records.
+It checks service access to ordinary inputs and their directories. Native PM
+replay still runs as the service identity using the frozen workspace and lock.
+Upstream plugin provenance treats unreadable sidecars as absent during
+discovery. Plugin management commands that require those sidecars can fail.
+No ownership or permissions are changed.
 
 ## License
 

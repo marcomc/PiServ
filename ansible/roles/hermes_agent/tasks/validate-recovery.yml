@@ -30,10 +30,13 @@
         fail_msg: Install the exact archived Hermes revision before promoting its restored home.
 
     - name: Check frozen package inputs without starting Hermes
+      become: true
+      become_user: root
       ansible.builtin.script:
         cmd: >-
           ../files/backup-state.py check-recovery {{ hermes_agent_home | quote }}
           {{ hermes_agent_install_dir | quote }} {{ hermes_agent_effective_repo_version | quote }}
+          --owner {{ hermes_agent_pm_restore.stat.uid }}
         executable: /usr/bin/python3 -I -B
       check_mode: false
       changed_when: false

@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import stat
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -215,6 +216,60 @@ class BackupStateTests(unittest.TestCase):
         facts = state / "facts.json"
         facts.write_text(facts.read_text().replace("b" * 32, new.name))
         self.assertEqual(BACKUP.check_recovery(self.home, self.checkout, revision), "verified")
+
+    @unittest.skipUnless(os.geteuid() == 0 and sys.platform.startswith("linux"),
+                         "Requires Linux root to reproduce archived ownership")
+    def test_recovery_preserves_private_installer_records(self):
+        import pwd
+
+        try:
+            account = pwd.getpwnam("nobody")
+        except KeyError:
+            self.skipTest("Requires the nobody fixture identity")
+        state, _ = self.pm_fixture()
+        metadata = self.home / "profiles/delegation/plugins/.install-metadata.json"
+        metadata.parent.mkdir(parents=True)
+        metadata.write_text('{"fixture": "private"}')
+        metadata.chmod(0o600)
+        declaration = metadata.parent / "example/plugin.yaml"
+        declaration.parent.mkdir()
+        declaration.write_text("name: example\n")
+        name, _ = BACKUP.backup(self.home, self.output, 30, pm_checkout=self.checkout)
+        self.home.rename(self.root / "original")
+        restored = self.home
+        self.root.chmod(0o755)
+        restored.mkdir(mode=0o700)
+        BACKUP.restore(self.output / name, restored)
+        private = restored / metadata.relative_to(self.home)
+        public = restored / declaration.relative_to(self.home)
+        for path in [restored, *restored.rglob("*")]:
+            if path not in (private, public) and not path.is_symlink():
+                os.chown(path, account.pw_uid, account.pw_gid)
+        os.chown(private, 0, 0)
+        os.chown(public, 0, account.pw_gid)
+        public.chmod(0o640)
+        self.assertEqual(BACKUP.check_recovery(restored, self.checkout, "a" * 40, owner=account.pw_uid), "verified")
+        self.assertEqual((private.stat().st_uid, stat.S_IMODE(private.stat().st_mode)), (0, 0o600))
+        config = restored / "config.yaml"
+        config.chmod(0o000)
+        with self.assertRaisesRegex(ValueError, "service cannot read"):
+            BACKUP.check_recovery(restored, self.checkout, "a" * 40, owner=account.pw_uid)
+        config.chmod(0o600)
+        public.chmod(0o600)
+        with self.assertRaisesRegex(ValueError, "service cannot read"):
+            BACKUP.check_recovery(restored, self.checkout, "a" * 40, owner=account.pw_uid)
+        public.chmod(0o640)
+        public.parent.chmod(0o111)
+        with self.assertRaisesRegex(ValueError, "service cannot list"):
+            BACKUP.check_recovery(restored, self.checkout, "a" * 40, owner=account.pw_uid)
+        public.parent.chmod(0o755)
+        private.write_text('{"fixture": "changed"}')
+        with self.assertRaisesRegex(ValueError, "inputs changed"):
+            BACKUP.check_recovery(restored, self.checkout, "a" * 40, owner=account.pw_uid)
+        private.unlink()
+        private.symlink_to("/etc/passwd")
+        with self.assertRaises((ValueError, OSError)):
+            BACKUP.check_recovery(restored, self.checkout, "a" * 40, owner=account.pw_uid)
 
     def test_round_trip_and_retention(self):
         """Restore contents, links and modes, and prune only managed archives."""
