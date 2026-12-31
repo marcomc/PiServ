@@ -197,7 +197,10 @@ def recover_pending(state):
     for address, route in pending.items():
         if state.get(address) == route:
             continue  # The successful add was already committed.
-        if host_route_exists(address):
+        existing = host_route_exists(address)
+        if existing is None:
+            raise RuntimeError('Could not inspect pending host route; review it manually')
+        if existing:
             raise ValueError('Ambiguous pending route; review it manually before continuing')
     if pending:
         save_state({}, PENDING)
@@ -224,23 +227,24 @@ def locked(path=None):
 
 
 def host_route_exists(address):
-    result = run('/sbin/route', '-n', 'get', '-host', address)
-    destination = re.search(r'^\s*destination:\s*(\S+)', result.stdout, re.MULTILINE)
-    flags = re.search(r'flags: <([^>]*)>', result.stdout)
-    if result.returncode or destination is None or flags is None:
-        raise RuntimeError('Cannot establish whether the pending host route exists')
-    return destination.group(1) == address and 'HOST' in flags.group(1).split(',')
+    result = run('/usr/sbin/netstat', '-rn', '-f', 'inet')
+    if result.returncode:
+        return None
+    return any(len(fields) >= 4 and fields[0] == address and 'H' in fields[2]
+               for fields in (line.split() for line in result.stdout.splitlines()))
 
 
 def route_matches(address, route):
     result = run('/sbin/route', '-n', 'get', '-host', address)
+    if result.returncode:
+        return None
     fields = dict(re.findall(r'^\s*(destination|interface|gateway):\s*(\S+)',
                              result.stdout, re.MULTILINE))
     flags = re.search(r'flags: <([^>]*)>', result.stdout)
     flags = set(flags.group(1).split(',')) if flags else set()
     path_matches = (('GATEWAY' not in flags) if route['direct'] else
                     ('GATEWAY' in flags and fields.get('gateway') == route['gateway']))
-    if not (result.returncode == 0 and 'HOST' in flags
+    if not ('HOST' in flags
             and fields.get('destination') == address
             and fields.get('interface') == route['interface']
             and path_matches):
@@ -249,6 +253,8 @@ def route_matches(address, route):
     # `route -n get` reports the cloned lookup flags and omits STATIC. Confirm
     # the explicit host entry and its S (static) flag in the routing table.
     table = run('/usr/sbin/netstat', '-rn', '-f', 'inet')
+    if table.returncode:
+        return None
     for fields in (line.split() for line in table.stdout.splitlines()):
         if len(fields) < 4:
             continue
@@ -274,14 +280,20 @@ def check_remove():
         raise ValueError('Pending route requires recovery before removal')
     state = read_state()
     for address, route in state.items():
-        if not route_matches(address, route):
+        matches = route_matches(address, route)
+        if matches is None:
+            raise RuntimeError(f'Could not inspect owned route; preserving state: {address}')
+        if not matches:
             raise ValueError(f'Owned route changed externally: {address}')
     return state
 
 
 def remove_owned(state, address):
     route = state[address]
-    if not route_matches(address, route):
+    matches = route_matches(address, route)
+    if matches is None:
+        raise RuntimeError(f'Could not inspect owned route; preserving state: {address}')
+    if not matches:
         raise ValueError(f'Owned route changed externally: {address}')
     change_route('delete', address, route)
     del state[address]
@@ -296,7 +308,10 @@ def reconcile(config):
     removed = False
     # Drop stale routes before considering the new address. Never delete a replacement.
     for old in list(state):
-        if not route_matches(old, state[old]):
+        matches = route_matches(old, state[old])
+        if matches is None:
+            raise RuntimeError(f'Could not inspect owned route; preserving state: {old}')
+        if not matches:
             del state[old]
             save_state(state)
         elif (old != address or state[old] not in view['lan']
@@ -315,11 +330,17 @@ def reconcile(config):
                 change_route('add', address, route)
             except RuntimeError as error:
                 print(error, file=sys.stderr)
-                if host_route_exists(address):
+                existing = host_route_exists(address)
+                if existing is None:
+                    raise RuntimeError('Could not inspect pending host route; review manually') from error
+                if existing:
                     raise RuntimeError('Ambiguous route after failed add; review manually') from error
                 save_state({}, PENDING)
                 continue
-            if not route_matches(address, route):
+            matches = route_matches(address, route)
+            if matches is None:
+                raise RuntimeError('Could not inspect added route; inspect routing manually')
+            if not matches:
                 raise RuntimeError('Added route could not be verified; inspect routing manually')
             state[address] = route
             save_state(state)

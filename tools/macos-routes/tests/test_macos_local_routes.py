@@ -123,6 +123,34 @@ class RouteTests(unittest.TestCase):
             change.assert_not_called()
         self.assertTrue(routes.PENDING.exists())
 
+    def test_pending_clone_without_explicit_host_entry_is_recoverable(self):
+        routes.save_state({ADDRESS: LAN}, routes.PENDING)
+        table = ("Destination        Gateway       Flags Netif\n"
+                 "198.51.100        link#42        UCS   utun4\n")
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, table, '')):
+            routes.recover_pending({})
+        self.assertFalse(routes.PENDING.exists())
+
+    def test_route_inspection_failure_preserves_owned_state(self):
+        routes.save_state({ADDRESS: LAN})
+        with patch.object(routes, 'route_matches', return_value=None):
+            with self.assertRaisesRegex(RuntimeError, 'preserving state'):
+                routes.check_remove()
+            with self.assertRaisesRegex(RuntimeError, 'preserving state'):
+                routes.reconcile({'service': 'service.example'})
+        self.assertTrue(routes.STATE.exists())
+
+    def test_netstat_failure_is_unknown_and_does_not_drop_state(self):
+        lookup = ("destination: 198.51.100.7\n"
+                  "gateway: 192.0.2.1\n"
+                  "interface: en1\n"
+                  "flags: <UP,GATEWAY,HOST,DONE>\n")
+        with patch.object(routes, 'run', side_effect=[
+                subprocess.CompletedProcess([], 0, lookup, ''),
+                subprocess.CompletedProcess([], 1, '', 'netstat failed')]):
+            self.assertIsNone(routes.route_matches(ADDRESS, LAN))
+
     def test_interrupted_committed_intent_is_recovered_without_deleting_route(self):
         routes.save_state({ADDRESS: LAN})
         routes.save_state({ADDRESS: LAN}, routes.PENDING)
