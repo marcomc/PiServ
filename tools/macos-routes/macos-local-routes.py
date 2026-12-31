@@ -67,8 +67,19 @@ def system_address(service):
 
 def route_interface(address):
     result = run('/sbin/route', '-n', 'get', address)
-    match = re.search(r'^\s*interface:\s*(\S+)', result.stdout, re.MULTILINE)
-    return match.group(1) if result.returncode == 0 and match else None
+    if result.returncode:
+        return None
+    interfaces = []
+    malformed = False
+    for line in result.stdout.splitlines():
+        if not re.match(r'^[ \t]*interface:', line):
+            continue
+        match = re.match(r'^[ \t]*interface:[ \t]*(\S+)[ \t]*$', line)
+        if not match:
+            malformed = True
+        else:
+            interfaces.append(match.group(1))
+    return interfaces[0] if len(interfaces) == 1 and not malformed else None
 
 
 def https(service, address, interface=None):
@@ -230,59 +241,111 @@ def host_route_exists(address):
     result = run('/usr/sbin/netstat', '-rn', '-f', 'inet')
     if result.returncode:
         return None
-    rows = route_table_rows(result.stdout)
-    if not rows:
+    rows, malformed_target = route_table_inspection(result.stdout, address)
+    if malformed_target or not rows:
         return None
-    return any(destination == address and 'H' in flags and 'S' in flags
-               for destination, gateway, flags, interface in rows)
+    target_rows = [row for row in rows if row[0] == address]
+    if len(target_rows) > 1:
+        return None
+    return bool(target_rows and 'H' in target_rows[0][2] and 'S' in target_rows[0][2])
 
 
 def route_table_rows(output):
+    return route_table_inspection(output)[0]
+
+
+def route_table_inspection(output, target=None):
     rows = []
-    for fields in (line.split() for line in output.splitlines()):
-        if (len(fields) >= 4 and fields[0] != 'Destination'
-                and (fields[0] == 'default' or fields[0].startswith('link#')
-                     or re.fullmatch(r'(?:\d{1,3}\.){1,3}\d{1,3}(?:/\d+)?', fields[0]))
-                and re.fullmatch(r'[A-Za-z]+', fields[2])):
+    malformed_target = False
+    for line in output.splitlines():
+        fields = line.split()
+        if not fields or fields[0] == 'Destination':
+            continue
+        valid = (len(fields) >= 4
+                 and (fields[0] == 'default' or fields[0].startswith('link#')
+                      or re.fullmatch(r'(?:\d{1,3}\.){1,3}\d{1,3}(?:/\d+)?', fields[0]))
+                and re.fullmatch(r'[A-Za-z]+', fields[2])
+                and 'U' in fields[2])
+        if valid:
             rows.append(tuple(fields[:4]))
-    return rows
+        elif target is not None and fields[0] == target:
+            # A target-looking row that cannot be parsed is not proof of absence;
+            # preserve ownership state until the routing table can be inspected.
+            malformed_target = True
+    return rows, malformed_target
 
 
 def route_matches(address, route):
     result = run('/sbin/route', '-n', 'get', '-host', address)
     if result.returncode:
         return None
-    fields = dict(re.findall(r'^\s*(destination|interface|gateway):\s*(\S+)',
-                             result.stdout, re.MULTILINE))
-    flags = re.search(r'flags: <([^>]*)>', result.stdout)
-    flags = set(flags.group(1).split(',')) if flags else set()
+    fields = {}
+    duplicate_field = False
+    malformed_field = False
+    flags = set()
+    flags_seen = False
+    for line in result.stdout.splitlines():
+        prefix = re.match(r'^[ \t]*(destination|interface|gateway|flags):', line)
+        if not prefix:
+            continue
+        name = prefix.group(1)
+        if name == 'flags':
+            match = re.match(r'^[ \t]*flags:[ \t]*<([^>]*)>[ \t]*$', line)
+            if not match or flags_seen:
+                malformed_field = True
+            elif match.group(1):
+                values = match.group(1).split(',')
+                if all(re.fullmatch(r'[A-Za-z]+', value) for value in values):
+                    flags = set(values)
+                else:
+                    malformed_field = True
+            flags_seen = True
+            continue
+        match = re.match(r'^[ \t]*(destination|interface|gateway):[ \t]*(\S+)[ \t]*$', line)
+        if not match:
+            malformed_field = True
+            continue
+        name, value = match.groups()
+        if name in fields:
+            duplicate_field = True
+        else:
+            fields[name] = value
     required = {'destination', 'interface'} | ({'gateway'} if not route['direct'] else set())
-    if not required <= fields.keys() or not flags:
+    if (duplicate_field or malformed_field or not required <= fields.keys()
+            or not flags):
         return None
     path_matches = (('GATEWAY' not in flags) if route['direct'] else
                     ('GATEWAY' in flags and fields.get('gateway') == route['gateway']))
-    if not ('HOST' in flags
-            and fields.get('destination') == address
-            and fields.get('interface') == route['interface']
-            and path_matches):
-        return False
+    lookup_matches = ('HOST' in flags
+                      and fields.get('destination') == address
+                      and fields.get('interface') == route['interface']
+                      and path_matches)
 
     # `route -n get` reports the cloned lookup flags and omits STATIC. Confirm
     # the explicit host entry and its S (static) flag in the routing table.
     table = run('/usr/sbin/netstat', '-rn', '-f', 'inet')
     if table.returncode:
         return None
-    rows = route_table_rows(table.stdout)
-    if not rows:
+    rows, malformed_target = route_table_inspection(table.stdout, address)
+    if malformed_target or not rows:
         return None
-    for destination, gateway, table_flags, interface in rows:
+    target_rows = [row for row in rows if row[0] == address]
+    if len(target_rows) > 1:
+        return None
+    table_matches = False
+    for destination, gateway, table_flags, interface in target_rows:
         if (destination != address or interface != route['interface']
                 or 'H' not in table_flags or 'S' not in table_flags):
             continue
         if route['direct']:
-            return 'G' not in table_flags
-        return 'G' in table_flags and gateway == route['gateway']
-    return False
+            table_matches = 'G' not in table_flags
+        else:
+            table_matches = 'G' in table_flags and gateway == route['gateway']
+        break
+    if not lookup_matches and table_matches:
+        # The two observations raced; preserve ownership until they agree.
+        return None
+    return table_matches
 
 
 def change_route(action, address, route):

@@ -66,7 +66,9 @@ therefore verifies the explicit static host-table row, destination, gateway and
 interface before deleting a recorded route. An external replacement with the
 same tuple is indistinguishable from the helper's route at the OS boundary and
 remains an operational limitation. A changed tuple or an inspection failure
-preserves state and stops for review.
+preserves state and stops for review. Incomplete or duplicate lookup fields and
+malformed or duplicate rows for the target address are also treated as unknown,
+even when unrelated table rows are valid.
 
 A root-owned private directory under `/var/db` holds the lifecycle lock,
 runtime lock and route state. The lifecycle lock remains in place so concurrent
