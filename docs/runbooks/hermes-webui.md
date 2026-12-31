@@ -33,16 +33,22 @@ account. Only authorize a key trusted for that access.
 The launcher runs commands in a systemd sandbox with the same filesystem
 restrictions as the Gateway, including the read-only workspace policy.
 Detached Desktop backends retain those restrictions. The playbook validates
-the SSH configuration and reloads SSH on each normal run to reconcile the
-running daemon. It restores the previous managed files if reconciliation fails.
+the SSH configuration and reloads SSH when the configuration changes. A private
+pending record permits a retry after interruption. Failed reconciliation restores
+the previous managed files.
 
 Supply a single public key in a local variables file as
 `hermes_desktop_ssh_public_key`, then run
 
 ```sh
 ansible-playbook ansible/playbooks/hermes-desktop-ssh.yml --limit piserv01 \
-  -e "ansible_host=$PISERV_HOST" -e @desktop-ssh-local.yml
+  -e "ansible_host=$PISERV_HOST" -e @ansible/vars/hermes-agent.yml \
+  -e @desktop-ssh-local.yml
 ```
+
+Use the same Hermes variables as the Agent deployment. When Home Assistant
+MCP is enabled, the sandbox reads its private token file as the Hermes user.
+The token is never included in the SSH command or launcher.
 
 In Desktop, use `hermes-desktop-ssh` as the SSH user and
 `/usr/local/bin/hermes` as the executable. Select the corresponding SSH key.
@@ -277,6 +283,21 @@ Compare the public certificate fingerprint against
 on the Mac. The private key stays on the server. Plan renewal before the
 365-day certificate expires. If the app rejects the LAN certificate, keep
 using Desktop's Tailnet HTTPS endpoint.
+
+After verifying the hostname and fingerprint and explicitly trusting the
+public certificate in macOS, fully quit Desktop. The tested Electron runtime
+required `NODE_USE_SYSTEM_CA=1` to use macOS trust. Launch the installed app
+executable with the operator-provided app bundle path
+
+```sh
+executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' \
+  "$HERMES_DESKTOP_APP/Contents/Info.plist")
+NODE_USE_SYSTEM_CA=1 "$HERMES_DESKTOP_APP/Contents/MacOS/$executable"
+```
+
+This setting applies to that launch only and preserves hostname verification.
+The tested launch connected successfully, and `curl` reported TLS verification
+result `0` for the LAN URL.
 
 The managed Caddy configuration keeps the Desktop LAN route when the WebUI
 route is withdrawn. Before removing the Desktop listener, review the active

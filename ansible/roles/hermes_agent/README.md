@@ -474,9 +474,15 @@ needed by the session. The launcher runs commands as the Agent user in a
 systemd sandbox. The SSH principal can forward to loopback ports and has
 access to the Agent's state through the launcher.
 
+Set `hermes_agent_desktop_ssh_environment_file` to a private, service-owned
+`.env` file under the Agent home when the session needs the Home Assistant
+token. The sandbox reads the unquoted bearer token assigned to
+`hermes_agent_desktop_ssh_environment_variable` as the Agent user.
+
 The entry point requires OpenSSH, sudo and systemd. It validates the SSH
 configuration before reloading SSH and restores managed files on failure.
-Each normal run reloads SSH to reconcile the running daemon.
+SSH reloads only when its configuration changes or a pending reload needs
+retrying after an interruption.
 
 ## Testing
 

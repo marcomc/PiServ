@@ -20,6 +20,8 @@ hermes_agent_desktop_ssh_marker_content: "Hermes Agent Desktop SSH v1\n"
 hermes_agent_desktop_ssh_public_key: ""
 hermes_agent_desktop_ssh_bindings: []
 hermes_agent_desktop_ssh_supplementary_groups: []
+hermes_agent_desktop_ssh_environment_file: ""
+hermes_agent_desktop_ssh_environment_variable: HASS_MCP_TOKEN
 hermes_agent_repo_version: latest
 hermes_agent_version: latest
 hermes_agent_python_extras: []
