@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+"""Manage only verified service host routes. Leave macOS DNS policy unchanged."""
+
+import argparse
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+LABEL = 'com.marcomc.home-local-routes'
+STATE = Path('/var/run') / (LABEL + '.json')
+LOCK = Path('/var/run') / (LABEL + '.lock')
+CONFIG = Path('/Library/Preferences') / (LABEL + '.json')
+TAILSCALE = '/Applications/Tailscale.app/Contents/MacOS/Tailscale'
+
+
+def run(*args):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=6, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return subprocess.CompletedProcess(args, 1, '', str(exc))
+
+
+def load_config(path):
+    data = json.loads(path.read_text())
+    label = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+    if (not isinstance(data, dict) or set(data) != {'peer', 'service'}
+            or not isinstance(data['peer'], str) or not re.fullmatch(label, data['peer'])
+            or not isinstance(data['service'], str) or len(data['service']) > 253
+            or not re.fullmatch(label + r'(?:\.' + label + r')+', data['service'])):
+        raise ValueError('Expected a lowercase peer label and fully qualified service name')
+    try:
+        ipaddress.ip_address(data['service'])
+    except ValueError:
+        return data
+    raise ValueError('Service must be a DNS name')
+
+
+def private_ipv4(value):
+    address = ipaddress.ip_address(value)
+    if address.version != 4 or not any(address in ipaddress.ip_network(net) for net in
+                                       ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')):
+        raise ValueError('Expected an RFC 1918 IPv4 address')
+    return address
+
+
+def system_address(service):
+    # Bound the platform resolver, including its search and supplemental DNS policy.
+    code = ('import socket,sys; print("\\n".join(sorted({r[4][0] for r in '
+            'socket.getaddrinfo(sys.argv[1], 443, socket.AF_INET, socket.SOCK_STREAM)})))')
+    result = run(sys.executable, '-B', '-c', code, service)
+    try:
+        addresses = {str(private_ipv4(line)) for line in result.stdout.splitlines()}
+    except ValueError:
+        return None
+    return next(iter(addresses)) if result.returncode == 0 and len(addresses) == 1 else None
+
+
+def route_interface(address):
+    result = run('/sbin/route', '-n', 'get', address)
+    match = re.search(r'^\s*interface:\s*(\S+)', result.stdout, re.MULTILINE)
+    return match.group(1) if result.returncode == 0 and match else None
+
+
+def https(service, address, interface=None):
+    args = ['/usr/bin/curl', '--noproxy', '*', '--ipv4', '--connect-timeout', '2',
+            '--max-time', '4', '--silent', '--show-error', '--output', '/dev/null',
+            '--write-out', '%{http_code} %{remote_ip}']
+    if interface:
+        args += ['--interface', 'if!' + interface, '--resolve', f'{service}:443:{address}']
+    result = run(*args, f'https://{service}/')
+    fields = result.stdout.split()
+    return (result.returncode == 0 and len(fields) == 2 and fields[0].isdigit()
+            and 200 <= int(fields[0]) < 400 and fields[1] == address)
+
+
+def lan_paths(service, address):
+    paths = []
+    for iface in run('/sbin/ifconfig', '-l').stdout.split():
+        if not re.fullmatch(r'en\d+', iface):
+            continue
+        local = run('/usr/sbin/ipconfig', 'getifaddr', iface).stdout.strip()
+        router = run('/usr/sbin/ipconfig', 'getoption', iface, 'router').stdout.strip()
+        mask = run('/usr/sbin/ipconfig', 'getoption', iface, 'subnet_mask').stdout.strip()
+        try:
+            local, gateway = private_ipv4(local), private_ipv4(router)
+            link = ipaddress.ip_network(f'{local}/{mask}', strict=False)
+            if gateway not in link or route_interface(str(gateway)) != iface:
+                continue
+        except ValueError:
+            continue
+        if https(service, address, iface):
+            paths.append({'interface': iface, 'gateway': str(gateway),
+                          'direct': private_ipv4(address) in link})
+    return paths
+
+
+def tunnel_peer(peer, address):
+    result = run(TAILSCALE, 'status', '--json')
+    try:
+        status = json.loads(result.stdout)
+        suffix = status['MagicDNSSuffix'].rstrip('.').lower()
+        if result.returncode or status['BackendState'] != 'Running' or not suffix:
+            return None
+        peers = [p for p in (status.get('Peer') or {}).values()
+                 if p.get('Online') is True and p.get('HostName', '').lower() == peer
+                 and p.get('DNSName', '').rstrip('.').lower() == f'{peer}.{suffix}']
+        if len(peers) != 1:
+            return None
+        p = peers[0]
+        ips = [ipaddress.ip_address(ip) for ip in p.get('TailscaleIPs', [])]
+        v4 = [str(ip) for ip in ips if ip.version == 4]
+        prefixes = [ipaddress.ip_network(n) for n in p.get('PrimaryRoutes') or []]
+        if len(v4) != 1 or not any(n.version == 4 and n.prefixlen > 0
+                                   and private_ipv4(address) in n for n in prefixes):
+            return None
+        iface = route_interface(v4[0])
+        if not iface or not re.fullmatch(r'utun\d+', iface):
+            return None
+        output = run('/sbin/ifconfig', iface).stdout
+        if not set(re.findall(r'\binet\s+(\S+)', output)).intersection(status['TailscaleIPs']):
+            return None
+        return iface
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def inspect(config):
+    service = config['service']
+    address = system_address(service)
+    if not address:
+        return {'address': None, 'lan': [], 'tunnel': None, 'system_https': False,
+                'tunnel_https': False, 'selected': None}
+    lan = lan_paths(service, address)
+    tunnel = tunnel_peer(config['peer'], address)
+    return {'address': address, 'lan': lan, 'tunnel': tunnel,
+            'selected': route_interface(address), 'system_https': https(service, address),
+            'tunnel_https': bool(tunnel and https(service, address, tunnel))}
+
+
+def viable(view):
+    return (view['system_https'] or bool(view['lan'] and view['tunnel']
+            and view['selected'] == view['tunnel'] and view['tunnel_https']))
+
+
+def read_state():
+    if STATE.is_symlink():
+        raise ValueError('Route state is a symlink')
+    if STATE.exists():
+        info = STATE.stat()
+        if os.geteuid() == 0 and (info.st_uid != 0 or info.st_mode & 0o077):
+            raise ValueError('Unsafe route state ownership or permissions')
+    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    if not isinstance(state, dict):
+        raise ValueError('Invalid route state')
+    for address, route in state.items():
+        private_ipv4(address)
+        if (not isinstance(route, dict) or set(route) != {'interface', 'gateway', 'direct'}
+                or not re.fullmatch(r'en\d+', route['interface'])
+                or type(route['direct']) is not bool):
+            raise ValueError('Invalid route state')
+        private_ipv4(route['gateway'])
+    return state
+
+
+def save_state(state):
+    if not state:
+        STATE.unlink(missing_ok=True)
+        return
+    import tempfile
+    fd, name = tempfile.mkstemp(dir=STATE.parent, prefix=STATE.name + '.')
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            json.dump(state, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, STATE)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def locked(path=None):
+    """Acquire the kernel-managed lock without following a substituted symlink."""
+    import contextlib
+    import fcntl
+
+    path = LOCK if path is None else path
+
+    @contextlib.contextmanager
+    def acquire():
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'a') as lock:
+            info = os.fstat(lock.fileno())
+            if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                raise ValueError('Unsafe routing lock ownership or permissions')
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+
+    return acquire()
+
+
+def route_matches(address, route):
+    result = run('/sbin/route', '-n', 'get', '-host', address)
+    fields = dict(re.findall(r'^\s*(destination|interface|gateway):\s*(\S+)',
+                             result.stdout, re.MULTILINE))
+    flags = re.search(r'flags: <([^>]*)>', result.stdout)
+    flags = set(flags.group(1).split(',')) if flags else set()
+    return (result.returncode == 0 and {'HOST', 'STATIC'} <= flags
+            and fields.get('destination') == address
+            and fields.get('interface') == route['interface']
+            and (('GATEWAY' not in flags) if route['direct'] else
+                 ('GATEWAY' in flags and fields.get('gateway') == route['gateway'])))
+
+
+def change_route(action, address, route):
+    via = ['-interface', route['interface']] if route['direct'] else [route['gateway']]
+    result = run('/sbin/route', '-n', action, '-host', address, *via)
+    if result.returncode:
+        raise RuntimeError(f'Route {action} failed for {address}: {result.stderr}')
+
+
+def check_remove():
+    state = read_state()
+    for address, route in state.items():
+        if not route_matches(address, route):
+            raise ValueError(f'Owned route changed externally: {address}')
+    return state
+
+
+def remove_owned(state, address):
+    route = state[address]
+    if not route_matches(address, route):
+        raise ValueError(f'Owned route changed externally: {address}')
+    change_route('delete', address, route)
+    del state[address]
+    save_state(state)
+
+
+def reconcile(config):
+    state = read_state()
+    view = inspect(config)
+    address = view['address']
+    removed = False
+    # Drop stale routes before considering the new address. Never delete a replacement.
+    for old in list(state):
+        if not route_matches(old, state[old]):
+            del state[old]
+            save_state(state)
+        elif (old != address or state[old] not in view['lan']
+              or not view['system_https'] or not view['tunnel']):
+            remove_owned(state, old)
+            removed = True
+    iface = route_interface(address) if address else None
+    # Only override an authenticated, active Tailscale route after a LAN TLS probe.
+    if (address and view['tunnel'] and view['tunnel_https'] and iface == view['tunnel']
+            and address not in state):
+        for route in view['lan']:
+            # Persist intent before the route change so an interrupted process
+            # can reconcile only a matching route on its next invocation.
+            state[address] = route
+            save_state(state)
+            try:
+                change_route('add', address, route)
+            except RuntimeError as error:
+                print(error, file=sys.stderr)
+                if route_matches(address, route):
+                    raise RuntimeError('Route add failed but matching route exists') from error
+                del state[address]
+                save_state(state)
+                continue
+            if not route_matches(address, route):
+                raise RuntimeError('Added route could not be verified; inspect routing manually')
+            if https(config['service'], address):
+                return
+            remove_owned(state, address)
+        # Recheck the actual fallback after an unsuccessful LAN installation.
+        if route_interface(address) != view['tunnel'] or not https(config['service'], address):
+            raise RuntimeError('Tailscale fallback could not be verified')
+    elif removed and address:
+        if not https(config['service'], address):
+            raise RuntimeError('System HTTPS failed after releasing owned route')
+    elif not address or not view['system_https']:
+        if (address and view['tunnel'] and route_interface(address) == view['tunnel']
+                and https(config['service'], address)):
+            return
+        raise RuntimeError('Service unavailable through system DNS and routing; DNS left unchanged')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', type=Path, default=CONFIG)
+    group = parser.add_mutually_exclusive_group()
+    for flag in ('plan', 'preflight', 'remove', 'check-remove', 'validate-config'):
+        group.add_argument('--' + flag, action='store_true')
+    args = parser.parse_args()
+    if args.check_remove or args.remove:
+        if os.geteuid() != 0:
+            raise PermissionError('Administrator authorization required')
+        if args.check_remove:
+            check_remove()
+        else:
+            with locked():
+                state = check_remove()
+                for address in list(state):
+                    remove_owned(state, address)
+        return
+    config = load_config(args.config)
+    if args.validate_config:
+        return
+    if args.plan or args.preflight:
+        view = inspect(config)
+        print(json.dumps(view, indent=2))
+        if not viable(view):
+            raise RuntimeError('No verified HTTPS path through system DNS')
+        return
+    if os.geteuid() != 0:
+        raise PermissionError('Administrator authorization required')
+    with locked():
+        reconcile(config)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, RuntimeError) as error:
+        print(f'Error: {error}', file=sys.stderr)
+        sys.exit(1)
