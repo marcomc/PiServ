@@ -85,7 +85,7 @@
           hermes-webui.service /usr/local/lib/hermes-webui 8787
           {{ piserv_hermes_webui_runtime_user | quote }} listener
           {{ piserv_hermes_webui_hermes_home | quote }}
-          {{ (piserv_hermes_webui_hermes_agent_dir ~ '/.hermes-config.yaml') | quote }}
+          {{ (piserv_hermes_webui_hermes_agent_dir ~ '/.hermes-managed') | quote }}
           /etc/hermes-agent/policies/smart-home-AGENTS.md
         executable: /usr/bin/python3
       register: piserv_hermes_webui_listener
