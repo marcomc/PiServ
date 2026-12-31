@@ -123,6 +123,196 @@ class RouteTests(unittest.TestCase):
             change.assert_not_called()
         self.assertTrue(routes.PENDING.exists())
 
+    def test_pending_clone_without_explicit_host_entry_is_recoverable(self):
+        routes.save_state({ADDRESS: LAN}, routes.PENDING)
+        table = ("Destination        Gateway       Flags Netif\n"
+                 "198.51.100        link#42        UCS   utun4\n")
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, table, '')):
+            routes.recover_pending({})
+        self.assertFalse(routes.PENDING.exists())
+
+    def test_route_inspection_failure_preserves_owned_state(self):
+        routes.save_state({ADDRESS: LAN})
+        with patch.object(routes, 'route_matches', return_value=None):
+            with self.assertRaisesRegex(RuntimeError, 'preserving state'):
+                routes.check_remove()
+            with self.assertRaisesRegex(RuntimeError, 'preserving state'):
+                routes.reconcile({'service': 'service.example'})
+        self.assertTrue(routes.STATE.exists())
+
+    def test_netstat_failure_is_unknown_and_does_not_drop_state(self):
+        lookup = ("destination: 198.51.100.7\n"
+                  "gateway: 192.0.2.1\n"
+                  "interface: en1\n"
+                  "flags: <UP,GATEWAY,HOST,DONE>\n")
+        with patch.object(routes, 'run', side_effect=[
+                subprocess.CompletedProcess([], 0, lookup, ''),
+                subprocess.CompletedProcess([], 1, '', 'netstat failed')]):
+            self.assertIsNone(routes.route_matches(ADDRESS, LAN))
+
+    def test_empty_route_lookup_is_unknown_and_preserves_state(self):
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, '', '')):
+            self.assertIsNone(routes.route_matches(ADDRESS, LAN))
+
+    def test_partial_route_lookup_is_unknown_and_preserves_state(self):
+        for lookup in (
+                'destination: 198.51.100.7\nflags: <UP,GATEWAY,HOST,DONE>\n',
+                'destination: 198.51.100.7\ninterface: en1\nflags: <UP,GATEWAY,HOST,DONE>\n'):
+            with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                    [], 0, lookup, '')):
+                self.assertIsNone(routes.route_matches(ADDRESS, LAN))
+
+    def test_blank_lookup_field_cannot_consume_the_next_line(self):
+        lookup = ('destination:\n'
+                  'gateway: 192.0.2.1\n'
+                  'interface: en1\n'
+                  'flags: <UP,GATEWAY,HOST,DONE>\n')
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, lookup, '')):
+            self.assertIsNone(routes.route_matches(ADDRESS, LAN))
+
+    def test_duplicate_route_lookup_field_is_ambiguous(self):
+        lookup = ('destination: 198.51.100.7\n'
+                  'destination: 198.51.100.8\n'
+                  'gateway: 192.0.2.1\n'
+                  'interface: en1\n'
+                  'flags: <UP,GATEWAY,HOST,DONE>\n')
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, lookup, '')):
+            self.assertIsNone(routes.route_matches(ADDRESS, LAN))
+
+    def test_blank_duplicate_lookup_field_is_ambiguous(self):
+        lookup = ('destination: 198.51.100.7\n'
+                  'destination:\n'
+                  'gateway: 192.0.2.1\n'
+                  'interface: en1\n'
+                  'flags: <UP,GATEWAY,HOST,DONE>\n')
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, lookup, '')):
+            self.assertIsNone(routes.route_matches(ADDRESS, LAN))
+
+    def test_duplicate_flags_are_ambiguous(self):
+        lookup = ('destination: 198.51.100.7\n'
+                  'gateway: 192.0.2.1\n'
+                  'interface: en1\n'
+                  'flags: <UP,GATEWAY,HOST,DONE>\n'
+                  'flags:\n')
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, lookup, '')):
+            self.assertIsNone(routes.route_matches(ADDRESS, LAN))
+
+    def test_malformed_flags_are_unknown(self):
+        lookup = ('destination: 198.51.100.7\n'
+                  'gateway: 192.0.2.1\n'
+                  'interface: en1\n'
+                  'flags: <UP,,HOST>\n')
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, lookup, '')):
+            self.assertIsNone(routes.route_matches(ADDRESS, LAN))
+
+    def test_cloned_host_cache_is_not_an_explicit_pending_route(self):
+        table = ("Destination        Gateway       Flags Netif\n"
+                 "198.51.100.7      192.0.2.1    UHLWI en1\n")
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, table, '')):
+            self.assertFalse(routes.host_route_exists(ADDRESS))
+
+    def test_malformed_route_table_is_unknown(self):
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, 'not a routing table', '')):
+            self.assertIsNone(routes.host_route_exists(ADDRESS))
+
+    def test_malformed_target_row_is_unknown_even_with_valid_sibling(self):
+        table = ('Destination        Gateway       Flags Netif\n'
+                 '198.51.100.7      malformed\n'
+                 '198.51.100.8      192.0.2.1    UGS   en1\n')
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, table, '')):
+            self.assertIsNone(routes.host_route_exists(ADDRESS))
+
+    def test_target_row_with_unusable_flags_is_unknown(self):
+        table = ('Destination        Gateway       Flags Netif\n'
+                 '198.51.100.7      192.0.2.1    garbage en1\n')
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, table, '')):
+            self.assertIsNone(routes.host_route_exists(ADDRESS))
+
+    def test_route_match_preserves_unknown_for_malformed_target_row(self):
+        lookup = ('destination: 198.51.100.7\n'
+                  'gateway: 192.0.2.1\n'
+                  'interface: en1\n'
+                  'flags: <UP,GATEWAY,HOST,DONE>\n')
+        table = ('Destination        Gateway       Flags Netif\n'
+                 '198.51.100.7      malformed\n'
+                 '198.51.100.8      192.0.2.1    UGS   en1\n')
+        with patch.object(routes, 'run', side_effect=[
+                subprocess.CompletedProcess([], 0, lookup, ''),
+                subprocess.CompletedProcess([], 0, table, '')]):
+            self.assertIsNone(routes.route_matches(ADDRESS, LAN))
+
+    def test_duplicate_target_rows_are_ambiguous(self):
+        table = ('Destination        Gateway       Flags Netif\n'
+                 '198.51.100.7      192.0.2.1    UGHS  en1\n'
+                 '198.51.100.7      192.0.2.1    UGHS  en1\n')
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, table, '')):
+            self.assertIsNone(routes.host_route_exists(ADDRESS))
+
+    def test_route_match_does_not_choose_between_duplicate_target_rows(self):
+        lookup = ('destination: 198.51.100.7\n'
+                  'gateway: 192.0.2.1\n'
+                  'interface: en1\n'
+                  'flags: <UP,GATEWAY,HOST,DONE>\n')
+        table = ('Destination        Gateway       Flags Netif\n'
+                 '198.51.100.7      192.0.2.1    UGHS  en1\n'
+                 '198.51.100.7      192.0.2.2    UGHS  en1\n')
+        with patch.object(routes, 'run', side_effect=[
+                subprocess.CompletedProcess([], 0, lookup, ''),
+                subprocess.CompletedProcess([], 0, table, '')]):
+            self.assertIsNone(routes.route_matches(ADDRESS, LAN))
+
+    def test_mismatched_lookup_and_duplicate_rows_preserve_reconcile_state(self):
+        routes.save_state({ADDRESS: LAN})
+        lookup = ('destination: 198.51.100.7\n'
+                  'gateway: 192.0.2.1\n'
+                  'interface: en2\n'
+                  'flags: <UP,GATEWAY,HOST,DONE>\n')
+        table = ('Destination        Gateway       Flags Netif\n'
+                 '198.51.100.7      192.0.2.1    UGHS  en1\n'
+                 '198.51.100.7      192.0.2.2    UGHS  en2\n')
+        view = {'address': ADDRESS, 'lan': [LAN], 'tunnel': None,
+                'tunnel_https': False, 'system_https': True, 'selected': 'en1'}
+        with patch.object(routes, 'inspect', return_value=view), patch.object(
+                routes, 'run', side_effect=[
+                    subprocess.CompletedProcess([], 0, lookup, ''),
+                    subprocess.CompletedProcess([], 0, table, '')]):
+            with self.assertRaisesRegex(RuntimeError, 'preserving state'):
+                routes.reconcile({'service': 'service.example'})
+        self.assertEqual(routes.read_state(), {ADDRESS: LAN})
+
+    def test_mismatched_lookup_against_owned_table_is_unknown(self):
+        routes.save_state({ADDRESS: LAN})
+        lookup = ('destination: 198.51.100.7\n'
+                  'gateway: 192.0.2.2\n'
+                  'interface: en2\n'
+                  'flags: <UP,GATEWAY,HOST,DONE>\n')
+        table = ('Destination        Gateway       Flags Netif\n'
+                 '198.51.100.7      192.0.2.1    UGHS  en1\n')
+        with patch.object(routes, 'run', side_effect=[
+                subprocess.CompletedProcess([], 0, lookup, ''),
+                subprocess.CompletedProcess([], 0, table, '')]):
+            self.assertIsNone(routes.route_matches(ADDRESS, LAN))
+
+    def test_route_interface_rejects_blank_or_duplicate_fields(self):
+        for output in (
+                'interface:\n',
+                'interface: en1\ninterface: en2\n'):
+            with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                    [], 0, output, '')):
+                self.assertIsNone(routes.route_interface(ADDRESS))
+
     def test_interrupted_committed_intent_is_recovered_without_deleting_route(self):
         routes.save_state({ADDRESS: LAN})
         routes.save_state({ADDRESS: LAN}, routes.PENDING)
@@ -187,6 +377,41 @@ class RouteTests(unittest.TestCase):
             with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
                     [], 0, output, '')):
                 self.assertIsNone(routes.system_address('service.example'))
+
+    def test_mac_host_route_lookup_uses_explicit_static_table_entry(self):
+        lookup = ("destination: 198.51.100.7\n"
+                  "gateway: 192.0.2.1\n"
+                  "interface: en1\n"
+                  "flags: <UP,GATEWAY,HOST,DONE,WASCLONED,IFSCOPE,IFREF,GLOBAL>\n")
+        table = ("Destination        Gateway       Flags Netif\n"
+                 "198.51.100.7      192.0.2.1    UGHS  en1\n")
+        route = {'interface': 'en1', 'gateway': '192.0.2.1', 'direct': False}
+        with patch.object(routes, 'run', side_effect=[
+                subprocess.CompletedProcess([], 0, lookup, ''),
+                subprocess.CompletedProcess([], 0, table, '')]):
+            self.assertTrue(routes.route_matches(ADDRESS, route))
+
+        for replacement in (
+                table.replace('UGHS', 'UGH'),
+                table.replace('192.0.2.1', '192.0.2.2'),
+                table.replace('en1', 'en2'),
+                "Destination Gateway Flags Netif\n198.51.100 en0 UCS utun4\n"):
+            with patch.object(routes, 'run', side_effect=[
+                    subprocess.CompletedProcess([], 0, lookup, ''),
+                    subprocess.CompletedProcess([], 0, replacement, '')]):
+                self.assertFalse(routes.route_matches(ADDRESS, route))
+
+    def test_static_direct_host_route_still_matches_exact_interface(self):
+        lookup = ("destination: 198.51.100.7\n"
+                  "interface: en1\n"
+                  "flags: <UP,HOST,STATIC,DONE>\n")
+        table = ("Destination        Gateway       Flags Netif\n"
+                 "198.51.100.7      link#14       UHS   en1\n")
+        route = {'interface': 'en1', 'gateway': '192.0.2.1', 'direct': True}
+        with patch.object(routes, 'run', side_effect=[
+                subprocess.CompletedProcess([], 0, lookup, ''),
+                subprocess.CompletedProcess([], 0, table, '')]):
+            self.assertTrue(routes.route_matches(ADDRESS, route))
 
     def test_plan_and_preflight_have_same_failure_contract(self):
         view = {'system_https': False, 'lan': [], 'tunnel': None,
