@@ -1,0 +1,37 @@
+#!/bin/sh
+set -eu
+if [ "$#" -ne 0 ]; then
+    printf '%s\n' 'Usage: hermes-piserv (interactive only)' >&2
+    exit 2
+fi
+target="${PISERV_SSH_TARGET:-piserv}"
+exec ssh -tt -o BatchMode=yes -o ConnectTimeout=10 -- "${target}" '
+if ! systemctl is-active --quiet hermes-gateway.service; then
+  printf "%s\n" "Hermes Gateway is not running on PiServ." >&2
+  exit 1
+fi
+exec sudo -n systemd-run --quiet --pty --wait --collect \
+  --property=User=hermes-agent \
+  --property=Group=hermes-agent \
+  --property=WorkingDirectory=/var/lib/hermes-agent/workspace \
+  --property=NoNewPrivileges=yes \
+  --property=PrivateTmp=yes \
+  --property=ProtectSystem=strict \
+  --property=ProtectHome=yes \
+  --property=ReadWritePaths=/var/lib/hermes-agent \
+  --property=BindReadOnlyPaths=/etc/hermes-agent/policies/smart-home-AGENTS.md:/var/lib/hermes-agent/workspace/AGENTS.md \
+  --property=ProtectKernelTunables=yes \
+  --property=ProtectKernelModules=yes \
+  --property=ProtectControlGroups=yes \
+  --property=RestrictSUIDSGID=yes \
+  --property=CapabilityBoundingSet= \
+  --property="RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6" \
+  --property=UMask=0077 \
+  --property=EnvironmentFile=-/var/lib/hermes-agent/home-assistant-mcp.env \
+  --setenv=HOME=/var/lib/hermes-agent \
+  --setenv=PATH=/usr/local/bin:/usr/bin:/bin \
+  --setenv=HERMES_HOME=/var/lib/hermes-agent \
+  --setenv=HERMES_MANAGED_DIR=/usr/local/lib/hermes-agent/.hermes-managed \
+  --setenv=CODEX_HOME=/var/lib/hermes-agent/codex \
+  /usr/local/bin/hermes
+'
