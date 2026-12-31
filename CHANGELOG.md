@@ -4,6 +4,10 @@
 
 ## [0.8.0] - Unreleased
 
+- Verify WebUI imports with the same managed Python environment used by its
+  systemd service, avoiding a bootstrap re-execution during deployment.
+- Clear inherited legacy MCP configuration binds when applying the managed
+  messaging override, retaining only the configured workspace policy binds.
 - Simplify the PiServ Hermes instructions for autonomous general assistance,
   including user-authorized device and network administration.
 - Install the Hermes Faster Whisper extra by default on PiServ while preserving

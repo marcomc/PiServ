@@ -2,6 +2,7 @@
 - name: Select the isolated messaging launcher
   ansible.builtin.set_fact:
     hermes_agent_runtime_generation: "{{ 'isolated-mcp-runtime' | hash('sha256') }}"
+    hermes_agent_managed_dir: /usr/local/lib/hermes-agent/.hermes-managed
     hermes_agent_mcp_http_launcher: /usr/local/libexec/hermes-mcp-fixture.py
 
 - name: Install Python virtual environment support for the MCP fixture
@@ -139,6 +140,17 @@
       - hermes_agent_mcp_fixture_override.stat.exists
       - hermes_agent_mcp_fixture_override.stat.uid == 0
       - hermes_agent_mcp_fixture_override.stat.mode == '0644'
+
+- name: Read the rendered messaging override
+  ansible.builtin.slurp:
+    src: /etc/systemd/system/hermes-mcp-fixture.service.d/50-hermes-mcp.conf
+  register: hermes_agent_mcp_fixture_override_content
+
+- name: Require removal of inherited configuration binds
+  ansible.builtin.assert:
+    that:
+      - "'BindReadOnlyPaths=' in (hermes_agent_mcp_fixture_override_content.content | b64decode).splitlines()"
+      - "('Environment=HERMES_MANAGED_DIR=' ~ hermes_agent_managed_dir) in (hermes_agent_mcp_fixture_override_content.content | b64decode)"
 
 - name: Reconcile the migrated fixture launcher again
   ansible.builtin.include_role:
