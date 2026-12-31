@@ -3,6 +3,8 @@
 import importlib.util
 import os
 import shlex
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +19,44 @@ INSPECTOR = ANSIBLE / "roles/hermes_webui/files/inspect-service.py"
 
 
 class WebuiPreflightTests(unittest.TestCase):
+    def test_listener_assertion_accepts_only_current_script_output(self):
+        tasks = yaml.safe_load(PREFLIGHT.read_text(encoding="utf-8"))
+        block = next(task["block"] for task in tasks if task["name"] ==
+                     "Validate the LAN WebUI endpoint before publication")
+        probe = next(task for task in block if task["name"] ==
+                     "Verify the WebUI service owns the listener and current policy mounts")
+        assertion = next(task for task in block if task["name"] ==
+                         "Require the managed WebUI listener before publishing on LAN")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "probe.py"
+            playbook = root / "play.yml"
+            fixture_probe = {
+                **probe,
+                "ansible.builtin.script": {"cmd": str(script), "executable": sys.executable},
+            }
+            playbook.write_text(yaml.safe_dump([{
+                "hosts": "localhost", "gather_facts": False,
+                "tasks": [fixture_probe, assertion],
+            }]), encoding="utf-8")
+            for output, accepted in (
+                (b"current\n", True), (b"current\r\n", True),
+                (b"stale\r\n", False), (b"inactive\r\n", False),
+            ):
+                with self.subTest(output=output):
+                    script.write_text(
+                        f"import sys\nsys.stdout.buffer.write({output!r})\n", encoding="utf-8"
+                    )
+                    result = subprocess.run(
+                        ["ansible-playbook", "-i", "localhost,", "-c", "local", str(playbook)],
+                        text=True, capture_output=True, check=False, timeout=60,
+                    )
+                    self.assertEqual(result.returncode == 0, accepted,
+                                     result.stdout + result.stderr)
+                    if not accepted:
+                        self.assertIn("Require the managed WebUI listener before publishing on LAN",
+                                      result.stdout)
+
     def test_lan_listener_uses_managed_directory(self):
         tasks = yaml.safe_load(PREFLIGHT.read_text(encoding="utf-8"))
         block = next(task["block"] for task in tasks if task["name"] ==

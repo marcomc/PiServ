@@ -4,8 +4,8 @@
 
 ## [0.8.0] - Unreleased
 
-- Pass the managed policy directory to the WebUI inspector during LAN HTTPS
-  preflight.
+- Pass the managed policy directory to the WebUI inspector and normalize its
+  script output during LAN HTTPS preflight.
 
 - Accept the macOS host-route flags produced by the routing helper while
   retaining exact interface and gateway ownership checks.

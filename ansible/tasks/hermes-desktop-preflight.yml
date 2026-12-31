@@ -95,7 +95,7 @@
     - name: Require the managed WebUI listener before publishing on LAN
       ansible.builtin.assert:
         that:
-          - piserv_hermes_webui_listener.stdout == 'current'
+          - (piserv_hermes_webui_listener.stdout | trim) == 'current'
         fail_msg: The WebUI listener, process environment or policy mounts are not current.
 
     - name: Require WebUI authentication before publishing on LAN
