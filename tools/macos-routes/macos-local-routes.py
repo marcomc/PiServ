@@ -256,7 +256,8 @@ def route_matches(address, route):
                              result.stdout, re.MULTILINE))
     flags = re.search(r'flags: <([^>]*)>', result.stdout)
     flags = set(flags.group(1).split(',')) if flags else set()
-    if not fields or not flags:
+    required = {'destination', 'interface'} | ({'gateway'} if not route['direct'] else set())
+    if not required <= fields.keys() or not flags:
         return None
     path_matches = (('GATEWAY' not in flags) if route['direct'] else
                     ('GATEWAY' in flags and fields.get('gateway') == route['gateway']))

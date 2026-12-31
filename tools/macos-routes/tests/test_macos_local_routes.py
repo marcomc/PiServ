@@ -156,6 +156,14 @@ class RouteTests(unittest.TestCase):
                 [], 0, '', '')):
             self.assertIsNone(routes.route_matches(ADDRESS, LAN))
 
+    def test_partial_route_lookup_is_unknown_and_preserves_state(self):
+        for lookup in (
+                'destination: 198.51.100.7\nflags: <UP,GATEWAY,HOST,DONE>\n',
+                'destination: 198.51.100.7\ninterface: en1\nflags: <UP,GATEWAY,HOST,DONE>\n'):
+            with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                    [], 0, lookup, '')):
+                self.assertIsNone(routes.route_matches(ADDRESS, LAN))
+
     def test_cloned_host_cache_is_not_an_explicit_pending_route(self):
         table = ("Destination        Gateway       Flags Netif\n"
                  "198.51.100.7      192.0.2.1    UHLWI en1\n")
