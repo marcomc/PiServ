@@ -11,7 +11,7 @@ TOOLS = Path(__file__).resolve().parents[1]
 
 class CliLifecycleTests(unittest.TestCase):
     def test_existing_aliases_are_adopted_and_unrelated_text_survives(self):
-        with tempfile.TemporaryDirectory() as home:
+        with tempfile.TemporaryDirectory(prefix="PiServ test ") as home:
             root = Path(home)
             zshrc = root / ".zshrc"
             existing = ("# Other user configuration\n"
@@ -23,7 +23,7 @@ class CliLifecycleTests(unittest.TestCase):
             env = dict(os.environ, HOME=home)
             local = root / ".local/bin/hermes"
             local.parent.mkdir(parents=True)
-            local.write_text("#!/bin/sh\nexit 0\n")
+            local.write_text("#!/bin/sh\nprintf 'LOCAL_CLI_OK\\n'\n")
             local.chmod(0o755)
 
             def run(action):
@@ -37,6 +37,18 @@ class CliLifecycleTests(unittest.TestCase):
                                      env=env, text=True, capture_output=True, check=False)
             self.assertEqual(aliases.returncode, 0, aliases.stderr)
             self.assertIn("hermes-piserv", aliases.stdout)
+            local_run = subprocess.run(["zsh", "-f", "-c", 'source "$HOME/.zshrc"; eval hermes-local'],
+                                       env=env, text=True, capture_output=True, check=False)
+            self.assertEqual(local_run.returncode, 0, local_run.stderr)
+            self.assertIn("LOCAL_CLI_OK", local_run.stdout)
+            ssh = root / "ssh"
+            ssh.write_text("#!/bin/sh\nprintf 'REMOTE_CLI_OK\\n'\n")
+            ssh.chmod(0o755)
+            env["PATH"] = str(root) + os.pathsep + env.get("PATH", "")
+            remote_run = subprocess.run(["zsh", "-f", "-c", 'source "$HOME/.zshrc"; eval hermes'],
+                                        env=env, text=True, capture_output=True, check=False)
+            self.assertEqual(remote_run.returncode, 0, remote_run.stderr)
+            self.assertIn("REMOTE_CLI_OK", remote_run.stdout)
             self.assertEqual(run("install").returncode, 0)
             self.assertEqual(run("status").returncode, 0)
             self.assertTrue(target.is_file())

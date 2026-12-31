@@ -13,7 +13,7 @@ SOURCE = Path(__file__).with_name("hermes-piserv")
 BEGIN = "# BEGIN PiServ Hermes CLI\n"
 END = "# END PiServ Hermes CLI\n"
 BLOCK = (BEGIN + "alias hermes='\"$HOME/.local/bin/hermes-piserv\"'\n"
-         + 'alias hermes-local="$HOME/.local/bin/hermes"\n' + END)
+         + "alias hermes-local='\"$HOME/.local/bin/hermes\"'\n" + END)
 COMMENT = "# Hermes CLI: PiServ by default; retain the local installation explicitly.\n"
 ALIAS = re.compile(r"(?m)^\s*alias\s+(?:hermes|hermes-local)=.*$")
 
