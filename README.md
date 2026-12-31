@@ -84,6 +84,7 @@ inventory, documentation, and retained Git history.
 | `docs/tracks/` | Implementation checklists for active workstreams |
 | `ansible/` | Inventory and playbooks |
 | `scripts/` | Operator scripts and remote helpers |
+| [`tools/macos/`](tools/macos/README.md) | macOS Hermes client installation, status, tests, and removal |
 | `vendor/` | Downloaded upstream references and third-party setup material |
 
 ## Vendor Resources

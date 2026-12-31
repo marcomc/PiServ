@@ -6,7 +6,8 @@
 
 - Add an optional SSH principal for Hermes Desktop that uses the existing
   Hermes home and restricts SSH forwarding to loopback.
-
+- Provide macOS lifecycle commands for the Hermes Desktop trust launcher and
+  PiServ CLI, including status and isolated tests.
 - Verify WebUI imports with the same managed Python environment used by its
   systemd service, avoiding a bootstrap re-execution during deployment.
 - Clear inherited legacy MCP configuration binds when applying the managed
