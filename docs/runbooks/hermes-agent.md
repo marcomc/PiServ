@@ -149,10 +149,9 @@ On 2026-12-31, the Agent playbook applied the release candidate on PiServ
 using the active firewall policy and dashboard origins. It completed with
 `failed=0`; a second application reported `changed=0` and `failed=0`.
 Gateway, both dashboards and WebUI were active, and the backup timer was
-waiting. A delegated Home Assistant read addressed the light's exact entity ID
-and returned its named state, matching a separate authenticated CLI inventory.
-The upstream tool returned a friendly name rather than the ID, so direct
-exact-ID result and sibling-negative acceptance remain open.
+waiting. A delegated read-only Home Assistant CLI request returned exactly the
+requested light entity ID and state in its recorded terminal tool result.
+Sibling-negative and unavailable-dependency acceptance remain open.
 
 For an optional native extra, use the same command prefix with
 `hermes pm install --extra voice`. Voice dependencies, the model download
