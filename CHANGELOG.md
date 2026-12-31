@@ -4,6 +4,9 @@
 
 ## [0.8.0] - Unreleased
 
+- Accept the macOS host-route flags produced by the routing helper while
+  retaining exact interface and gateway ownership checks.
+
 - Ignore user curl configuration during macOS routing HTTPS checks so TLS
   verification cannot be disabled by a curl configuration file.
 

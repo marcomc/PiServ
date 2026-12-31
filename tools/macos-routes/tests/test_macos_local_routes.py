@@ -188,6 +188,41 @@ class RouteTests(unittest.TestCase):
                     [], 0, output, '')):
                 self.assertIsNone(routes.system_address('service.example'))
 
+    def test_mac_host_route_lookup_uses_explicit_static_table_entry(self):
+        lookup = ("destination: 198.51.100.7\n"
+                  "gateway: 192.0.2.1\n"
+                  "interface: en1\n"
+                  "flags: <UP,GATEWAY,HOST,DONE,WASCLONED,IFSCOPE,IFREF,GLOBAL>\n")
+        table = ("Destination        Gateway       Flags Netif\n"
+                 "198.51.100.7      192.0.2.1    UGHS  en1\n")
+        route = {'interface': 'en1', 'gateway': '192.0.2.1', 'direct': False}
+        with patch.object(routes, 'run', side_effect=[
+                subprocess.CompletedProcess([], 0, lookup, ''),
+                subprocess.CompletedProcess([], 0, table, '')]):
+            self.assertTrue(routes.route_matches(ADDRESS, route))
+
+        for replacement in (
+                table.replace('UGHS', 'UGH'),
+                table.replace('192.0.2.1', '192.0.2.2'),
+                table.replace('en1', 'en2'),
+                "Destination Gateway Flags Netif\n198.51.100 en0 UCS utun4\n"):
+            with patch.object(routes, 'run', side_effect=[
+                    subprocess.CompletedProcess([], 0, lookup, ''),
+                    subprocess.CompletedProcess([], 0, replacement, '')]):
+                self.assertFalse(routes.route_matches(ADDRESS, route))
+
+    def test_static_direct_host_route_still_matches_exact_interface(self):
+        lookup = ("destination: 198.51.100.7\n"
+                  "interface: en1\n"
+                  "flags: <UP,HOST,STATIC,DONE>\n")
+        table = ("Destination        Gateway       Flags Netif\n"
+                 "198.51.100.7      link#14       UHS   en1\n")
+        route = {'interface': 'en1', 'gateway': '192.0.2.1', 'direct': True}
+        with patch.object(routes, 'run', side_effect=[
+                subprocess.CompletedProcess([], 0, lookup, ''),
+                subprocess.CompletedProcess([], 0, table, '')]):
+            self.assertTrue(routes.route_matches(ADDRESS, route))
+
     def test_plan_and_preflight_have_same_failure_contract(self):
         view = {'system_https': False, 'lan': [], 'tunnel': None,
                 'selected': None, 'tunnel_https': False}

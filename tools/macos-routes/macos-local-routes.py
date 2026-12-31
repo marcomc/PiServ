@@ -238,11 +238,28 @@ def route_matches(address, route):
                              result.stdout, re.MULTILINE))
     flags = re.search(r'flags: <([^>]*)>', result.stdout)
     flags = set(flags.group(1).split(',')) if flags else set()
-    return (result.returncode == 0 and {'HOST', 'STATIC'} <= flags
+    path_matches = (('GATEWAY' not in flags) if route['direct'] else
+                    ('GATEWAY' in flags and fields.get('gateway') == route['gateway']))
+    if not (result.returncode == 0 and 'HOST' in flags
             and fields.get('destination') == address
             and fields.get('interface') == route['interface']
-            and (('GATEWAY' not in flags) if route['direct'] else
-                 ('GATEWAY' in flags and fields.get('gateway') == route['gateway'])))
+            and path_matches):
+        return False
+
+    # `route -n get` reports the cloned lookup flags and omits STATIC. Confirm
+    # the explicit host entry and its S (static) flag in the routing table.
+    table = run('/usr/sbin/netstat', '-rn', '-f', 'inet')
+    for fields in (line.split() for line in table.stdout.splitlines()):
+        if len(fields) < 4:
+            continue
+        destination, gateway, table_flags, interface = fields[:4]
+        if (destination != address or interface != route['interface']
+                or 'H' not in table_flags or 'S' not in table_flags):
+            continue
+        if route['direct']:
+            return 'G' not in table_flags
+        return 'G' in table_flags and gateway == route['gateway']
+    return False
 
 
 def change_route(action, address, route):
