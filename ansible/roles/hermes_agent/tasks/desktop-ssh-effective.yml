@@ -1,0 +1,32 @@
+---
+- name: Inspect effective SSH policy for the Desktop principal
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/sshd
+      - -T
+      - -C
+      - "user={{ hermes_agent_desktop_ssh_user }},host=localhost,addr=127.0.0.1"
+  register: hermes_agent_desktop_ssh_effective
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Require the intended SSH restrictions before reload
+  ansible.builtin.assert:
+    that:
+      - "'authenticationmethods publickey' in hermes_agent_desktop_ssh_effective.stdout_lines"
+      - "('authorizedkeysfile ' ~ hermes_agent_desktop_ssh_key_path) in hermes_agent_desktop_ssh_effective.stdout_lines"
+      - "'allowtcpforwarding local' in hermes_agent_desktop_ssh_effective.stdout_lines"
+      - "'allowagentforwarding no' in hermes_agent_desktop_ssh_effective.stdout_lines"
+      - "'allowstreamlocalforwarding no' in hermes_agent_desktop_ssh_effective.stdout_lines"
+      - "'x11forwarding no' in hermes_agent_desktop_ssh_effective.stdout_lines"
+      - "'permittunnel no' in hermes_agent_desktop_ssh_effective.stdout_lines"
+      - "'permituserrc no' in hermes_agent_desktop_ssh_effective.stdout_lines"
+      - "'authorizedkeyscommand none' in hermes_agent_desktop_ssh_effective.stdout_lines"
+      - "'trustedusercakeys none' in hermes_agent_desktop_ssh_effective.stdout_lines"
+      - "'permitopen 127.0.0.1:* localhost:*' in hermes_agent_desktop_ssh_effective.stdout_lines"
+      - "'permittty no' in hermes_agent_desktop_ssh_effective.stdout_lines"
+      - >-
+        ('forcecommand /usr/bin/sudo -n ' ~ hermes_agent_desktop_ssh_session ~
+         ' "$SSH_ORIGINAL_COMMAND"') in hermes_agent_desktop_ssh_effective.stdout_lines
+  when: not ansible_check_mode

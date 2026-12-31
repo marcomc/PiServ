@@ -9,6 +9,19 @@ hermes_agent_venv_state_file: >-
   {{ hermes_agent_install_dir }}/.hermes-venv-managed.yml
 hermes_agent_expected_repo_origin: https://github.com/NousResearch/hermes-agent.git
 hermes_agent_binary_path: /usr/local/bin/hermes
+hermes_agent_desktop_ssh_user: hermes-desktop-ssh
+hermes_agent_desktop_ssh_home: "/var/lib/{{ hermes_agent_desktop_ssh_user }}"
+hermes_agent_desktop_ssh_session: "/usr/local/libexec/{{ hermes_agent_desktop_ssh_user }}-session"
+hermes_agent_desktop_ssh_key_path: "/etc/ssh/{{ hermes_agent_desktop_ssh_user }}.keys"
+hermes_agent_desktop_ssh_sshd_path: "/etc/ssh/sshd_config.d/90-{{ hermes_agent_desktop_ssh_user }}.conf"
+hermes_agent_desktop_ssh_sudo_path: "/etc/sudoers.d/{{ hermes_agent_desktop_ssh_user }}"
+hermes_agent_desktop_ssh_marker: "/etc/ssh/{{ hermes_agent_desktop_ssh_user }}.managed"
+hermes_agent_desktop_ssh_marker_content: "Hermes Agent Desktop SSH v1\n"
+hermes_agent_desktop_ssh_public_key: ""
+hermes_agent_desktop_ssh_bindings: []
+hermes_agent_desktop_ssh_supplementary_groups: []
+hermes_agent_desktop_ssh_environment_file: ""
+hermes_agent_desktop_ssh_environment_variable: HASS_MCP_TOKEN
 hermes_agent_repo_version: latest
 hermes_agent_version: latest
 hermes_agent_python_extras: []

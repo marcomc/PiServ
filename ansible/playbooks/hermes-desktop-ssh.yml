@@ -1,0 +1,29 @@
+---
+- name: Configure SSH access to the existing Hermes identity
+  hosts: piserv
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Require the existing Hermes Home Assistant configuration choice
+      ansible.builtin.assert:
+        that:
+          - piserv_hermes_agent_manage_home_assistant_mcp is defined
+          - piserv_hermes_agent_manage_home_assistant_mcp is boolean
+        fail_msg: Supply the same Hermes variables file used to configure the Agent.
+
+    - name: Configure the Hermes Desktop SSH lifecycle
+      ansible.builtin.include_role:
+        name: hermes_agent
+        tasks_from: desktop-ssh
+      vars:
+        hermes_agent_desktop_ssh_public_key: "{{ hermes_desktop_ssh_public_key | default('') }}"
+        hermes_agent_desktop_ssh_marker_content: "PiServ Hermes Desktop SSH v1\n"
+        hermes_agent_desktop_ssh_environment_file: >-
+          {{ (piserv_hermes_agent_home_assistant_mcp_token_env_file |
+              default(hermes_agent_home ~ '/home-assistant-mcp.env'))
+             if piserv_hermes_agent_manage_home_assistant_mcp | default(false) | bool else '' }}
+        hermes_agent_desktop_ssh_bindings:
+          - source: /etc/hermes-agent/policies/smart-home-AGENTS.md
+            destination: /var/lib/hermes-agent/workspace/AGENTS.md
+        hermes_agent_desktop_ssh_supplementary_groups:
+          - external-data
