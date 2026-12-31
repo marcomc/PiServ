@@ -4,6 +4,9 @@
 
 ## [0.8.0] - Unreleased
 
+- Add an optional SSH principal for Hermes Desktop that uses the existing
+  Hermes home and restricts SSH forwarding to loopback.
+
 - Verify WebUI imports with the same managed Python environment used by its
   systemd service, avoiding a bootstrap re-execution during deployment.
 - Clear inherited legacy MCP configuration binds when applying the managed

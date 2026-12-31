@@ -22,6 +22,44 @@ carry a `Local` label. Compare the session ID and messages through
 `/api/sessions` and `/api/session?session_id=...`. Sharing history does not
 imply that clients use the same credentials or display the same filters.
 
+## Desktop SSH
+
+The optional SSH principal `hermes-desktop-ssh` runs Desktop commands as
+`hermes-agent` with the existing home and workspace. Its SSH policy permits
+local forwarding to loopback and disables terminal allocation and agent
+forwarding. Commands run with the full permissions of the Hermes service
+account. Only authorize a key trusted for that access.
+
+The launcher runs commands in a systemd sandbox with the same filesystem
+restrictions as the Gateway, including the read-only workspace policy.
+Detached Desktop backends retain those restrictions. The playbook validates
+the SSH configuration and reloads SSH on each normal run to reconcile the
+running daemon. It restores the previous managed files if reconciliation fails.
+
+Supply a single public key in a local variables file as
+`hermes_desktop_ssh_public_key`, then run
+
+```sh
+ansible-playbook ansible/playbooks/hermes-desktop-ssh.yml --limit piserv01 \
+  -e "ansible_host=$PISERV_HOST" -e @desktop-ssh-local.yml
+```
+
+In Desktop, use `hermes-desktop-ssh` as the SSH user and
+`/usr/local/bin/hermes` as the executable. Select the corresponding SSH key.
+Desktop creates its temporary token under the service account's
+`~/.hermes/desktop-ssh`. The playbook validates the effective SSH policy
+before reloading SSH. It leaves the running Hermes services unchanged.
+
+Verify the identity and CLI before connecting
+
+```sh
+ssh hermes-desktop-ssh@"$PISERV_HOST" 'id; /usr/local/bin/hermes serve --help'
+```
+
+The SSH identity should be `hermes-agent` and the help should include
+`--ssh-session-token-file` and `--ssh-owner-nonce`. Confirm the desired
+session appears in Desktop after connecting.
+
 ## Native Hermes Mobile
 
 The official Hermes Agent mobile app connects to the Agent backend, using the

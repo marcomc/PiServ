@@ -21,6 +21,7 @@ This directory is prepared for later extraction into the planned
 - [Native managed configuration](#native-managed-configuration)
 - [Scheduled jobs](#scheduled-jobs)
 - [Dashboard Authentication](#dashboard-authentication)
+- [Desktop SSH](#desktop-ssh)
 - [Provider Login](#provider-login)
 - [Backups](#backups)
 - [Local Models](#local-models)
@@ -459,6 +460,23 @@ services. It also validates bounded memory/address-space settings and their
 ordering before rendering systemd units. A host that cannot complete a guarded
 64K provider proof while preserving its protected-service reserve is not a
 supported local-model provider target.
+
+## Desktop SSH
+
+The optional `desktop-ssh` task entry point configures a dedicated SSH
+principal for Hermes Desktop. Invoke it with `include_role` and
+`tasks_from: desktop-ssh` after installing the Agent.
+
+Supply `hermes_agent_desktop_ssh_public_key` and any required
+`hermes_agent_desktop_ssh_bindings` with `source` and `destination` paths.
+Use `hermes_agent_desktop_ssh_supplementary_groups` for the service groups
+needed by the session. The launcher runs commands as the Agent user in a
+systemd sandbox. The SSH principal can forward to loopback ports and has
+access to the Agent's state through the launcher.
+
+The entry point requires OpenSSH, sudo and systemd. It validates the SSH
+configuration before reloading SSH and restores managed files on failure.
+Each normal run reloads SSH to reconcile the running daemon.
 
 ## Testing
 

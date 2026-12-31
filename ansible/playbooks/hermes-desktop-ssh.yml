@@ -1,0 +1,18 @@
+---
+- name: Configure SSH access to the existing Hermes identity
+  hosts: piserv
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Configure the Hermes Desktop SSH lifecycle
+      ansible.builtin.include_role:
+        name: hermes_agent
+        tasks_from: desktop-ssh
+      vars:
+        hermes_agent_desktop_ssh_public_key: "{{ hermes_desktop_ssh_public_key | default('') }}"
+        hermes_agent_desktop_ssh_marker_content: "PiServ Hermes Desktop SSH v1\n"
+        hermes_agent_desktop_ssh_bindings:
+          - source: /etc/hermes-agent/policies/smart-home-AGENTS.md
+            destination: /var/lib/hermes-agent/workspace/AGENTS.md
+        hermes_agent_desktop_ssh_supplementary_groups:
+          - external-data

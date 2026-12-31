@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+
+[ "$#" -eq 1 ] && [ -n "$1" ] || exit 1
+# Preserve the detached backend while applying the Gateway filesystem policy.
+exec /usr/bin/systemd-run --quiet --wait --pipe --collect --service-type=exec \
+  --expand-environment=no \
+  --property=User={{ hermes_agent_user }} \
+  --property=Group={{ hermes_agent_group }} \
+{% if hermes_agent_desktop_ssh_supplementary_groups %}
+  --property=SupplementaryGroups={{ hermes_agent_desktop_ssh_supplementary_groups | join(" ") | quote }} \
+{% endif %}
+  --property=WorkingDirectory={{ hermes_agent_home }}/workspace \
+  --property=KillMode=process \
+  --property=NoNewPrivileges=true \
+  --property=PrivateTmp=true \
+  --property=ProtectSystem=strict \
+  --property=ProtectHome=true \
+  --property=ReadWritePaths={{ hermes_agent_home }} \
+{% for path in hermes_agent_service_inaccessible_paths %}
+  --property=InaccessiblePaths=-{{ path }} \
+{% endfor %}
+{% for binding in hermes_agent_desktop_ssh_bindings %}
+  --property={{ ("BindReadOnlyPaths=" ~ binding.source ~ ":" ~ binding.destination) | quote }} \
+{% endfor %}
+  --property=ProtectKernelTunables=true \
+  --property=ProtectKernelModules=true \
+  --property=ProtectControlGroups=true \
+  --property=RestrictSUIDSGID=true \
+  --property=LockPersonality=true \
+  --property=CapabilityBoundingSet= \
+  --property='RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' \
+  --property=UMask=0077 \
+  --setenv=HOME={{ hermes_agent_home }} \
+  --setenv=HERMES_HOME={{ hermes_agent_home }} \
+  --setenv=CODEX_HOME={{ hermes_agent_codex_home }} \
+  --setenv=HERMES_MANAGED_DIR={{ hermes_agent_managed_dir }} \
+  --setenv=PATH=/usr/local/bin:/usr/bin:/bin \
+  -- /bin/sh -c "$1"
