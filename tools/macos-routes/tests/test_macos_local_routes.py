@@ -151,6 +151,23 @@ class RouteTests(unittest.TestCase):
                 subprocess.CompletedProcess([], 1, '', 'netstat failed')]):
             self.assertIsNone(routes.route_matches(ADDRESS, LAN))
 
+    def test_empty_route_lookup_is_unknown_and_preserves_state(self):
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, '', '')):
+            self.assertIsNone(routes.route_matches(ADDRESS, LAN))
+
+    def test_cloned_host_cache_is_not_an_explicit_pending_route(self):
+        table = ("Destination        Gateway       Flags Netif\n"
+                 "198.51.100.7      192.0.2.1    UHLWI en1\n")
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, table, '')):
+            self.assertFalse(routes.host_route_exists(ADDRESS))
+
+    def test_malformed_route_table_is_unknown(self):
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, 'not a routing table', '')):
+            self.assertIsNone(routes.host_route_exists(ADDRESS))
+
     def test_interrupted_committed_intent_is_recovered_without_deleting_route(self):
         routes.save_state({ADDRESS: LAN})
         routes.save_state({ADDRESS: LAN}, routes.PENDING)

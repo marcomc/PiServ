@@ -230,8 +230,22 @@ def host_route_exists(address):
     result = run('/usr/sbin/netstat', '-rn', '-f', 'inet')
     if result.returncode:
         return None
-    return any(len(fields) >= 4 and fields[0] == address and 'H' in fields[2]
-               for fields in (line.split() for line in result.stdout.splitlines()))
+    rows = route_table_rows(result.stdout)
+    if not rows:
+        return None
+    return any(destination == address and 'H' in flags and 'S' in flags
+               for destination, gateway, flags, interface in rows)
+
+
+def route_table_rows(output):
+    rows = []
+    for fields in (line.split() for line in output.splitlines()):
+        if (len(fields) >= 4 and fields[0] != 'Destination'
+                and (fields[0] == 'default' or fields[0].startswith('link#')
+                     or re.fullmatch(r'(?:\d{1,3}\.){1,3}\d{1,3}(?:/\d+)?', fields[0]))
+                and re.fullmatch(r'[A-Za-z]+', fields[2])):
+            rows.append(tuple(fields[:4]))
+    return rows
 
 
 def route_matches(address, route):
@@ -242,6 +256,8 @@ def route_matches(address, route):
                              result.stdout, re.MULTILINE))
     flags = re.search(r'flags: <([^>]*)>', result.stdout)
     flags = set(flags.group(1).split(',')) if flags else set()
+    if not fields or not flags:
+        return None
     path_matches = (('GATEWAY' not in flags) if route['direct'] else
                     ('GATEWAY' in flags and fields.get('gateway') == route['gateway']))
     if not ('HOST' in flags
@@ -255,10 +271,10 @@ def route_matches(address, route):
     table = run('/usr/sbin/netstat', '-rn', '-f', 'inet')
     if table.returncode:
         return None
-    for fields in (line.split() for line in table.stdout.splitlines()):
-        if len(fields) < 4:
-            continue
-        destination, gateway, table_flags, interface = fields[:4]
+    rows = route_table_rows(table.stdout)
+    if not rows:
+        return None
+    for destination, gateway, table_flags, interface in rows:
         if (destination != address or interface != route['interface']
                 or 'H' not in table_flags or 'S' not in table_flags):
             continue
