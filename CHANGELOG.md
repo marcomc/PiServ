@@ -32,29 +32,34 @@
   before replacing the Hermes runtime.
 - Defer delegation import checks while the Agent runtime is pending in check mode.
 
-- Release SQLite snapshot connections and omit transient Hermes downloader locks
+- Close SQLite snapshot connections after backup and omit transient Hermes downloader locks
   and native uv and pnpm caches from scheduled backups.
 
 - Route restricted SSH delegation to the existing Hermes Gateway using its effective policy.
 - Seed Hermes preferences and the optional native Home Assistant plugin once.
-  Preserve manual changes, including plugin removal, across deployments.
+  Preserve manual changes, including plugin removal, across deployments; allow
+  explicit reseeding.
 - Separate administrator-owned core dependencies from user packages. Select
   the active user generation for Gateway, Dashboard, WebUI and delegation.
 - Protect scheduled snapshots from concurrent package publication and replay
-  the recorded dependency lock on restore.
+  the recorded dependency lock during an explicit restore at matching paths.
 - Reconcile ownership of user plugin metadata and state for the runtime user.
 
 - Load Debian PyYAML explicitly in the Hermes startup guard when the PM
   environment does not provide it, without modifying the managed runtime.
+- Run user-configuration migration with system Python and PyYAML; defer its
+  check-mode preview when that dependency is unavailable.
+- Accept disabled plugins in the Hermes tool catalog while rejecting enabled
+  denied plugins and ambiguous names.
 
 - Preserve user-managed Hermes models, plugins, MCP servers, skills and scheduled
-  jobs across Ansible runs, backups and restoration.
+  jobs across Ansible runs and backups. Register external credentials and
+  artifacts explicitly for recovery; separately stored model weights and host
+  services require their own recovery sources.
 - Use Hermes-managed `uvx` for user-owned MCP servers. Preserve its tool store
   in backups and exclude regenerable standard uv caches.
 - Retire the UniFi-specific MCP installer while retaining existing installations,
   credentials and user configuration for migration.
-- Seed the Home Assistant connector by default while allowing its manual update
-  or removal.
 
 - Support a separate authenticated LAN HTTPS hostname for Hermes WebUI,
   alongside the Desktop backend. Document the external DNS prerequisites.

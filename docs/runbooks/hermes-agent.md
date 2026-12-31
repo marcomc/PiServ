@@ -137,6 +137,23 @@ sudo -u hermes-agent -H env HERMES_HOME=/var/lib/hermes-agent \
   /usr/local/bin/hermes plugins list --json
 ```
 
+For macOS client installation and removal, use the
+[Hermes client Makefile](../../tools/macos/README.md). On 2026-12-31,
+`make -C tools/macos install` succeeded twice and `make -C tools/macos
+test-connection` confirmed SSH and Gateway availability. Starting the `hermes`
+alias opened the PiServ workspace with the Home Assistant and UniFi MCP
+servers listed; `/quit` ended the test session. Repeat the connection test
+after changing the SSH destination or Gateway configuration.
+
+On 2026-12-31, the Agent playbook applied the release candidate on PiServ
+using the active firewall policy and dashboard origins. It completed with
+`failed=0`; a second application reported `changed=0` and `failed=0`.
+Gateway, both dashboards and WebUI were active, and the backup timer was
+waiting. A delegated Home Assistant read addressed the light's exact entity ID
+and returned its named state, matching a separate authenticated CLI inventory.
+The upstream tool returned a friendly name rather than the ID, so direct
+exact-ID result and sibling-negative acceptance remain open.
+
 For an optional native extra, use the same command prefix with
 `hermes pm install --extra voice`. Voice dependencies, the model download
 and provider selection are separate operations. The plugin bootstrap leaves
@@ -882,6 +899,13 @@ ssh "admin@${PISERV_IP:-PiServ.local}" '
     -maxdepth 1 -type f -name "hermes-backup-*.zip" -printf "%f %s bytes\n"
 '
 ```
+
+On 2026-12-31, the scheduled service published an archive and reported
+`Result=success`. An isolated, network-disabled Linux container restored that
+archive using the release helper. The restored `config.yaml` and `state.db`
+matched their archived SHA-256 digests, and SQLite `integrity_check` returned
+`ok`. The private test copy was removed. This verifies archive extraction, not
+an exact-path package-manager replay or a production recovery.
 
 Archives include credentials and therefore remain owned by `hermes-agent` in a
 `0700` directory, with files set to `0600`. The timer retains managed archives

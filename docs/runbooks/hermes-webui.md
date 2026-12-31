@@ -66,6 +66,20 @@ The SSH identity should be `hermes-agent` and the help should include
 `--ssh-session-token-file` and `--ssh-owner-nonce`. Confirm the desired
 session appears in Desktop after connecting.
 
+On 2026-12-31, the Desktop SSH playbook was applied to PiServ with the
+existing authorized key and Home Assistant setting. The second application
+reported `changed=0` and `failed=0`. A fresh SSH command reported the
+`hermes-agent` identity and confirmed the Home Assistant environment was
+present without displaying its value. Desktop reported connected afterward.
+Repeat the verification after future SSH policy or credential changes.
+
+On 2026-12-31, the macOS routing lifecycle was installed from the release
+candidate. With LAN and Tailscale available, the managed job selected LAN
+across repeated runs. HTTPS returned `200` with certificate verification on
+both interfaces. During a controlled removal of the managed host route, system
+routing selected Tailscale and HTTPS remained verified; reloading the job
+restored LAN preference. Tailscale was not disconnected for this test.
+
 ## Native Hermes Mobile
 
 The official Hermes Agent mobile app connects to the Agent backend, using the
