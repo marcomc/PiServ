@@ -548,6 +548,22 @@ class RouteTests(unittest.TestCase):
             self.assertEqual(routes.tunnel_peer('peer', ADDRESS),
                              {'interface': None, 'state': 'unknown'})
 
+    def test_primary_routes_absent_or_null_is_offline_but_malformed_unknown(self):
+        for value in (None, 'missing', 'bad'):
+            peer = {'Online': True, 'HostName': 'peer',
+                    'DNSName': 'peer.tailnet.example',
+                    'TailscaleIPs': ['100.64.0.10']}
+            if value != 'missing':
+                peer['PrimaryRoutes'] = value
+            status = {'MagicDNSSuffix': 'tailnet.example', 'BackendState': 'Running',
+                      'Peer': {'node': peer}, 'TailscaleIPs': ['100.64.0.10']}
+            expected = ({'interface': None, 'state': 'unknown'} if value == 'bad'
+                        else {'interface': None, 'state': 'offline'})
+            with self.subTest(value=value), patch.object(
+                    routes, 'run', return_value=subprocess.CompletedProcess(
+                        [], 0, json.dumps(status), '')):
+                self.assertEqual(routes.tunnel_peer('peer', ADDRESS), expected)
+
     def test_tailscale_stopped_status_is_known_offline(self):
         status = {'BackendState': 'Stopped'}
         with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(

@@ -172,6 +172,8 @@ def tunnel_peer(peer, address):
             return offline
         peer_ips = p.get('TailscaleIPs')
         primary_routes = p.get('PrimaryRoutes')
+        if primary_routes is None:
+            primary_routes = []
         if (not isinstance(peer_ips, list) or not peer_ips
                 or not isinstance(primary_routes, list)
                 or not all(isinstance(value, str) for value in peer_ips + primary_routes)):
