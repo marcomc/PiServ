@@ -49,7 +49,7 @@ class RouteTests(unittest.TestCase):
     def test_lan_without_tailscale_uses_system_path_without_mutation(self):
         with patch.object(routes, 'system_address', return_value=ADDRESS), patch.object(
                 routes, 'lan_paths', return_value=[LAN]), patch.object(
-                routes, 'tunnel_peer', return_value=None), patch.object(
+                routes, 'tunnel_peer', return_value={'interface': None, 'state': 'offline'}), patch.object(
                 routes, 'route_interface', return_value='en1'), patch.object(
                 routes, 'https', return_value=True), patch.object(routes, 'change_route') as change:
             view = routes.inspect({'peer': 'peer', 'service': 'service.example'})
@@ -434,6 +434,169 @@ class RouteTests(unittest.TestCase):
         self.assertTrue(routes.viable(view))
         view['selected'] = 'en2'
         self.assertFalse(routes.viable(view))
+
+    def test_tailscale_status_sets_terminal_environment_for_launchd(self):
+        status = {
+            'MagicDNSSuffix': 'tailnet.example',
+            'BackendState': 'Running',
+            'Peer': {'node': {
+                'Online': True,
+                'HostName': 'peer',
+                'DNSName': 'peer.tailnet.example',
+                'TailscaleIPs': ['100.64.0.10'],
+                'PrimaryRoutes': ['198.51.100.0/24'],
+            }},
+            'TailscaleIPs': ['100.64.0.10'],
+        }
+
+        def fake_run(*args, **kwargs):
+            if args[0] == routes.TAILSCALE:
+                self.assertEqual(kwargs['environment']['TAILSCALE_BE_CLI'], '1')
+                return subprocess.CompletedProcess(args, 0, json.dumps(status), '')
+            if args[:4] == ('/sbin/route', '-n', 'get', '100.64.0.10'):
+                return subprocess.CompletedProcess(args, 0, 'interface: utun4\n', '')
+            if args[:2] == ('/sbin/ifconfig', 'utun4'):
+                return subprocess.CompletedProcess(args, 0, 'inet 100.64.0.10\n', '')
+            self.fail(f'unexpected command: {args}')
+
+        with patch.object(routes, 'run', side_effect=fake_run):
+            self.assertEqual(routes.tunnel_peer('peer', ADDRESS),
+                             {'interface': 'utun4', 'state': 'ready'})
+
+    def test_launchd_tailscale_gui_message_does_not_replace_json_with_guesswork(self):
+        status = {
+            'MagicDNSSuffix': 'tailnet.example',
+            'BackendState': 'Running',
+            'Peer': {'node': {
+                'Online': True,
+                'HostName': 'peer',
+                'DNSName': 'peer.tailnet.example',
+                'TailscaleIPs': ['100.64.0.10'],
+                'PrimaryRoutes': ['198.51.100.0/24'],
+            }},
+            'TailscaleIPs': ['100.64.0.10'],
+        }
+
+        def fake_run(*args, **kwargs):
+            if args[0] == routes.TAILSCALE:
+                if kwargs['environment'].get('TAILSCALE_BE_CLI') != '1':
+                    return subprocess.CompletedProcess(
+                        args, 0, '', 'The Tailscale GUI failed to start')
+                return subprocess.CompletedProcess(args, 0, json.dumps(status), '')
+            if args[:4] == ('/sbin/route', '-n', 'get', '100.64.0.10'):
+                return subprocess.CompletedProcess(args, 0, 'interface: utun4\n', '')
+            if args[:2] == ('/sbin/ifconfig', 'utun4'):
+                return subprocess.CompletedProcess(args, 0, 'inet 100.64.0.10\n', '')
+            self.fail(f'unexpected command: {args}')
+
+        with patch.object(routes, 'run', side_effect=fake_run):
+            self.assertEqual(routes.tunnel_peer('peer', ADDRESS),
+                             {'interface': 'utun4', 'state': 'ready'})
+
+    def test_tailscale_status_failure_is_unknown(self):
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 1, '', 'status failed')):
+            self.assertEqual(routes.tunnel_peer('peer', ADDRESS),
+                             {'interface': None, 'state': 'unknown'})
+
+    def test_malformed_tailscale_status_is_unknown(self):
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, 'not json', '')):
+            self.assertEqual(routes.tunnel_peer('peer', ADDRESS),
+                             {'interface': None, 'state': 'unknown'})
+
+    def test_running_status_with_invalid_shape_is_unknown(self):
+        invalid = [
+            {'BackendState': 'Running', 'MagicDNSSuffix': '', 'Peer': {},
+             'TailscaleIPs': []},
+            {'BackendState': 'Running', 'MagicDNSSuffix': 'tailnet.example',
+             'Peer': {}, 'TailscaleIPs': []},
+            {'BackendState': 'Running', 'MagicDNSSuffix': 'tailnet.example',
+             'Peer': {'node': None}, 'TailscaleIPs': ['100.64.0.10']},
+            {'BackendState': 'Running', 'MagicDNSSuffix': 'tailnet.example',
+             'Peer': {}, 'TailscaleIPs': ['not-an-ip']},
+            {'BackendState': 'Running', 'MagicDNSSuffix': 'tailnet.example',
+             'Peer': {'node': {'HostName': '', 'DNSName': ''}},
+             'TailscaleIPs': ['100.64.0.10']},
+            {'BackendState': 'Running', 'MagicDNSSuffix': 'tailnet.example',
+             'Peer': {'node': {'HostName': 'peer',
+                               'DNSName': 'peer.tailnet.example', 'Online': True,
+                               'TailscaleIPs': [], 'PrimaryRoutes': []}},
+             'TailscaleIPs': ['100.64.0.10']},
+            {'BackendState': 'Running', 'MagicDNSSuffix': 'tailnet.example',
+             'Peer': {'node': {'HostName': 'peer',
+                               'DNSName': 'peer.tailnet.example'}},
+             'TailscaleIPs': ['100.64.0.10']},
+        ]
+        for status in invalid:
+            with self.subTest(status=status), patch.object(
+                    routes, 'run', return_value=subprocess.CompletedProcess(
+                        [], 0, json.dumps(status), '')):
+                self.assertEqual(routes.tunnel_peer('peer', ADDRESS),
+                                 {'interface': None, 'state': 'unknown'})
+
+    def test_duplicate_matching_tailscale_peers_are_unknown(self):
+        peer = {'Online': True, 'HostName': 'peer',
+                'DNSName': 'peer.tailnet.example',
+                'TailscaleIPs': ['100.64.0.10'],
+                'PrimaryRoutes': ['198.51.100.0/24']}
+        status = {'MagicDNSSuffix': 'tailnet.example', 'BackendState': 'Running',
+                  'Peer': {'one': peer, 'two': dict(peer)},
+                  'TailscaleIPs': ['100.64.0.10']}
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, json.dumps(status), '')):
+            self.assertEqual(routes.tunnel_peer('peer', ADDRESS),
+                             {'interface': None, 'state': 'unknown'})
+
+    def test_primary_routes_absent_or_null_is_offline_but_malformed_unknown(self):
+        for value in (None, 'missing', 'bad'):
+            peer = {'Online': True, 'HostName': 'peer',
+                    'DNSName': 'peer.tailnet.example',
+                    'TailscaleIPs': ['100.64.0.10']}
+            if value != 'missing':
+                peer['PrimaryRoutes'] = value
+            status = {'MagicDNSSuffix': 'tailnet.example', 'BackendState': 'Running',
+                      'Peer': {'node': peer}, 'TailscaleIPs': ['100.64.0.10']}
+            expected = ({'interface': None, 'state': 'unknown'} if value == 'bad'
+                        else {'interface': None, 'state': 'offline'})
+            with self.subTest(value=value), patch.object(
+                    routes, 'run', return_value=subprocess.CompletedProcess(
+                        [], 0, json.dumps(status), '')):
+                self.assertEqual(routes.tunnel_peer('peer', ADDRESS), expected)
+
+    def test_tailscale_stopped_status_is_known_offline(self):
+        status = {'BackendState': 'Stopped'}
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, json.dumps(status), '')):
+            self.assertEqual(routes.tunnel_peer('peer', ADDRESS),
+                             {'interface': None, 'state': 'offline'})
+
+    def test_unknown_tailscale_status_preserves_owned_route(self):
+        routes.save_state({ADDRESS: LAN})
+        view = {'address': ADDRESS, 'lan': [], 'tunnel': 'utun4',
+                'tunnel_state': 'unknown', 'tunnel_https': False,
+                'system_https': False, 'selected': 'utun4'}
+        with patch.object(routes, 'inspect', return_value=view), patch.object(
+                routes, 'route_matches', return_value=True), patch.object(
+                routes, 'route_interface', return_value='utun4'), patch.object(
+                routes, 'https', return_value=True), patch.object(
+                routes, 'change_route') as change:
+            routes.reconcile({'service': 'service.example'})
+        change.assert_not_called()
+        self.assertEqual(routes.read_state(), {ADDRESS: LAN})
+
+    def test_dns_resolution_failure_is_unknown_and_preserves_owned_route(self):
+        routes.save_state({ADDRESS: LAN})
+        with patch.object(routes, 'system_address', return_value=None):
+            view = routes.inspect({'peer': 'peer', 'service': 'service.example'})
+        self.assertEqual(view['tunnel_state'], 'unknown')
+        with patch.object(routes, 'inspect', return_value=view), patch.object(
+                routes, 'route_matches', return_value=True), patch.object(
+                routes, 'change_route') as change:
+            with self.assertRaisesRegex(RuntimeError, 'Service unavailable'):
+                routes.reconcile({'peer': 'peer', 'service': 'service.example'})
+        change.assert_not_called()
+        self.assertEqual(routes.read_state(), {ADDRESS: LAN})
 
     def test_system_resolution_rejects_ambiguous_or_public_results(self):
         for output in ('192.0.2.1\n192.0.2.2\n', '8.8.8.8\n', ''):
