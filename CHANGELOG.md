@@ -4,6 +4,9 @@
 
 ## [0.8.0] - Unreleased
 
+- Finalize Hermes backup registration after WebUI credential creation while
+  preserving existing timers during full-install bootstrap.
+
 - Allow HTTP and HTTPS from explicitly selected recovery networks while
   retaining SSH-only access for the others and keeping Docker ingress separate.
 

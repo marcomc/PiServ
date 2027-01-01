@@ -84,6 +84,16 @@
     - hermes_agent_manage_backup
     - hermes_agent_backup_external_files | length > 0
 
+- name: Require external artifacts to be visible in the backup service namespace
+  ansible.builtin.assert:
+    that:
+      - item is not match('^/(home|root|tmp|var/tmp|run/user)(/|$)')
+    fail_msg: >-
+      External artifacts cannot be under paths hidden or replaced by the
+      backup service's ProtectHome or PrivateTmp settings.
+  loop: "{{ hermes_agent_backup_external_artifact_files }}"
+  when: hermes_agent_manage_backup
+
 - name: Require explicit, distinct external artifact file paths
   ansible.builtin.assert:
     that:

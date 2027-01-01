@@ -54,6 +54,8 @@
       - gpt-6.1-terra
       - gpt-6.2-sol
   vars_files:
+    - ../vars/hermes-webui.yml
+    - ../vars/hermes-backup-policy.yml
     -
       - ../vars/hermes-agent.yml
       - ../vars/hermes-agent.yml.example
@@ -122,9 +124,13 @@
             destination: /var/lib/hermes-agent/workspace/AGENTS.md
             source_managed_in_run: true
         hermes_agent_manage_backup: true
+        hermes_agent_defer_backup: "{{ piserv_hermes_agent_defer_backup | default(false) | bool }}"
         hermes_agent_backup_group: external-data
         hermes_agent_backup_external_files: >-
-          {{ piserv_hermes_agent_backup_external_files | default([]) }}
+          {{ (piserv_hermes_agent_backup_external_files | default([])) |
+             reject('in', piserv_hermes_backup_webui_files) | list
+             if (piserv_hermes_agent_defer_backup | default(false) | bool)
+             else piserv_hermes_backup_credentials }}
         hermes_agent_backup_external_artifact_files: >-
           {{ piserv_hermes_agent_backup_external_artifact_files | default([]) }}
         hermes_agent_backup_dir: /mnt/external-data/backups/hermes-agent

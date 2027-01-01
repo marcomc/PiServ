@@ -19,4 +19,4 @@
     - name: Assert colliding unit names failed target validation
       ansible.builtin.assert:
         that:
-          - ansible_failed_task.name == 'Assert supported Hermes Agent target platform'
+          - ansible_failed_task.name == 'Assert valid Hermes backup policy and distinct units'

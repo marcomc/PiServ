@@ -30,7 +30,7 @@
 - name: Validate managed inference provenance destination
   ansible.builtin.import_tasks: validate-inference-provenance-target.yml
 
-- name: Validate Hermes Agent backup storage
+- name: Validate Hermes Agent backup storage and explicit sources
   ansible.builtin.import_tasks: validate-backup-storage.yml
 
 - name: Validate Hermes Agent systemd unit targets
@@ -61,16 +61,29 @@
   vars:
     hermes_agent_runtime_user_phase: preflight
 
+- name: Validate external artifacts before runtime identity changes
+  ansible.builtin.import_tasks: validate-backup-artifacts-preflight.yml
+
 - name: Configure Hermes Agent runtime identity
   ansible.builtin.include_tasks: runtime-user.yml
   vars:
     hermes_agent_runtime_user_phase: mutate
 
-- name: Validate Hermes Agent runtime access to backup storage
-  ansible.builtin.include_tasks: validate-backup-access.yml
+- name: Report pending backup access checks for identity changes
+  ansible.builtin.debug:
+    msg: Actual backup access will be verified after runtime account reconciliation.
+  when: hermes_agent_backup_identity_pending | default(false) | bool
 
-- name: Authenticate external artifacts as the backup identity
-  ansible.builtin.import_tasks: validate-backup-artifacts.yml
+- name: Validate backup access and external artifacts
+  when:
+    - not hermes_agent_defer_backup | bool
+    - not ansible_check_mode or not (hermes_agent_backup_identity_pending | default(false) | bool)
+  block:
+    - name: Validate Hermes Agent runtime access to backup storage
+      ansible.builtin.include_tasks: validate-backup-access.yml
+
+    - name: Authenticate external artifacts as the backup identity
+      ansible.builtin.import_tasks: validate-backup-artifacts.yml
 
 - name: Install Hermes Agent system packages
   ansible.builtin.apt:

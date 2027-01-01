@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class BackupRegistrationTest(unittest.TestCase):
-    def run_role(self, files=None, artifacts=None):
+    def run_role(self, files=None, artifacts=None, webui_state="absent", expected_files=None, defer=False):
         project = yaml.safe_load((ROOT / "ansible/playbooks/hermes-agent.yml").read_text())
         role = next(entry for entry in project[0]["roles"] if entry["role"] == "hermes_agent")
         values = {
@@ -24,7 +24,10 @@ class BackupRegistrationTest(unittest.TestCase):
             "piserv_hermes_agent_home_assistant_mcp_name": "home-assistant-assist",
             "piserv_hermes_agent_home_assistant_mcp_url": "",
             "piserv_hermes_agent_enabled_toolsets": [],
-            "expected_files": files or [],
+            "piserv_hermes_webui_state": webui_state,
+            "piserv_hermes_agent_defer_backup": defer,
+            "piserv_hermes_webui_repo_root": "/opt/example-web",
+            "expected_files": expected_files if expected_files is not None else (files or []),
             "expected_artifacts": artifacts or [],
         }
         if files is not None:
@@ -46,7 +49,8 @@ class BackupRegistrationTest(unittest.TestCase):
             playbook.write_text(yaml.safe_dump([{
                 "name": "Exercise project role input",
                 "hosts": "localhost", "connection": "local", "gather_facts": False,
-                "vars": values, "roles": [role],
+                "vars": values, "vars_files": [str(ROOT / "ansible/vars/hermes-backup-policy.yml")],
+                "roles": [role],
             }], sort_keys=False))
             environment = os.environ.copy()
             environment["ANSIBLE_ROLES_PATH"] = str(directory / "roles")
@@ -70,6 +74,41 @@ class BackupRegistrationTest(unittest.TestCase):
             "/usr/local/lib/example-web/private-password",
             "/usr/local/lib/example-web/private-environment",
         ])
+
+    def test_webui_pair_and_custom_connectors_are_combined(self):
+        custom = ["/etc/example-connector/private-key", "/etc/example-connector/password"]
+        self.run_role(custom, webui_state="present", expected_files=[
+            "/opt/example-web/.hermes-webui-password", "/opt/example-web/.env", *custom,
+        ])
+
+    def test_deferred_install_validates_only_independent_credentials(self):
+        custom = ["/etc/example-connector/private-key", "/etc/example-connector/password"]
+        self.run_role([
+            "/opt/example-web/.hermes-webui-password", *custom, "/opt/example-web/.env",
+        ], ["/opt/example-connector/artifact"], webui_state="present",
+            expected_files=custom, defer=True)
+
+    def test_existing_webui_registration_is_not_duplicated(self):
+        pair = ["/opt/example-web/.hermes-webui-password", "/opt/example-web/.env"]
+        self.run_role(pair, webui_state="present", expected_files=pair)
+
+    def test_full_install_defers_backup_until_after_webui(self):
+        plays = yaml.safe_load((ROOT / "ansible/playbooks/piserv-install.yml").read_text())
+        imports = {play.get("import_playbook"): play for play in plays}
+        order = [play.get("import_playbook") for play in plays]
+        self.assertLess(order.index("hermes-agent.yml"), order.index("hermes-webui.yml"))
+        self.assertLess(order.index("hermes-webui.yml"), order.index("hermes-agent-backup.yml"))
+        self.assertTrue(imports["hermes-agent.yml"]["vars"]["piserv_hermes_agent_defer_backup"])
+
+    def test_standalone_agent_and_finalizer_share_inventory(self):
+        agent = yaml.safe_load((ROOT / "ansible/playbooks/hermes-agent.yml").read_text())[0]
+        final = yaml.safe_load((ROOT / "ansible/playbooks/hermes-agent-backup.yml").read_text())[0]
+        self.assertIn("../vars/hermes-backup-policy.yml", agent["vars_files"])
+        self.assertIn("../vars/hermes-backup-policy.yml", final["vars_files"])
+        role = next(entry for entry in agent["roles"] if entry["role"] == "hermes_agent")
+        self.assertIn("piserv_hermes_backup_credentials", role["vars"]["hermes_agent_backup_external_files"])
+        self.assertEqual("{{ piserv_hermes_backup_credentials }}",
+                         final["tasks"][0]["vars"]["hermes_agent_backup_external_files"])
 
     def test_tracked_example_has_no_registered_paths(self):
         example = yaml.safe_load((ROOT / "ansible/vars/hermes-agent.yml.example").read_text())

@@ -4,9 +4,11 @@ import argparse
 import contextlib
 import datetime
 import fcntl
+import grp
 import hashlib
 import json
 import os
+import pwd
 import re
 import stat
 import secrets
@@ -284,6 +286,52 @@ def validate_external_artifacts(home, paths, runtime_uid):
         identities.add(identity(info))
 
 
+def check_planned_artifacts(home, paths, user, primary, backup):
+    """Use exactly the groups runtime-user.yml will assign, including on upgrades."""
+    if os.geteuid() != 0:
+        raise ValueError("Planned service access requires root preflight")
+    backup_gid = grp.getgrnam(backup).gr_gid
+    try:
+        uid = pwd.getpwnam(user).pw_uid
+    except KeyError:
+        uid = None
+    if uid is not None:
+        gid = grp.getgrnam(primary).gr_gid
+        if not uid or not gid:
+            raise ValueError("Require an unprivileged runtime account")
+        # This short-lived preflight process never regains installer privileges.
+        os.setgroups([backup_gid])
+        os.setgid(gid)
+        os.setuid(uid)
+        check_readable_artifacts(home, paths)
+        return
+
+    # A new account has no UID yet. Only protected root-owned files qualify.
+    validate_external_artifacts(home, paths, 0)
+    gids = {backup_gid}
+    try:
+        gids.add(grp.getgrnam(primary).gr_gid)
+    except KeyError:
+        pass  # The primary group may be created with the account.
+    for source in paths:
+        for path, group_bit, other_bit in (
+            (source, 0o040, 0o004),
+            *((parent, 0o010, 0o001) for parent in source.parents),
+        ):
+            info = path.lstat()
+            bit = group_bit if info.st_gid in gids else other_bit
+            if not info.st_mode & bit:
+                raise ValueError("External artifact is inaccessible to the future service identity")
+
+
+def check_readable_artifacts(home, paths):
+    """Open the validated files only under the service identity."""
+    validate_external_artifacts(home, paths, os.geteuid())
+    for path in paths:
+        descriptor = os.open(path, FILE_FLAGS)
+        os.close(descriptor)
+
+
 def write_artifacts(archive, home, paths, entries):
     """Stream registered artifacts as the unprivileged archive writer."""
     if not paths:
@@ -322,8 +370,28 @@ def write_artifacts(archive, home, paths, entries):
 
 
 def stage_external(stage, home, paths):
-    """Copy explicit root-owned credential files into the private staging tree."""
+    """Copy credentials while holding shared locks on their parent directories.
+
+    Cooperating credential publishers lock the same directory exclusively
+    across multi-file publication. A busy publisher aborts this backup.
+    """
     validate_external_sources(home, paths)
+    with contextlib.ExitStack() as locks:
+        for parent in sorted({path.parent for path in paths}):
+            fd = os.open(parent, DIR_FLAGS)
+            locks.callback(os.close, fd)
+            if identity(os.fstat(fd)) != identity(parent.lstat()):
+                raise ValueError("External credential directory changed")
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError("External credential publication is busy") from exc
+        validate_external_sources(home, paths)
+        stage_locked_external(stage, home, paths)
+
+
+def stage_locked_external(stage, home, paths):
+    """Stage credentials after all parent directory locks have been acquired."""
     root = stage / EXTERNAL
     root.mkdir(mode=0o750)
     records = {}
@@ -716,8 +784,6 @@ def recovery_binding(home, checkout, revision, read, entries):
 
 def service_can_read(path, fd, owner):
     """Check access using the service identity without reading content."""
-    import pwd
-
     try:
         account = pwd.getpwuid(owner)
     except KeyError as exc:
@@ -1024,6 +1090,7 @@ def main():
     check_sources.add_argument("home", type=Path)
     check_sources.add_argument("kind", choices=("credential", "artifact"))
     check_sources.add_argument("paths", type=Path, nargs="+")
+    check_sources.add_argument("--planned-account", nargs=3, metavar=("USER", "PRIMARY", "BACKUP"))
     recovery = commands.add_parser("check-recovery")
     recovery.add_argument("home", type=Path)
     recovery.add_argument("checkout", type=Path)
@@ -1053,11 +1120,10 @@ def main():
     elif args.command == "check-sources":
         if args.kind == "credential":
             validate_external_sources(args.home, args.paths)
+        elif args.planned_account:
+            check_planned_artifacts(args.home, args.paths, *args.planned_account)
         else:
-            validate_external_artifacts(args.home, args.paths, os.geteuid())
-            for path in args.paths:
-                descriptor = os.open(path, FILE_FLAGS)
-                os.close(descriptor)
+            check_readable_artifacts(args.home, args.paths)
         print("External sources validated")
     elif args.command == "restore":
         restore(args.archive, args.destination)
