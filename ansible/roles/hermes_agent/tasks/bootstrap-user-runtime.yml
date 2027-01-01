@@ -1,0 +1,119 @@
+---
+- name: Maintain native dependency state exclusively as the service user
+  become: true
+  become_user: "{{ hermes_agent_user }}"
+  environment:
+    HOME: "{{ hermes_agent_home }}"
+    HERMES_HOME: "{{ hermes_agent_home }}"
+    HERMES_MANAGED_DIR: "{{ hermes_agent_managed_dir }}"
+    HERMES_INSTALL_STATE_DIR: ""
+    HERMES_INSTALL_ROOT: ""
+    HERMES_RUNTIME_DIR: ""
+    PYTHONPATH: ""
+    PYTHONHOME: ""
+  block:
+    - name: Inspect the service dependency roots and bootstrap revision
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+        get_mime: false
+        get_checksum: false
+      loop:
+        - "{{ hermes_agent_home }}/tools"
+        - "{{ hermes_agent_home }}/installs"
+        - "{{ hermes_agent_user_pm_state }}"
+        - "{{ hermes_agent_user_pm_state }}/facts.json"
+        - "{{ hermes_agent_user_pm_state }}/.bootstrap-revision"
+      register: hermes_agent_pm_paths
+
+    - name: Require independent user-owned PM paths
+      ansible.builtin.assert:
+        that:
+          - >-
+            not item.stat.exists or
+            (item.stat.pw_name == hermes_agent_user and
+             (item.stat.isdir if index < 3 else item.stat.isreg and item.stat.nlink == 1))
+        fail_msg: The native package manager requires a separate service-owned store.
+      loop: "{{ hermes_agent_pm_paths.results }}"
+      loop_control:
+        index_var: index
+        label: "{{ item.item }}"
+
+    - name: Validate the recovery binding at the service bootstrap boundary
+      ansible.builtin.include_tasks: validate-recovery.yml
+
+    - name: Read the last successful service bootstrap revision
+      ansible.builtin.slurp:
+        src: "{{ hermes_agent_user_pm_state }}/.bootstrap-revision"
+      register: hermes_agent_pm_revision
+      when: hermes_agent_pm_paths.results[4].stat.exists
+
+    - name: Record whether service dependency synchronization is pending
+      ansible.builtin.set_fact:
+        hermes_agent_pm_bootstrap_pending: >-
+          {{ hermes_agent_pm_restore.stat.exists or
+             not hermes_agent_pm_paths.results[3].stat.exists or
+             hermes_agent_pm_revision.content | default('') | b64decode | trim != hermes_agent_effective_repo_version }}
+
+    - name: Prepare dependencies on fresh install, restore or an upstream revision change
+      when: hermes_agent_pm_bootstrap_pending | bool
+      block:
+        - name: Explain pending dependency synchronization
+          ansible.builtin.debug:
+            msg: The native service dependency store will be initialized or refreshed on apply.
+          changed_when: true
+          when: ansible_check_mode
+
+        - name: Sync the native service store
+          when: not ansible_check_mode
+          block:
+            - name: Recheck service package paths before native synchronization
+              ansible.builtin.include_tasks: preflight-user-pm.yml
+
+            - name: Replay restored package locks or install a fresh service runtime
+              when: >-
+                hermes_agent_pm_restore.stat.exists or
+                not hermes_agent_pm_paths.results[3].stat.exists or
+                hermes_agent_pm_paths.results[4].stat.exists
+              ansible.builtin.command:
+                argv:
+                  - /usr/bin/python3
+                  - -B
+                  - -m
+                  - pm.cli
+                  - "{{ 'repair' if hermes_agent_pm_restore.stat.exists else 'install' }}"
+                chdir: "{{ hermes_agent_install_dir }}"
+              changed_when: true
+              no_log: true
+              notify:
+                - Restart Hermes Agent dashboard
+                - Reload active Gateway after Agent configuration changes
+
+            - name: Check the published service generation before accepting the bootstrap
+              ansible.builtin.script:
+                cmd: >-
+                  resolve-runtime-python.py {{ hermes_agent_install_dir | quote }}
+                  {{ hermes_agent_home | quote }}
+                executable: /usr/bin/python3 -I -B
+              register: hermes_agent_bootstrap_selection
+              failed_when: >-
+                hermes_agent_bootstrap_selection.rc != 0 or
+                not (hermes_agent_bootstrap_selection.stdout | trim).startswith(hermes_agent_user_pm_state ~ '/environments/')
+              changed_when: false
+              check_mode: false
+
+            - name: Compare the rebuilt selection to the archived package inputs
+              ansible.builtin.include_tasks: validate-recovery.yml
+              when: hermes_agent_pm_restore.stat.exists
+
+            - name: Record the successful bootstrap in the disposable install state
+              ansible.builtin.copy:
+                content: "{{ hermes_agent_effective_repo_version }}\n"
+                dest: "{{ hermes_agent_user_pm_state }}/.bootstrap-revision"
+                mode: "0600"
+
+            - name: Complete native replay after verification
+              ansible.builtin.file:
+                path: "{{ hermes_agent_home }}/.hermes-pm-recovery.json"
+                state: absent
+              when: hermes_agent_pm_restore.stat.exists

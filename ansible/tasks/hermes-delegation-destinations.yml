@@ -1,0 +1,53 @@
+---
+- name: Validate Hermes delegation MCP settings
+  ansible.builtin.include_tasks: hermes-delegation-mcp-validate.yml
+
+- name: Authenticate delegation destination validation executable and ancestors
+  ansible.builtin.include_tasks: hermes-delegation-mcp-publication-ancestors.yml
+
+- name: Collect SSH endpoint and delegation destinations
+  ansible.builtin.set_fact:
+    delegation_destinations:
+      - "{{ piserv_hermes_mcp_ssh_authorized_keys_path }}"
+      - "{{ piserv_hermes_mcp_ssh_wrapper_path }}"
+      - "{{ piserv_hermes_mcp_ssh_sudoers_path }}"
+      - "{{ piserv_hermes_mcp_ssh_sshd_config_path }}"
+      - "{{ piserv_hermes_mcp_ssh_state_path }}"
+      - "{{ piserv_hermes_delegation_mcp_ssh_authorized_keys_path }}"
+      - "{{ piserv_hermes_delegation_mcp_ssh_wrapper_path }}"
+      - "{{ piserv_hermes_delegation_mcp_ssh_sudoers_path }}"
+      - "{{ piserv_hermes_delegation_mcp_ssh_sshd_config_path }}"
+      - "{{ piserv_hermes_delegation_mcp_ssh_state_path }}"
+      - "{{ piserv_hermes_delegation_mcp_adapter_path }}"
+
+- name: Require distinct endpoint identities and destinations
+  ansible.builtin.assert:
+    that:
+      - piserv_hermes_mcp_ssh_user != piserv_hermes_delegation_mcp_ssh_user
+      - piserv_hermes_mcp_ssh_group != piserv_hermes_delegation_mcp_ssh_group
+      - piserv_hermes_mcp_ssh_home != piserv_hermes_delegation_mcp_ssh_home
+      - >-
+        not piserv_hermes_mcp_ssh_home.startswith(
+        piserv_hermes_delegation_mcp_ssh_home ~ '/')
+      - >-
+        not piserv_hermes_delegation_mcp_ssh_home.startswith(
+        piserv_hermes_mcp_ssh_home ~ '/')
+    fail_msg: Hermes SSH endpoints must have distinct identities and publication paths.
+
+- name: Validate destination canonical paths and inode identities
+  ansible.builtin.include_tasks: hermes-delegation-distinct-paths.yml
+  vars:
+    delegation_checked_paths: "{{ delegation_destinations }}"
+    delegation_realpath: /usr/bin/realpath
+
+- name: Keep the exact messaging predecessor when it is installed or being provisioned
+  ansible.builtin.set_fact:
+    delegation_trusted_predecessors: >-
+      {{ piserv_hermes_delegation_mcp_ssh_trusted_preceding_match_configs
+         if piserv_hermes_mcp_ssh_manage | bool or messaging_policy.stat.exists
+         else piserv_hermes_delegation_mcp_ssh_trusted_preceding_match_configs |
+         rejectattr('path', 'equalto', piserv_hermes_mcp_ssh_sshd_config_path) | list }}
+  vars:
+    messaging_policy: >-
+      {{ delegation_destination_stats.results |
+         selectattr('item', 'equalto', piserv_hermes_mcp_ssh_sshd_config_path) | first }}

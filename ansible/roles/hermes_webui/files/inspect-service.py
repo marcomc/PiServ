@@ -33,13 +33,17 @@ def owns_listener(process, port):
     return False
 
 
-def mounts_current(process, home, config, workspace):
+def mounts_current(process, home, managed, workspace):
     """Match both the read-only flag and the source inode across mount namespaces."""
     mounts = {}
     for line in (process / "mountinfo").read_text().splitlines():
         fields = line.split()
         mounts[fields[4]] = fields[5].split(",")
-    for source, target in ((config, "config.yaml"), (workspace, "workspace/AGENTS.md")):
+    if managed:
+        policy = Path(managed) / "config.yaml"
+        if not os.path.samefile(policy, process / "root" / str(policy).lstrip("/")):
+            return False
+    for source, target in ((workspace, "workspace/AGENTS.md"),):
         if not source:
             continue
         dest = str(home / target)

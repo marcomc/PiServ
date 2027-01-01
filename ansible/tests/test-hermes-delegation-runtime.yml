@@ -1,0 +1,107 @@
+---
+- name: Exercise delegation runtime bootstrap classification
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../roles/hermes_agent/defaults/main.yml
+    - ../group_vars/piserv.yml
+  vars:
+    hermes_agent_runtime_venv: /opt/fixture/venv
+    hermes_agent_runtime_user_available: false
+    delegation_runtime_python_exists: false
+    delegation_runtime_config_exists: false
+    delegation_adapter_exists: false
+  tasks:
+    - name: Require each rendered wrapper to pass the next deployment's managed marker check
+      ansible.builtin.assert:
+        that:
+          - >-
+            lookup('ansible.builtin.template', '../playbooks/templates/' ~ item)
+            is search(artifact_inspection.loop[1].marker)
+      vars:
+        artifact_inspection: >-
+          {{ lookup('ansible.builtin.file', '../tasks/hermes-mcp-ssh.yml') |
+             from_yaml | selectattr('name', 'equalto',
+             'Inspect existing privileged Hermes MCP SSH artifacts before mutation') | first }}
+        hermes_agent_home_assistant_mcp_token_env_file: /srv/fixture/ha.env
+      loop:
+        - hermes-mcp-ssh-wrapper.sh.j2
+        - hermes-delegation-mcp-ssh-wrapper.sh.j2
+
+    - name: Validate shipped Gateway delegation bounds
+      ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
+
+    - name: Accept the minimum service lifetime covering a turn and cleanup
+      ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-validate.yml
+      vars:
+        piserv_hermes_delegation_mcp_timeout_seconds: 45
+        piserv_hermes_delegation_mcp_terminate_grace_seconds: 5
+        piserv_hermes_delegation_mcp_runtime_max_seconds: 60
+
+    - name: Reject malformed or inconsistent Gateway limits
+      ansible.builtin.include_tasks: hermes-delegation-invalid-setting.yml
+      loop:
+        - filename: hermes-delegation-mcp.py
+        - timeout: "30"
+        - timeout: 29
+        - timeout: 1801
+        - timeout: 30
+          grace: 30
+        - grace: bad
+        - grace: 0
+        - grace: 31
+        - lifetime: "3600"
+        - lifetime: 59
+        - lifetime: 86401
+        - lifetime: 314
+        - memory: 1073741825
+        - prompt: 1023
+        - output: 8388609
+      loop_control:
+        loop_var: invalid_setting
+
+    - name: Classify a fresh preview
+      ansible.builtin.include_tasks: ../tasks/hermes-delegation-runtime-classify.yml
+    - name: Require preview to defer publication
+      ansible.builtin.assert:
+        that: delegation_fresh_preview | bool
+    - name: Reject partial Python runtime
+      block:
+        - name: Check missing runtime metadata
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-runtime-classify.yml
+          vars:
+            delegation_runtime_python_exists: true
+            delegation_runtime_config_exists: false
+            hermes_agent_runtime_user_available: true
+        - name: Fail if inconsistent runtime was accepted
+          ansible.builtin.fail:
+            msg: Unexpected success for inconsistent runtime
+      rescue:
+        - name: Require runtime classifier to reject partial installation
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Reject an inconsistent delegation runtime'
+    - name: Reject existing adapter with absent runtime
+      block:
+        - name: Check orphan adapter
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-runtime-classify.yml
+          vars:
+            delegation_adapter_exists: true
+        - name: Fail if orphan adapter was accepted
+          ansible.builtin.fail:
+            msg: Unexpected success for orphan adapter
+      rescue:
+        - name: Require runtime classifier to reject orphan adapter
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Reject an inconsistent delegation runtime'
+    - name: Classify a complete existing runtime
+      ansible.builtin.include_tasks: ../tasks/hermes-delegation-runtime-classify.yml
+      vars:
+        delegation_runtime_python_exists: true
+        delegation_runtime_config_exists: true
+        hermes_agent_runtime_user_available: true
+        delegation_adapter_exists: true
+    - name: Require existing installation to be evaluated
+      ansible.builtin.assert:
+        that: not delegation_fresh_preview | bool

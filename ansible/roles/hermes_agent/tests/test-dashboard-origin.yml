@@ -6,13 +6,16 @@
   vars_files:
     - ../defaults/main.yml
   vars:
+    hermes_agent_service_user_config_sha256: fixture
     hermes_agent_runtime_generation: fixture
+    hermes_agent_runtime_venv: /opt/hermes/venv
     rendered_unit: >-
       {{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/hermes-agent-dashboard.service.j2') }}
   tasks:
     - name: Leave loopback-only dashboards unchanged
       ansible.builtin.assert:
-        that: "'HERMES_DASHBOARD_PUBLIC_URL' not in rendered_unit"
+        that:
+          - "'HERMES_DASHBOARD_PUBLIC_URL' not in rendered_unit"
 
     - name: Validate an authenticated proxy
       vars:

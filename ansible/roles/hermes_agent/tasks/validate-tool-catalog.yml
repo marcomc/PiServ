@@ -14,7 +14,8 @@
     - hermes_agent_tool_catalog_config.stat.exists
     - >-
       not ansible_check_mode or
-      (hermes_agent_installed_revision.stdout | default('')) == hermes_agent_effective_repo_version
+      (not (hermes_agent_runtime_preview_pending | default(false) | bool) and
+       (hermes_agent_installed_revision.stdout | default('')) == hermes_agent_effective_repo_version)
   block:
     - name: Read complete enabled Hermes CLI tool catalog
       ansible.builtin.command:
@@ -28,11 +29,10 @@
           - "--gid={{ hermes_agent_group }}"
           - --property=ProtectSystem=strict
           - "--property=ReadWritePaths={{ hermes_agent_home }}"
-          - >-
-            --property=BindReadOnlyPaths={{ hermes_agent_managed_config_path
-            }}:{{ hermes_agent_home }}/config.yaml
+          - "--setenv=HERMES_MANAGED_DIR={{ hermes_agent_managed_dir }}"
           - "--setenv=HOME={{ hermes_agent_home }}"
           - "--setenv=HERMES_HOME={{ hermes_agent_home }}"
+          - "--setenv=PATH=/usr/local/bin:/usr/bin:/bin"
           - --
           - "{{ hermes_agent_binary_path }}"
           - tools

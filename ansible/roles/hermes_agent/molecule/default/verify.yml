@@ -235,7 +235,7 @@
 
     - name: Inspect installer-created Hermes node runtime file
       ansible.builtin.stat:
-        path: /var/lib/hermes-agent/node/bin/npm
+        path: /var/lib/hermes-agent-core/node/bin/npm
       register: hermes_agent_molecule_node_runtime_file
 
     - name: Read dashboard build identity fixtures
@@ -272,8 +272,8 @@
           - hermes_agent_molecule_dashboard_tui_bundle.stat.gr_name == 'root'
           - hermes_agent_molecule_dashboard_tui_bundle.stat.mode == '0644'
           - hermes_agent_molecule_node_runtime_file.stat.isreg
-          - hermes_agent_molecule_node_runtime_file.stat.pw_name == 'hermes-agent'
-          - hermes_agent_molecule_node_runtime_file.stat.gr_name == 'hermes-agent'
+          - hermes_agent_molecule_node_runtime_file.stat.pw_name == 'root'
+          - hermes_agent_molecule_node_runtime_file.stat.gr_name == 'root'
           - hermes_agent_molecule_node_runtime_file.stat.mode == '0755'
           - >-
             hermes_agent_molecule_dashboard_build_identities.results |
@@ -286,6 +286,10 @@
     - name: Load role defaults for local-model capacity fixture
       ansible.builtin.include_vars:
         file: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/defaults/main.yml"
+
+    - name: Load private role paths for directly included tasks
+      ansible.builtin.include_vars:
+        file: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/vars/main.yml"
 
     - name: Accept current dashboard bind-read-only paths
       ansible.builtin.include_tasks:
@@ -1232,7 +1236,7 @@
         - name: Assert excessive backup randomized delay failed target validation
           ansible.builtin.assert:
             that:
-              - ansible_failed_task.name == 'Assert supported Hermes Agent target platform'
+              - ansible_failed_task.name == 'Assert valid Hermes backup policy and distinct units'
 
         - name: Record rejection of excessive backup randomized delay
           ansible.builtin.set_fact:
@@ -2122,6 +2126,10 @@
 
     - name: Exercise checkout provenance drift regressions
       ansible.builtin.include_tasks: tasks/checkout-provenance-case.yml
+      vars:
+        hermes_agent_user: hermes-checkout-fixture
+        hermes_agent_group: hermes-checkout-fixture
+        hermes_agent_home: /var/lib/hermes-checkout-fixture
 
     - name: Exercise managed dashboard service rename regressions
       ansible.builtin.include_tasks: tasks/dashboard-service-rename-case.yml
@@ -3775,7 +3783,7 @@
 
     - name: Back up fixture npm before forced build failures
       ansible.builtin.copy:
-        src: /var/lib/hermes-agent/node/bin/npm
+        src: /var/lib/hermes-agent-core/node/bin/npm
         dest: /var/tmp/hermes-fixture-npm-backup
         remote_src: true
         owner: root
@@ -3787,7 +3795,7 @@
         content: |
           #!/bin/sh
           exit 42
-        dest: /var/lib/hermes-agent/node/bin/npm
+        dest: /var/lib/hermes-agent-core/node/bin/npm
         owner: hermes-agent
         group: hermes-agent
         mode: "0755"
@@ -3857,7 +3865,7 @@
     - name: Restore fixture npm after forced build failures
       ansible.builtin.copy:
         src: /var/tmp/hermes-fixture-npm-backup
-        dest: /var/lib/hermes-agent/node/bin/npm
+        dest: /var/lib/hermes-agent-core/node/bin/npm
         remote_src: true
         owner: hermes-agent
         group: hermes-agent
@@ -4449,7 +4457,7 @@
     - name: Create nested Hermes node runtime symlink fixture
       ansible.builtin.file:
         src: /var/tmp/hermes-node-ownership-canary
-        dest: /var/lib/hermes-agent/node/bin/ownership-canary-link
+        dest: /var/lib/hermes-agent-core/node/bin/ownership-canary-link
         state: link
         owner: hermes-agent
         group: hermes-agent

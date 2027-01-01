@@ -14,6 +14,21 @@ SPEC.loader.exec_module(probe)
 
 
 class ProbeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_configured_http_uses_corrected_url_and_headers(self):
+        connector = {
+            "url": "https://corrected.example/api/mcp",
+            "headers": {"Authorization": "Bearer ${CUSTOM_TOKEN}", "X-Client": "custom"},
+        }
+        url, headers = probe.configured_http(connector, {"CUSTOM_TOKEN": "test-token"})
+        self.assertEqual(url, "https://corrected.example/api/mcp")
+        self.assertEqual(headers, {"Authorization": "Bearer test-token", "X-Client": "custom"})
+        with self.assertRaises(KeyError):
+            probe.configured_http(connector, {})
+        with self.assertRaises(ValueError):
+            probe.configured_http({**connector, "url": "https://user:pass@example/api/mcp"}, {})
+        with self.assertRaises(ValueError):
+            probe.configured_http({**connector, "headers": {"X-Client": "bad\nvalue"}}, {})
+
     async def test_http_stream_callback_and_paginated_catalog(self):
         pages = [
             ListToolsResult.model_validate({

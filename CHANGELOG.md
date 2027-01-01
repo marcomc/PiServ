@@ -2,6 +2,61 @@
 
 ## Unreleased
 
+## [0.8.0] - Unreleased
+
+### Added
+
+- Configure initial Hermes plugins, including Home Assistant, and reseed
+  them explicitly when needed. Install Faster Whisper on PiServ without
+  switching the selected provider. Local models download separately.
+- Connect Desktop over SSH through a dedicated account with loopback-only
+  forwarding to the existing Hermes home.
+- Serve WebUI on its own authenticated LAN HTTPS hostname alongside the
+  Desktop endpoint. Publish private Tailscale Services through a dedicated
+  Ansible playbook or opt in during full installation.
+- Install, test, inspect and remove the macOS Desktop trust launcher,
+  PiServ CLI and optional LAN routing helper. The helper uses system DNS,
+  verifies HTTPS and prefers a healthy LAN path with Tailscale fallback.
+- Allow host HTTP and HTTPS from an explicit subset of recovery networks.
+  Other recovery networks retain SSH-only access. Docker policy is unchanged.
+- Replay the recorded package lock during recovery at the original paths
+  and revision. Verify package inputs before rebuilding dependencies.
+
+### Changed
+
+- Manage models, providers, plugins, MCP servers, skills and scheduled jobs
+  through Hermes. Ansible preserves user changes after initial setup.
+- Separate the administrator-owned core from user-managed dependencies.
+  Gateway, both dashboards, WebUI and delegation use the selected user
+  environment. Standalone Agent updates refresh an active WebUI.
+- Run user-managed MCP servers with Hermes-provided `uvx`. Retire the
+  UniFi-specific installer while preserving existing installations and
+  credentials for migration.
+- Route SSH delegation through the existing Gateway and simplify workspace
+  guidance for general assistance and authorized device administration.
+- Include user configuration, plugin state, native tool storage and
+  explicitly registered external credentials and artifacts in backups.
+  Exclude regenerable caches and transient locks. Separately stored models
+  and external services need their own recovery sources.
+- Check listener ownership and active or persisted routes before removing
+  services. Require exclusive Tailscale administration for legacy route changes.
+
+### Fixed
+
+- Finalize backup registration after WebUI credentials exist. Preserve
+  existing timers during setup. Validate planned and effective group access,
+  coordinate snapshots with package updates and WebUI credential rotation,
+  and close SQLite snapshot connections.
+- Reconcile runtime ownership for plugin metadata and preserve private
+  installer records during recovery checks.
+- Use system Python and PyYAML for configuration migration and provide
+  PyYAML to the startup guard. Validate enabled toolsets and ambiguous names
+  while allowing disabled plugins to remain installed.
+- Reject incompatible package stores before runtime replacement. Defer
+  checks that depend on pending runtime installation during previews.
+- Verify WebUI imports in the service environment, check LAN HTTPS with the
+  managed policy directory and remove obsolete messaging configuration binds.
+
 ## [0.7.0] - 2026-12-29
 
 ### Hermes Desktop access

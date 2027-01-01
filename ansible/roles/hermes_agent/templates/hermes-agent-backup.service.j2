@@ -13,7 +13,7 @@ Environment=HOME={{ hermes_agent_home }}
 Environment=HERMES_HOME={{ hermes_agent_home }}
 Environment=CODEX_HOME={{ hermes_agent_codex_home }}
 WorkingDirectory={{ hermes_agent_home }}
-ExecStart=/usr/bin/python3 -I {{ hermes_agent_install_dir }}/.hermes-agent-backup.py backup {{ hermes_agent_home }} {{ hermes_agent_backup_dir }} --retention-days {{ hermes_agent_backup_retention_days }} --private-stage
+ExecStart=/usr/bin/python3 -I {{ hermes_agent_install_dir }}/.hermes-agent-backup.py backup {{ hermes_agent_home }} {{ hermes_agent_backup_dir }} --retention-days {{ hermes_agent_backup_retention_days }} --private-stage --managed-overlay-stage{{ (' --pm-checkout ' ~ hermes_agent_install_dir) if hermes_agent_user_selection.stdout is defined else '' }}{{ (' --external-artifact ' ~ (hermes_agent_backup_external_artifact_files | join(' --external-artifact '))) if hermes_agent_backup_external_artifact_files else '' }}
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

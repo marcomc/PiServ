@@ -2,14 +2,11 @@
 - name: Recover last-good rotation from an unreadable installer snapshot as the Agent
   become: true
   become_user: "{{ hermes_agent_user }}"
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/python3
-      - -c
-      - "{{ lookup('ansible.builtin.file', 'seed-runtime-backup.py') }}"
-      - "{{ hermes_agent_managed_config_path }}"
-      - "{{ hermes_agent_home }}"
-      - "{{ '--check' if ansible_check_mode else '--apply' }}"
+  ansible.builtin.script:
+    cmd: >-
+      {{ (role_path ~ '/files/seed-runtime-backup.py') | quote }} {{ (hermes_agent_home ~ '/config.yaml') | quote }}
+      {{ hermes_agent_home | quote }} {{ '--check' if ansible_check_mode else '--apply' }}
+    executable: /usr/bin/python3
   register: hermes_agent_backup_seed
   check_mode: false
-  changed_when: hermes_agent_backup_seed.stdout == 'changed'
+  changed_when: hermes_agent_backup_seed.stdout | trim == 'changed'

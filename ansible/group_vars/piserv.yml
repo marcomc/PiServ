@@ -27,6 +27,10 @@ piserv_firewall_manual_trusted_cidrs: >-
 piserv_firewall_recovery_cidrs: >-
   {{ (lookup('ansible.builtin.env', 'PISERV_RECOVERY_IPV4_CIDRS')
       | default('null', true)) | from_json }}
+# Only explicitly selected recovery networks also receive host web ingress.
+piserv_firewall_recovery_web_cidrs: >-
+  {{ (lookup('ansible.builtin.env', 'PISERV_RECOVERY_WEB_IPV4_CIDRS')
+      | default('[]', true)) | from_json }}
 piserv_firewall_excluded_cidrs: []
 piserv_firewall_additional_trusted_cidrs: []
 # In auto mode, listed physical links and their VLANs supply local prefixes.
@@ -104,20 +108,15 @@ piserv_hermes_mcp_ssh_source_authorized_keys_path: >-
 # A separate restricted principal exposes a bounded agent turn. The existing
 # messaging bridge remains permanently bound to `hermes mcp-serve`.
 piserv_hermes_agent_home_assistant_mcp_name: home-assistant-assist
-piserv_hermes_agent_manage_unifi_network_mcp: true
-piserv_unifi_network_mcp_host: ""
-piserv_unifi_network_mcp_version: latest
-piserv_unifi_network_mcp_site: default
-piserv_unifi_network_mcp_verify_ssl: true
-piserv_unifi_network_mcp_ssl_fingerprint: ""
-piserv_unifi_network_mcp_username: ""
-piserv_unifi_network_mcp_allow_writes: true
-piserv_unifi_network_mcp_allow_deletes: true
+piserv_hermes_agent_bootstrap_plugins:
+  - homeassistant
 piserv_hermes_agent_enabled_toolsets:
-  - file
-  - memory
-  - skills
-  - terminal
+  - hermes-cli
+  - browser
+  - code_execution
+  - delegation
+  - session_search
+  - web
   - cronjob
 piserv_hermes_delegation_mcp_ssh_manage: true
 piserv_hermes_delegation_mcp_ssh_user: codex-hermes-delegate
@@ -143,44 +142,16 @@ piserv_hermes_delegation_mcp_ssh_source_user: admin
 piserv_hermes_delegation_mcp_ssh_source_authorized_keys_path: >-
   /home/admin/.ssh/authorized_keys
 piserv_hermes_delegation_mcp_adapter_path: >-
-  /usr/local/libexec/hermes-agent/hermes-delegation-mcp.py
-piserv_hermes_delegation_mcp_managed_dir: >-
-  /usr/local/lib/hermes-agent/delegation
-piserv_hermes_delegation_mcp_config_path: >-
-  {{ piserv_hermes_delegation_mcp_managed_dir }}/config.yaml
-piserv_hermes_delegation_mcp_environment_path: >-
-  {{ piserv_hermes_delegation_mcp_managed_dir }}/.env
-piserv_hermes_delegation_mcp_home: >-
-  /var/lib/hermes-agent/profiles/delegation
+  /usr/local/libexec/hermes-agent/hermes-delegation-mcp.gateway.py
 piserv_hermes_delegation_mcp_python_path: >-
   {{ hermes_agent_runtime_venv }}/bin/python
 piserv_hermes_delegation_mcp_timeout_seconds: 300
+piserv_hermes_delegation_mcp_runtime_max_seconds: 3600
 piserv_hermes_delegation_mcp_terminate_grace_seconds: 5
 piserv_hermes_delegation_mcp_max_prompt_bytes: 32768
 piserv_hermes_delegation_mcp_max_output_bytes: 1048576
-piserv_hermes_delegation_mcp_max_turns: 50
 piserv_hermes_delegation_mcp_memory_max_bytes: 1073741824
 piserv_hermes_delegation_mcp_limit_as_bytes: 1073741824
-piserv_hermes_delegation_mcp_broker_path: >-
-  /usr/local/libexec/hermes-agent/hermes-home-assistant-mcp-broker.py
-piserv_hermes_delegation_mcp_broker_client_path: >-
-  /usr/local/libexec/hermes-agent/hermes-home-assistant-mcp-broker-client.py
-piserv_hermes_delegation_mcp_broker_wrapper_path: >-
-  /usr/local/libexec/hermes-agent/hermes-home-assistant-mcp-broker
-piserv_hermes_delegation_mcp_broker_sudoers_path: >-
-  /etc/sudoers.d/hermes-home-assistant-mcp-broker
-piserv_hermes_delegation_mcp_broker_max_frame_bytes: 131072
-piserv_hermes_delegation_mcp_native_toolsets:
-  - delegation
-  - file
-  - memory
-  - session_search
-  - skills
-  - terminal
-  - todo
-piserv_hermes_delegation_mcp_integration_toolsets: >-
-  {{ [piserv_hermes_agent_home_assistant_mcp_name]
-  if (piserv_hermes_agent_manage_home_assistant_mcp | bool) else [] }}
 # Both clients share this application-facing mount, one at a time.
 pcloudcc_mount_root: /mnt/pcloud
 pcloudcc_switching_enabled: true

@@ -351,6 +351,13 @@ Codex starts a new SSH/MCP process when it needs Hermes. Hermes persistent
 state remains in `/var/lib/hermes-agent`; the transient stdio process does not
 need to stay active between tasks.
 
+On 2026-12-31, the legacy macOS `com.codex.hermes-piserv-mcp-tunnel`
+LaunchAgent was unloaded and removed after its Codex HTTP registration was
+confirmed disabled and no connected local client was observed. The listener
+was absent afterward. Its previous plist was retained privately for recovery;
+the disabled registration was not changed. The stdio registration above is
+configured separately when needed.
+
 ## Configure Another MCP Client
 
 This is a stdio MCP server, not an HTTP endpoint. A compatible client must run

@@ -1,0 +1,7 @@
+---
+- name: Test the legacy mutation guard
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Evaluate the production mutation guard
+      ansible.builtin.import_tasks: ../../tasks/hermes-tailnet-mutation-guard.yml

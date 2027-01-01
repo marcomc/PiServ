@@ -1,27 +1,20 @@
 ---
-- name: Exercise an unsafe catalog fixture
+- name: Exercise an invalid catalog
   block:
-    - name: Enable the catalog fixture variant
-      ansible.builtin.file:
-        path: "/tmp/hermes-fixture-{{ hermes_agent_catalog_case.marker }}"
-        state: touch
-        mode: "0600"
-
-    - name: Validate the unsafe catalog fixture
+    - name: Parse the invalid catalog
       ansible.builtin.include_role:
         name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
-        tasks_from: validate-tool-catalog.yml
+        tasks_from: validate-tool-catalog-result.yml
+      vars:
+        hermes_agent_tool_catalog_output:
+          stdout: "{{ hermes_agent_catalog_case }}"
 
-    - name: Fail if the unsafe catalog was accepted
+    - name: Fail after unexpected acceptance
       ansible.builtin.fail:
-        msg: The unsafe catalog fixture was unexpectedly accepted.
+        msg: The invalid catalog was unexpectedly accepted.
   rescue:
-    - name: Require failure at the expected catalog gate
+    - name: Require failure at the catalog assertion
       ansible.builtin.assert:
         that:
-          - ansible_failed_task.name == hermes_agent_catalog_case.failed_task
-  always:
-    - name: Remove the catalog fixture variant
-      ansible.builtin.file:
-        path: "/tmp/hermes-fixture-{{ hermes_agent_catalog_case.marker }}"
-        state: absent
+          - ansible_failed_task.name == 'Require a readable native Hermes tool catalog'
+          - ansible_failed_result.msg == 'The native Hermes CLI tool catalog could not be parsed.'

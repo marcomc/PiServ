@@ -1,0 +1,19 @@
+---
+- name: Verify the managed overlay leaves MCP connectors user-owned
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../roles/hermes_agent/defaults/main.yml
+  tasks:
+    - name: Require the managed policy to omit connector and selection overrides
+      ansible.builtin.assert:
+        that:
+          - config is mapping
+          - "'mcp_servers' not in config"
+          - "'platform_toolsets' not in config"
+        fail_msg: The managed overlay must leave user MCP configuration untouched.
+      vars:
+        config: >-
+          {{ lookup('ansible.builtin.template',
+          playbook_dir ~ '/../roles/hermes_agent/templates/config.yaml.j2') | from_yaml }}

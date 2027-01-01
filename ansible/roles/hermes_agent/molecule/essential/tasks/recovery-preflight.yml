@@ -1,0 +1,129 @@
+---
+- name: Check installer and recovery preflight boundaries
+  vars:
+    hermes_agent_fixture_home: /var/lib/hermes-recovery-preflight
+  block:
+    - name: Create an unrelated installer directory without the ownership marker
+      ansible.builtin.file:
+        path: "{{ hermes_agent_fixture_home }}-core"
+        state: directory
+        owner: root
+        group: root
+        mode: "0750"
+
+    - name: Reject an unmarked installer home
+      block:
+        - name: Inspect a foreign installer home
+          ansible.builtin.include_role:
+            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+            tasks_from: runtime-user.yml
+          vars:
+            hermes_agent_runtime_user_phase: preflight
+            hermes_agent_home: "{{ hermes_agent_fixture_home }}"
+
+        - name: Fail if a foreign installer home was accepted
+          ansible.builtin.fail:
+            msg: The role must not adopt a foreign installer home.
+      rescue:
+        - name: Confirm the missing binding prevented adoption
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Reject an unrelated installer directory before changing permissions'
+
+    - name: Prepare a private restored home
+      ansible.builtin.file:
+        path: "{{ hermes_agent_fixture_home }}"
+        state: directory
+        owner: hermes-agent
+        group: hermes-agent
+        mode: "0700"
+
+    - name: Keep a pre-existing user cache and unrelated directory
+      ansible.builtin.file:
+        path: "{{ hermes_agent_fixture_home }}/{{ item }}"
+        state: directory
+        owner: hermes-agent
+        group: hermes-agent
+        mode: "0750"
+      loop:
+        - cache
+        - cache/unrelated
+
+    - name: Prepare the writable paths before the first PM invocation
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: prepare-writable-state.yml
+      vars: &hermes_private_paths
+        hermes_agent_home: "{{ hermes_agent_fixture_home }}"
+        hermes_agent_runtime_venv: /opt/fixture/environments/example/venv
+
+    - name: Inspect private and unrelated user paths
+      ansible.builtin.stat:
+        path: "{{ hermes_agent_fixture_home }}/{{ item }}"
+        follow: false
+      loop:
+        - backups
+        - backups/config
+        - cache/partials
+        - cache/partials/.locks
+        - cache
+        - cache/unrelated
+      register: hermes_agent_fixture_private_paths
+
+    - name: Require only private paths to use mode 0700
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.isdir and item.stat.pw_name == 'hermes-agent' and item.stat.gr_name == 'hermes-agent'
+          - item.stat.mode == ('0750' if item.item in ['cache', 'cache/unrelated'] else '0700')
+      loop: "{{ hermes_agent_fixture_private_paths.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Recheck writable paths
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: prepare-writable-state.yml
+      vars: *hermes_private_paths
+
+    - name: Require a zero-change second pass
+      ansible.builtin.assert:
+        that:
+          - not hermes_agent_writable_state.changed
+          - not hermes_agent_private_package_paths.changed
+
+    - name: Record a recovery request for a different pristine revision
+      ansible.builtin.copy:
+        content: "{{ {'revision': 'a' * 40} | to_json }}"
+        dest: "{{ hermes_agent_fixture_home }}/.hermes-pm-recovery.json"
+        owner: hermes-agent
+        group: hermes-agent
+        mode: "0600"
+
+    - name: Reject the installed checkout before reading or replaying recovery inputs
+      block:
+        - name: Check the recovery boundary against the existing fixture checkout
+          ansible.builtin.include_role:
+            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+            tasks_from: validate-recovery.yml
+          vars:
+            hermes_agent_home: "{{ hermes_agent_fixture_home }}"
+            hermes_agent_effective_repo_version: "{{ 'a' * 40 }}"
+
+        - name: Fail if recovery accepted the wrong installed revision
+          ansible.builtin.fail:
+            msg: A checkout different from the requested recovery revision was accepted.
+      rescue:
+        - name: Confirm the installed revision mismatch blocked replay
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Require the installed revision before replay'
+
+  always:
+    - name: Remove isolated preflight fixtures
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ hermes_agent_fixture_home }}"
+        - "{{ hermes_agent_fixture_home }}-core"

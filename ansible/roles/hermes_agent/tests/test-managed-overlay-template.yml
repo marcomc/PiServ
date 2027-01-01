@@ -1,0 +1,45 @@
+---
+- name: Verify the native managed policy template
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Load role defaults
+      ansible.builtin.include_vars: "{{ playbook_dir }}/../defaults/main.yml"
+
+    - name: Require opt in plugin defaults and native CLI selection
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_bootstrap_plugins | length == 0
+          - not hermes_agent_reseed_bootstrap_plugins
+          - >-
+            hermes_agent_enabled_toolsets ==
+            ['hermes-cli', 'browser', 'code_execution', 'delegation', 'session_search', 'web', 'cronjob']
+          - hermes_agent_disabled_toolsets | length == 0
+
+    - name: Render required dashboard authentication
+      ansible.builtin.set_fact:
+        hermes_agent_dashboard_manage_basic_auth: true
+        hermes_agent_dashboard_basic_auth:
+          username: fixture
+          password_hash: fixture-hash
+          secret: fixture-secret
+          session_ttl_seconds: 3600
+
+    - name: Inspect the managed policy with authentication
+      ansible.builtin.set_fact:
+        hermes_agent_fixture_policy: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/config.yaml.j2') | from_yaml }}"
+
+    - name: Require only dashboard authentication to be managed
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_fixture_policy.keys() | list == ['dashboard']
+          - hermes_agent_fixture_policy.dashboard.basic_auth.password_hash == 'fixture-hash'
+
+    - name: Disable dashboard authentication
+      ansible.builtin.set_fact:
+        hermes_agent_dashboard_manage_basic_auth: false
+
+    - name: Require an empty optional overlay
+      ansible.builtin.assert:
+        that:
+          - "(lookup('ansible.builtin.template', playbook_dir ~ '/../templates/config.yaml.j2') | from_yaml) == {}"

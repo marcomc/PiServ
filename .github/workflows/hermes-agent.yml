@@ -6,9 +6,19 @@ name: Hermes Agent Role
     paths:
       - ansible/roles/hermes_agent/**
       - ansible/playbooks/hermes-agent.yml
+      - ansible/playbooks/hermes-agent-backup.yml
+      - ansible/playbooks/piserv-install.yml
+      - ansible/vars/hermes-backup-policy.yml
+      - ansible/tests/test-hermes-backup-*
+      - ansible/playbooks/hermes-desktop-ssh.yml
       - ansible/playbooks/files/hermes-*
       - ansible/playbooks/templates/hermes-*
       - ansible/tasks/hermes-*
+      - ansible/roles/hermes_webui/files/inspect-service.py
+      - ansible/roles/hermes_webui/files/credentials.py
+      - ansible/roles/hermes_webui/tasks/verify-listener.yml
+      - ansible/playbooks/hermes-webui.yml
+      - ansible/tests/test_hermes_desktop_preflight.py
       - ansible/vars/hermes-agent.yml.example
       - ansible/vars/external-storage.yml.example
       - ansible/tasks/external-storage-preflight.yml
@@ -24,9 +34,19 @@ name: Hermes Agent Role
     paths:
       - ansible/roles/hermes_agent/**
       - ansible/playbooks/hermes-agent.yml
+      - ansible/playbooks/hermes-agent-backup.yml
+      - ansible/playbooks/piserv-install.yml
+      - ansible/vars/hermes-backup-policy.yml
+      - ansible/tests/test-hermes-backup-*
+      - ansible/playbooks/hermes-desktop-ssh.yml
       - ansible/playbooks/files/hermes-*
       - ansible/playbooks/templates/hermes-*
       - ansible/tasks/hermes-*
+      - ansible/roles/hermes_webui/files/inspect-service.py
+      - ansible/roles/hermes_webui/files/credentials.py
+      - ansible/roles/hermes_webui/tasks/verify-listener.yml
+      - ansible/playbooks/hermes-webui.yml
+      - ansible/tests/test_hermes_desktop_preflight.py
       - ansible/vars/hermes-agent.yml.example
       - ansible/vars/external-storage.yml.example
       - ansible/tasks/external-storage-preflight.yml
@@ -72,6 +92,7 @@ jobs:
             changed=$(git diff --name-only "$range" -- \
               ':(top)ansible/roles/hermes_agent/**' \
               ':(top)ansible/playbooks/hermes-agent.yml' \
+              ':(top)ansible/playbooks/hermes-desktop-ssh.yml' \
               ':(top)ansible/playbooks/files/hermes-*' ':(top)ansible/playbooks/templates/hermes-*' \
               ':(top)ansible/tasks/hermes-*' ':(top)ansible/vars/hermes-agent.yml.example' \
               ':(top)ansible/vars/external-storage.yml.example' \
@@ -105,6 +126,26 @@ jobs:
 
       - name: Run unit tests
         run: sudo env PYTHONDONTWRITEBYTECODE=1 "$(command -v python)" -m unittest discover -s tests -p 'test_*.py'
+
+      - name: Test Hermes backup inventory and ordering
+        working-directory: .
+        run: |
+          python -B ansible/tests/test-hermes-backup-registration.py
+          docker run --rm --network none \
+            --mount "type=bind,src=${GITHUB_WORKSPACE:?},dst=/project,readonly" \
+            --workdir /project --env PISERV_BACKUP_ORDER_FIXTURE=1 \
+            --entrypoint /usr/bin/python3 geerlingguy/docker-debian13-ansible:latest \
+            -B ansible/tests/test-hermes-backup-order.py -v
+
+      - name: Test the LAN WebUI preflight contract
+        run: python tests/test_hermes_desktop_preflight.py
+        working-directory: ansible
+
+      - name: Test Desktop SSH lifecycle in Debian
+        if: steps.scope.outputs.run_molecule == 'true'
+        run: |
+          docker build -t hermes-desktop-ssh-test tests/fixtures/desktop-ssh
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/workspace:ro" hermes-desktop-ssh-test
 
       - name: Run essential Molecule scenario
         if: steps.scope.outputs.run_molecule == 'true'

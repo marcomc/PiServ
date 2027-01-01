@@ -16,7 +16,8 @@
 
     - name: Exercise isolated installer policy
       vars:
-        hermes_agent_home: "{{ fixture.path }}"
+        hermes_agent_home: "{{ fixture.path }}/home"
+        hermes_agent_core_home: "{{ fixture.path }}/home-core"
         hermes_agent_user: "{{ ansible_facts.user_id }}"
         hermes_agent_group: "{{ current_group.stdout }}"
         hermes_agent_uv_python_install_dir: "{{ fixture.path }}/python"
@@ -26,37 +27,20 @@
         - name: Prepare the installer prefix
           ansible.builtin.import_tasks: ../roles/hermes_agent/tasks/isolate-installer.yml
 
-        - name: Inspect the created profiles directory
-          ansible.builtin.stat:
-            path: "{{ fixture.path }}/profiles"
-          register: profiles
-
-        - name: Require a private mount point and isolated command
+        - name: Require independent installer state and a fully inaccessible user home
           ansible.builtin.assert:
             that:
-              - profiles.stat.isdir
-              - profiles.stat.mode == '0700'
               - hermes_agent_isolated_command_prefix[0] == '/usr/bin/systemd-run'
-              - "('--property=TemporaryFileSystem=' ~ fixture.path ~ '/profiles:ro') in hermes_agent_isolated_command_prefix"
+              - "('--property=InaccessiblePaths=' ~ hermes_agent_home) in hermes_agent_isolated_command_prefix"
+              - "('--setenv=HERMES_HOME=' ~ hermes_agent_core_home) in hermes_agent_isolated_command_prefix"
+              - "'--setenv=HOME=/root' in hermes_agent_isolated_command_prefix"
+              - "'--setenv=HERMES_INSTALL_STATE_DIR=' in hermes_agent_isolated_command_prefix"
+              - "'--setenv=HERMES_INSTALL_ROOT=' in hermes_agent_isolated_command_prefix"
+              - "'--setenv=HERMES_RUNTIME_DIR=' in hermes_agent_isolated_command_prefix"
+              - "'--setenv=PYTHONPATH=' in hermes_agent_isolated_command_prefix"
+              - "'--setenv=PYTHONHOME=' in hermes_agent_isolated_command_prefix"
               - "'--property=CapabilityBoundingSet=~CAP_SYS_ADMIN' in hermes_agent_isolated_command_prefix"
               - hermes_agent_isolated_command_prefix[-1] == '--'
-
-        - name: Reuse the existing private mount point
-          ansible.builtin.import_tasks: ../roles/hermes_agent/tasks/isolate-installer.yml
-
-        - name: Construct the unprivileged repair command
-          ansible.builtin.import_tasks: ../roles/hermes_agent/tasks/pm-repair-command.yml
-          vars:
-            hermes_agent_runtime_venv: "{{ fixture.path }}/selected"
-
-        - name: Require an unprivileged repair without root home
-          ansible.builtin.assert:
-            that:
-              - "('--uid=' ~ hermes_agent_user) in hermes_agent_pm_repair_command"
-              - "('--gid=' ~ hermes_agent_group) in hermes_agent_pm_repair_command"
-              - "'--setenv=HOME=/root' not in hermes_agent_pm_repair_command"
-              - "'--unit=hermes-agent-pm-repair' in hermes_agent_pm_repair_command"
-              - "hermes_agent_pm_repair_command[-4:] == [fixture.path ~ '/selected/bin/python', '-m', 'pm.cli', 'repair']"
 
         - name: Exercise PM refresh decisions
           ansible.builtin.include_tasks: hermes-runtime-refresh-case.yml
@@ -73,32 +57,6 @@
             - previous: legacy
               current: legacy
               refresh: false
-
-        - name: Replace the fixture mount point with a symlink
-          ansible.builtin.file:
-            path: "{{ fixture.path }}/profiles"
-            state: absent
-
-        - name: Create a symlink to a separate directory
-          ansible.builtin.file:
-            src: "{{ fixture.path }}"
-            dest: "{{ fixture.path }}/profiles"
-            state: link
-
-        - name: Reject a symlink mount point
-          block:
-            - name: Try to prepare an unsafe mount point
-              ansible.builtin.import_tasks: ../roles/hermes_agent/tasks/isolate-installer.yml
-
-            - name: Fail if the unsafe mount point was accepted
-              ansible.builtin.fail:
-                msg: The installer unexpectedly accepted a symlink.
-
-          rescue:
-            - name: Require failure at the intended safety assertion
-              ansible.builtin.assert:
-                that:
-                  - ansible_failed_task.name == 'Require a safe profiles directory for installer isolation'
 
       always:
         - name: Remove the private test directory

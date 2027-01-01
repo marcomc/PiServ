@@ -1,0 +1,220 @@
+---
+- name: Exercise complete delegation adapter check-mode paths
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../group_vars/piserv.yml
+  vars:
+    hermes_agent_user: nobody
+    hermes_agent_home: /tmp/hermes-delegation-check-fixture
+    hermes_agent_install_dir: "{{ hermes_agent_home }}"
+    hermes_agent_runtime_venv: "{{ hermes_agent_home }}/venv"
+    hermes_agent_runtime_user_available: true
+  tasks:
+    - name: Require an isolated container for fixture mutations
+      ansible.builtin.command: /usr/bin/systemd-detect-virt --container
+      register: fixture_environment
+      changed_when: false
+      check_mode: false
+    - name: Verify the fixture is in Docker or Podman
+      ansible.builtin.assert:
+        that:
+          - fixture_environment.stdout in ['docker', 'podman']
+          - ansible_check_mode
+    - name: Override production paths and keep messaging unmanaged in the fixture
+      ansible.builtin.set_fact:
+        piserv_hermes_delegation_mcp_adapter_path: /usr/local/libexec/hermes-agent/fixture-delegation.gateway.py
+        piserv_hermes_mcp_ssh_manage: false
+        piserv_hermes_mcp_ssh_sshd_config_path: "{{ hermes_agent_home }}/messaging.conf"
+        piserv_hermes_delegation_mcp_ssh_trusted_preceding_match_configs:
+          - path: "{{ hermes_agent_home }}/messaging.conf"
+            user: "{{ piserv_hermes_mcp_ssh_user }}"
+            authorized_keys_path: "{{ piserv_hermes_mcp_ssh_authorized_keys_path }}"
+            wrapper_path: "{{ piserv_hermes_mcp_ssh_wrapper_path }}"
+    - name: Inspect dedicated fixture paths before use
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+      loop:
+        - "{{ hermes_agent_home }}"
+        - "{{ piserv_hermes_delegation_mcp_adapter_path }}"
+      register: delegation_fixture_path_states
+      check_mode: false
+    - name: Refuse to overwrite existing fixture paths
+      ansible.builtin.assert:
+        that:
+          - >-
+            delegation_fixture_path_states.results |
+            selectattr('stat.exists') | list | length == 0
+    - name: Exercise adapter preview
+      block:
+        - name: Check standalone delegation with no messaging policy
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-destinations.yml
+        - name: Require no missing messaging prerequisite
+          ansible.builtin.assert:
+            that: delegation_trusted_predecessors == []
+        - name: Classify a fresh runtime and defer the adapter
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-preflight.yml
+          vars:
+            hermes_agent_runtime_user_available: false
+        - name: Require the fresh preview to defer publication
+          ansible.builtin.assert:
+            that: delegation_fresh_preview | bool
+        - name: Prepare isolated fixtures
+          check_mode: false
+          block:
+            - name: Create fixture runtime and publication parents
+              ansible.builtin.file:
+                path: "{{ item }}"
+                state: directory
+                mode: "0755"
+              loop:
+                - "{{ hermes_agent_home }}"
+                - /usr/local/libexec/hermes-agent
+            - name: Create an isolated Python environment without Gateway modules
+              ansible.builtin.command:
+                argv:
+                  - /usr/bin/python3
+                  - -m
+                  - venv
+                  - --without-pip
+                  - "{{ hermes_agent_runtime_venv }}"
+                creates: "{{ hermes_agent_runtime_venv }}/pyvenv.cfg"
+            - name: Create a previously published fixture adapter
+              ansible.builtin.copy:
+                content: "# fixture\n"
+                dest: "{{ piserv_hermes_delegation_mcp_adapter_path }}"
+                mode: "0755"
+            - name: Create a messaging policy without enabling its management
+              ansible.builtin.template:
+                src: ../playbooks/templates/hermes-mcp-ssh-sshd.conf.j2
+                dest: "{{ piserv_hermes_mcp_ssh_sshd_config_path }}"
+                mode: "0644"
+        - name: Check delegation with a preserved messaging policy
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-destinations.yml
+        - name: Require exact trusted predecessor selection
+          ansible.builtin.assert:
+            that: delegation_trusted_predecessors == piserv_hermes_delegation_mcp_ssh_trusted_preceding_match_configs
+        - name: Read the preserved messaging policy
+          ansible.builtin.slurp:
+            src: "{{ piserv_hermes_mcp_ssh_sshd_config_path }}"
+          register: messaging_sibling
+        - name: Authenticate the preserved messaging policy
+          ansible.builtin.include_tasks: ../tasks/hermes-mcp-ssh-trusted-preceding.yml
+          vars:
+            piserv_hermes_mcp_ssh_trusted_preceding_match_configs: "{{ delegation_trusted_predecessors }}"
+            piserv_hermes_mcp_ssh_preceding_sshd_config:
+              results:
+                - item: "{{ piserv_hermes_mcp_ssh_sshd_config_path }}"
+                  content: "{{ messaging_sibling.content }}"
+        - name: Reject an unrelated root-owned executable
+          block:
+            - name: Inspect an unmarked Gateway adapter
+              ansible.builtin.include_tasks: ../tasks/hermes-delegation-preflight.yml
+            - name: Fail if an unmarked adapter was accepted
+              ansible.builtin.fail:
+                msg: Unmanaged executables must be preserved.
+          rescue:
+            - name: Require the adapter identity check to fail
+              ansible.builtin.assert:
+                that: ansible_failed_task.name == 'Refuse to replace an unmanaged Gateway adapter'
+        - name: Reject an unrelated adapter even with a pending runtime
+          block:
+            - name: Inspect an unmarked adapter during a pending runtime preview
+              ansible.builtin.include_tasks: ../tasks/hermes-delegation-preflight.yml
+              vars:
+                hermes_agent_runtime_preview_pending: true
+            - name: Fail if a pending runtime allowed an unmarked adapter
+              ansible.builtin.fail:
+                msg: Runtime deferral must not bypass adapter authentication.
+          rescue:
+            - name: Require the pending preview to authenticate the adapter
+              ansible.builtin.assert:
+                that: ansible_failed_task.name == 'Refuse to replace an unmanaged Gateway adapter'
+        - name: Prepare an earlier managed adapter
+          ansible.builtin.copy:
+            content: "# Managed by Ansible. Hermes Gateway delegation adapter.\n# fixture\n"
+            dest: "{{ piserv_hermes_delegation_mcp_adapter_path }}"
+            mode: "0755"
+          check_mode: false
+        - name: Defer import probing for a pending runtime in check mode
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-preflight.yml
+          vars:
+            hermes_agent_runtime_preview_pending: true
+        - name: Require pending runtime preview to retain its existing-install classification
+          ansible.builtin.assert:
+            that: not delegation_fresh_preview | bool
+        - name: Reject a runtime without native Gateway imports in check mode
+          block:
+            - name: Inspect an incompatible runtime
+              ansible.builtin.include_tasks: ../tasks/hermes-delegation-preflight.yml
+            - name: Fail if the missing imports were accepted
+              ansible.builtin.fail:
+                msg: Missing Gateway dependencies must prevent adapter replacement.
+          rescue:
+            - name: Require the intended import check to fail
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name == 'Verify native Gateway imports as the Hermes service identity'
+                  - "'ModuleNotFoundError' in ansible_failed_result.stderr"
+                  - piserv_hermes_delegation_mcp_adapter_publication is not defined
+        - name: Verify that the existing adapter was preserved
+          ansible.builtin.slurp:
+            src: "{{ piserv_hermes_delegation_mcp_adapter_path }}"
+          register: original_adapter
+        - name: Require the original adapter bytes
+          ansible.builtin.assert:
+            that: >-
+              original_adapter.content | b64decode ==
+              "# Managed by Ansible. Hermes Gateway delegation adapter.\n# fixture\n"
+        - name: Locate virtual environment packages
+          ansible.builtin.find:
+            paths: "{{ hermes_agent_runtime_venv }}/lib"
+            file_type: directory
+            recurse: true
+            patterns: site-packages
+          register: fixture_sites
+        - name: Prepare the unprivileged import contract
+          vars:
+            fixture_site: "{{ (fixture_sites.files | first).path }}"
+          check_mode: false
+          block:
+            - name: Create the fixture package directories
+              ansible.builtin.file:
+                path: "{{ fixture_site }}/{{ item }}"
+                state: directory
+                mode: "0755"
+              loop:
+                - hermes_cli
+                - mcp/server/mcpserver
+            - name: Install fixture modules for the service identity
+              ansible.builtin.copy:
+                src: fixtures/hermes-delegation-imports.py
+                dest: "{{ fixture_site }}/{{ item }}.py"
+                mode: "0644"
+              loop:
+                - hermes_cli/gateway_runtime
+                - hermes_cli/gateway_client
+                - hermes_cli/gateway_chat_view
+                - mcp/server/mcpserver/__init__
+                - mcp/server/mcpserver/exceptions
+        - name: Classify a compatible existing runtime
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-preflight.yml
+        - name: Preview the replacement adapter
+          ansible.builtin.include_tasks: ../tasks/hermes-delegation-mcp-adapter.yml
+        - name: Require an existing installation preview
+          ansible.builtin.assert:
+            that:
+              - not delegation_fresh_preview | bool
+              - piserv_hermes_delegation_mcp_adapter_publication is changed
+      always:
+        - name: Remove isolated runtime fixture
+          ansible.builtin.file:
+            path: "{{ hermes_agent_home }}"
+            state: absent
+          check_mode: false
+        - name: Remove isolated adapter fixture
+          ansible.builtin.file:
+            path: "{{ piserv_hermes_delegation_mcp_adapter_path }}"
+            state: absent
+          check_mode: false

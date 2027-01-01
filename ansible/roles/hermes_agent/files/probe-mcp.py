@@ -1,8 +1,11 @@
 """Read-only MCP discovery using the installed Hermes SDK."""
 
 import asyncio
+import json
 import os
+import re
 import sys
+from urllib.parse import urlsplit
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -29,15 +32,42 @@ async def tool_names(streams):
             seen.add(cursor)
 
 
+def configured_http(connector, environ):
+    """Resolve the same user-owned URL and header placeholders used by the client."""
+    if not isinstance(connector, dict) or not isinstance(connector.get("url"), str):
+        raise ValueError("An HTTP MCP connector is required")
+
+    def expand(value):
+        if not isinstance(value, str):
+            raise ValueError("Invalid MCP HTTP setting")
+
+        def substitute(match):
+            return environ[match.group(1)]
+
+        return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", substitute, value)
+
+    url = expand(connector["url"])
+    parsed = urlsplit(url)
+    if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+            or parsed.username or parsed.password or parsed.fragment):
+        raise ValueError("Invalid MCP HTTP URL")
+    headers = connector.get("headers") or {}
+    if not isinstance(headers, dict):
+        raise ValueError("Invalid MCP HTTP headers")
+    resolved = {}
+    for key, value in headers.items():
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+", key):
+            raise ValueError("Invalid MCP HTTP header name")
+        value = expand(value)
+        if "\r" in value or "\n" in value:
+            raise ValueError("Invalid MCP HTTP header value")
+        resolved[key] = value
+    return url, resolved
+
+
 async def main():
     """Discover the requested endpoint without calling any tools."""
-    if sys.argv[1] == "unifi":
-        params = StdioServerParameters(command="/usr/local/bin/unifi-network-mcp", args=[])
-        async with stdio_client(params) as streams:
-            names = await tool_names(streams)
-        if not {"unifi_tool_index", "unifi_read"} <= names:
-            raise RuntimeError("Incomplete UniFi Network MCP catalog")
-    elif sys.argv[1] == "bridge":
+    if sys.argv[1] == "bridge":
         # The SDK builds a restricted child environment. Hermes needs its
         # runtime home to select the installed package manager environment.
         child_env = {key: os.environ[key] for key in ("HOME", "HERMES_HOME") if key in os.environ}
@@ -50,13 +80,16 @@ async def main():
         }
         if not required <= names:
             raise RuntimeError("Incomplete messaging MCP catalog")
-    elif sys.argv[1] in {"http", "bridge-http"}:
+    elif sys.argv[1] in {"http", "bridge-http", "configured-http"}:
         headers = {}
+        url = sys.argv[2] if sys.argv[1] != "configured-http" else None
         if sys.argv[1] == "http":
             headers["Authorization"] = f"Bearer {os.environ[sys.argv[3]]}"
+        elif sys.argv[1] == "configured-http":
+            url, headers = configured_http(json.load(sys.stdin), os.environ)
         async with create_mcp_http_client(headers=headers) as client:
             client.follow_redirects = False
-            async with streamable_http_client(sys.argv[2], http_client=client) as streams:
+            async with streamable_http_client(url, http_client=client) as streams:
                 names = await tool_names(streams)
         if not names:
             raise RuntimeError("Empty HTTP MCP catalog")

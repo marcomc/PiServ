@@ -1,0 +1,211 @@
+---
+- name: Exercise one-time MCP provisioning in an isolated Linux container
+  hosts: localhost
+  gather_facts: false
+  vars:
+    hermes_agent_install_dir: /srv/hermes-fixture/install
+    hermes_agent_home: /srv/hermes-fixture/home
+    hermes_agent_user: hermesfixture
+    hermes_agent_group: hermesfixture
+    hermes_agent_runtime_venv: /srv/hermes-fixture/venv
+    hermes_agent_runtime_user_available: true
+    hermes_agent_checkout:
+      stat:
+        exists: true
+    hermes_agent_effective_version: "1.1.1"
+    hermes_agent_manage_home_assistant_mcp: true
+    hermes_agent_home_assistant_mcp_name: example-ha
+    hermes_agent_home_assistant_mcp_url: https://example.invalid/mcp
+    hermes_agent_manage_dashboard: false
+  tasks:
+    - name: Create the synthetic runtime group
+      ansible.builtin.group:
+        name: hermesfixture
+        system: true
+
+    - name: Create the synthetic runtime user
+      ansible.builtin.user:
+        name: hermesfixture
+        group: hermesfixture
+        system: true
+        create_home: false
+
+    - name: Create the fixture parent and installation directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /srv/hermes-fixture
+        - /srv/hermes-fixture/install
+        - /srv/hermes-fixture/venv
+        - /srv/hermes-fixture/venv/bin
+
+    - name: Provide the fixture Python executable
+      ansible.builtin.file:
+        src: /usr/bin/python3
+        dest: /srv/hermes-fixture/venv/bin/python
+        state: link
+
+    - name: Create the private fixture home
+      ansible.builtin.file:
+        path: "{{ hermes_agent_home }}"
+        state: directory
+        owner: hermesfixture
+        group: hermesfixture
+        mode: "0700"
+
+    - name: Converge the initial managed overlay
+      ansible.builtin.include_role:
+        name: hermes_agent
+        tasks_from: configure-managed-overlay.yml
+
+    - name: Read the initially seeded user configuration
+      ansible.builtin.slurp:
+        src: "{{ hermes_agent_home }}/config.yaml"
+      register: hermes_agent_fixture_initial
+
+    - name: Check that the initial connector is enabled
+      ansible.builtin.assert:
+        that:
+          - (hermes_agent_fixture_initial.content | b64decode | from_yaml).mcp_servers['example-ha'].enabled
+          - (hermes_agent_fixture_initial.content | b64decode | from_yaml).memory.memory_enabled
+          - (hermes_agent_fixture_initial.content | b64decode | from_yaml).memory.user_profile_enabled
+
+    - name: Read generic toolset policy
+      ansible.builtin.slurp:
+        src: "{{ hermes_agent_install_dir }}/.hermes-managed/tool-policy.json"
+      register: hermes_agent_fixture_generic_tools
+
+    - name: Require the managed contract to omit user tool policy
+      vars:
+        hermes_agent_fixture_tool_policy: "{{ hermes_agent_fixture_generic_tools.content | b64decode | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_fixture_tool_policy.keys() | list == ['dashboard_auth_required']
+
+    - name: Converge with changed bootstrap tool defaults
+      ansible.builtin.include_role:
+        name: hermes_agent
+        tasks_from: configure-managed-overlay.yml
+      vars:
+        hermes_agent_enabled_toolsets: [memory, skills]
+
+    - name: Read the user configuration after changing defaults
+      ansible.builtin.slurp:
+        src: "{{ hermes_agent_home }}/config.yaml"
+      register: hermes_agent_fixture_opted_in_tools
+
+    - name: Require existing user selection to remain unchanged
+      vars:
+        hermes_agent_fixture_tool_policy: "{{ hermes_agent_fixture_opted_in_tools.content | b64decode | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - "'cronjob' in hermes_agent_fixture_tool_policy.platform_toolsets.cli"
+          - hermes_agent_fixture_opted_in_tools.content == hermes_agent_fixture_initial.content
+
+    - name: Disable the connector without provisioning a token
+      ansible.builtin.copy:
+        content: |
+          model:
+            default: chosen-model
+            provider: chosen-provider
+          plugins:
+            enabled: [chosen-plugin]
+          platform_toolsets:
+            cli: [memory]
+          mcp_servers:
+            example-ha:
+              enabled: false
+              url: https://example.invalid/custom
+        dest: "{{ hermes_agent_home }}/config.yaml"
+        owner: hermesfixture
+        group: hermesfixture
+        mode: "0600"
+
+    - name: Converge with disabled Home Assistant and no token file
+      ansible.builtin.include_role:
+        name: hermes_agent
+        tasks_from: configure-managed-overlay.yml
+
+    - name: Read disabled Home Assistant configuration
+      ansible.builtin.slurp:
+        src: "{{ hermes_agent_home }}/config.yaml"
+      register: hermes_agent_fixture_disabled
+
+    - name: Require disabled Home Assistant to stay unchanged
+      vars:
+        hermes_agent_fixture_settings: "{{ hermes_agent_fixture_disabled.content | b64decode | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - not hermes_agent_fixture_settings.mcp_servers['example-ha'].enabled
+          - hermes_agent_fixture_settings.mcp_servers['example-ha'].url == 'https://example.invalid/custom'
+
+    - name: Remove the connector and customize the model
+      ansible.builtin.copy:
+        content: |
+          model:
+            default: chosen-model
+            provider: chosen-provider
+          plugins:
+            enabled: [chosen-plugin]
+          platform_toolsets:
+            cli: [memory]
+          mcp_servers: {}
+        dest: "{{ hermes_agent_home }}/config.yaml"
+        owner: hermesfixture
+        group: hermesfixture
+        mode: "0600"
+
+    - name: Converge after connector deletion
+      ansible.builtin.include_role:
+        name: hermes_agent
+        tasks_from: configure-managed-overlay.yml
+
+    - name: Read user settings after convergence
+      ansible.builtin.slurp:
+        src: "{{ hermes_agent_home }}/config.yaml"
+      register: hermes_agent_fixture_removed
+
+    - name: Require deletion and manual settings to persist
+      vars:
+        hermes_agent_fixture_settings: "{{ hermes_agent_fixture_removed.content | b64decode | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - "'example-ha' not in hermes_agent_fixture_settings.mcp_servers"
+          - hermes_agent_fixture_settings.model.default == 'chosen-model'
+          - hermes_agent_fixture_settings.plugins.enabled == ['chosen-plugin']
+
+    - name: Explicitly reseed the Home Assistant connector
+      ansible.builtin.include_role:
+        name: hermes_agent
+        tasks_from: configure-managed-overlay.yml
+      vars:
+        hermes_agent_reseed_home_assistant_mcp: true
+
+    - name: Read the reseeded user configuration
+      ansible.builtin.slurp:
+        src: "{{ hermes_agent_home }}/config.yaml"
+      register: hermes_agent_fixture_reseeded
+
+    - name: Require reseeding to preserve manual settings
+      vars:
+        hermes_agent_fixture_settings: "{{ hermes_agent_fixture_reseeded.content | b64decode | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_fixture_settings.mcp_servers['example-ha'].enabled
+          - hermes_agent_fixture_settings.model.default == 'chosen-model'
+          - hermes_agent_fixture_settings.plugins.enabled == ['chosen-plugin']
+          - hermes_agent_fixture_settings.fallback_providers is not defined
+          - hermes_agent_fixture_settings.agent is not defined
+
+  handlers:
+    - name: Restart Hermes Agent dashboard
+      ansible.builtin.debug:
+        msg: Fixture handler acknowledged.
+
+    - name: Reload active Gateway after Agent configuration changes
+      ansible.builtin.debug:
+        msg: Fixture handler acknowledged.

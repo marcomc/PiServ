@@ -14,6 +14,29 @@
         hermes_agent_installed_revision.stdout != hermes_agent_effective_repo_version
       }}
 
+- name: Reset the pending package store transition state
+  ansible.builtin.set_fact:
+    hermes_agent_pm_path_transition_pending: false
+
+- name: Preflight the service package store before runtime mutation
+  ansible.builtin.include_tasks: preflight-user-pm.yml
+  when: >-
+    hermes_agent_install_required | bool or
+    hermes_agent_python_extras | length > 0 or
+    hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
+
+- name: Require a package-managed core before maintaining Python extras
+  ansible.builtin.assert:
+    that: >-
+      hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv') or
+      hermes_agent_install_required | bool
+    fail_msg: >-
+      Python extras require a package-managed Hermes core. Prepare the core and
+      service package store before applying this role.
+  when:
+    - not ansible_check_mode
+    - hermes_agent_python_extras | length > 0
+
 - name: Require a verified starting point for package-managed upgrades
   ansible.builtin.assert:
     that: hermes_agent_runtime_verified
@@ -58,6 +81,27 @@
     mode: "0600"
   when: not ansible_check_mode
 
+- name: Initialize installer metadata on fresh and adopted checkouts
+  when: not ansible_check_mode
+  block:
+    - name: Create the separate root-controlled installer home
+      ansible.builtin.file:
+        path: "{{ hermes_agent_core_home }}"
+        state: directory
+        owner: root
+        group: "{{ hermes_agent_group }}"
+        mode: "0750"
+        follow: false
+
+    - name: Bind the private installer home to the selected checkout
+      ansible.builtin.copy:
+        content: "{{ hermes_agent_install_dir }}"
+        dest: "{{ hermes_agent_core_home }}/.hermes-core"
+        owner: root
+        group: root
+        mode: "0600"
+        force: false
+
 - name: Replace the installed Hermes runtime
   when: hermes_agent_install_required and not ansible_check_mode
   block:
@@ -78,7 +122,7 @@
             hermes_agent_installer_path, '--skip-setup', '--skip-browser',
             '--skip-computer-use', '--no-gateway-service', '--commit',
             hermes_agent_effective_repo_version, '--dir', hermes_agent_install_dir,
-            '--hermes-home', hermes_agent_home, '--non-interactive'
+            '--hermes-home', hermes_agent_core_home, '--non-interactive'
           ] }}
       register: hermes_agent_install
       changed_when: true
@@ -99,35 +143,14 @@
     - name: Determine whether PM reused the previous environment
       ansible.builtin.include_tasks: runtime-refresh-policy.yml
 
-    - name: Rebuild a reused PM environment as the runtime identity
+    - name: Rebuild reused core dependencies inside the isolated installer
+      ansible.builtin.command:
+        argv: >-
+          {{ hermes_agent_isolated_command_prefix[:-1] + [
+             '--working-directory=' ~ hermes_agent_install_dir, '--',
+             '/usr/bin/python3', '-B', '-m', 'pm.cli', 'repair'] }}
+      changed_when: true
       when: hermes_agent_pm_refresh_required | bool
-      block:
-        - name: Grant temporary access to the PM generation directory
-          ansible.builtin.script:
-            cmd: >-
-              pm-repair-access.py {{ hermes_agent_home | quote }}
-              {{ hermes_agent_install_dir | quote }} grant {{ hermes_agent_group | quote }}
-            executable: /usr/bin/python3
-          register: hermes_agent_pm_access
-          changed_when: true
-
-        - name: Define the unprivileged PM repair command
-          ansible.builtin.import_tasks: pm-repair-command.yml
-
-        - name: Repair PM without executing the service environment as root
-          ansible.builtin.command:
-            argv: "{{ hermes_agent_pm_repair_command }}"
-          changed_when: true
-
-      always:
-        - name: Revoke temporary access to the PM generation directory
-          ansible.builtin.script:
-            cmd: >-
-              pm-repair-access.py {{ hermes_agent_home | quote }}
-              {{ hermes_agent_install_dir | quote }} revoke {{ hermes_agent_group | quote }}
-            executable: /usr/bin/python3
-          when: hermes_agent_pm_access is succeeded
-          changed_when: true
 
     - name: Rediscover the environment after a PM rebuild
       ansible.builtin.include_tasks: inspect-runtime.yml
@@ -142,6 +165,12 @@
             hermes_agent_runtime_venv not in [hermes_agent_previous_venv, hermes_agent_install_dir ~ '/venv']
         fail_msg: The installer and PM repair did not replace the previous package environment.
 
+    - name: Require a package-managed core after installing requested extras
+      ansible.builtin.assert:
+        that: hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
+        fail_msg: The installer did not publish the package-managed core required by Python extras.
+      when: hermes_agent_python_extras | length > 0
+
 - name: Inspect Hermes PM source build support
   ansible.builtin.stat:
     path: "{{ hermes_agent_install_dir }}/scripts/build/tui.mjs"
@@ -150,61 +179,21 @@
   check_mode: false
   when: hermes_agent_checkout.stat.exists
 
-- name: Reconcile Hermes PM runtime ownership
-  ansible.builtin.import_tasks: configure-pm-ownership.yml
-  when:
-    - hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
-    - not ansible_check_mode
+- name: Prepare read-only access to the installed core
+  when: not ansible_check_mode
+  block:
+    - name: Ensure the installer home is traversable by the service group
+      ansible.builtin.file:
+        path: "{{ hermes_agent_core_home }}"
+        state: directory
+        owner: root
+        group: "{{ hermes_agent_group }}"
+        mode: "0750"
+        follow: false
 
-- name: Inspect installer-created Hermes node runtime
-  ansible.builtin.stat:
-    path: "{{ hermes_agent_home }}/node"
-    follow: false
-  register: hermes_agent_node_runtime_state
-  changed_when: false
-  check_mode: false
-  when:
-    - hermes_agent_runtime_user_available
-    - hermes_agent_install_required and not ansible_check_mode
-    - not (hermes_agent_pm_source_build.stat.exists | default(false))
-
-- name: Require a safe installer-created Hermes node runtime
-  ansible.builtin.assert:
-    that:
-      - hermes_agent_node_runtime_state.stat.exists
-      - hermes_agent_node_runtime_state.stat.isdir
-      - not hermes_agent_node_runtime_state.stat.islnk
-    fail_msg: >-
-      The Hermes installer-created node runtime must be a real directory before
-      its bounded ownership handoff.
-  when:
-    - hermes_agent_runtime_user_available
-    - hermes_agent_install_required and not ansible_check_mode
-    - not (hermes_agent_pm_source_build.stat.exists | default(false))
-
-- name: Hand Hermes persistent state root to the runtime identity
-  ansible.builtin.file:
-    path: "{{ hermes_agent_home }}"
-    state: directory
-    owner: "{{ hermes_agent_user }}"
-    group: "{{ hermes_agent_group }}"
-    mode: "0700"
-  when:
-    - hermes_agent_runtime_user_available
-    - hermes_agent_install_required and not ansible_check_mode
-
-- name: Hand installer-created Hermes node runtime to the runtime identity
-  ansible.builtin.file:
-    path: "{{ hermes_agent_home }}/node"
-    state: directory
-    owner: "{{ hermes_agent_user }}"
-    group: "{{ hermes_agent_group }}"
-    recurse: true
-    follow: false
-  when:
-    - hermes_agent_runtime_user_available
-    - hermes_agent_install_required and not ansible_check_mode
-    - not (hermes_agent_pm_source_build.stat.exists | default(false))
+    - name: Reconcile the package-managed core
+      ansible.builtin.include_tasks: configure-pm-ownership.yml
+      when: hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
 
 - name: Remove upstream lazy-refresh recovery marker
   ansible.builtin.file:

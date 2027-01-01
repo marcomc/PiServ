@@ -21,13 +21,3 @@
       notify:
         - Restart Hermes Agent dashboard
         - Reload active Gateway after Agent configuration changes
-
-    - name: Update the runtime configuration mount point
-      ansible.builtin.copy:
-        content: "{{ updated_policy | to_nice_yaml(indent=2, sort_keys=false) }}"
-        dest: "{{ hermes_agent_home }}/config.yaml"
-        owner: "{{ hermes_agent_user }}"
-        group: "{{ hermes_agent_group }}"
-        mode: "0600"
-      no_log: true
-      notify: Restart Hermes Agent dashboard

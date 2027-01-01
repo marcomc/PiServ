@@ -1,0 +1,5 @@
+---
+- name: Exercise the full-install Tailnet import defaults
+  ansible.builtin.import_playbook: ../../playbooks/hermes-tailscale-services.yml
+  vars:
+    piserv_hermes_tailnet_optional: true

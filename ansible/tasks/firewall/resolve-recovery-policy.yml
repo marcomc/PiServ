@@ -36,3 +36,15 @@
     {{ piserv_firewall_recovery_cidrs
        | product(piserv_firewall_excluded_cidrs | default([])) | list }}
   when: piserv_firewall_trusted_networks_mode == 'auto'
+
+- name: Validate optional recovery web networks
+  ansible.builtin.import_tasks: ../network/validate-cidrs.yml
+  vars:
+    network_policy_cidrs: "{{ piserv_firewall_recovery_web_cidrs | default([]) }}"
+    network_policy_label: Recovery web networks
+
+- name: Require each web network to match an approved recovery prefix
+  ansible.builtin.assert:
+    that:
+      - piserv_firewall_recovery_web_cidrs | default([]) | difference(piserv_firewall_recovery_cidrs) | length == 0
+    fail_msg: PISERV_RECOVERY_WEB_IPV4_CIDRS must be a subset of PISERV_RECOVERY_IPV4_CIDRS.

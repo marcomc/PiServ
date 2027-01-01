@@ -2,12 +2,17 @@ vendor/freenove/
 .ansible/
 ansible/vars/external-storage.yml
 ansible/vars/hermes-agent.yml
+ansible/vars/hermes-tailnet.local.yml
 .hermes-webui-password
 ansible/vars/tailscale-network.yml
 ansible/vars/wifi-watchdog.yml
 scripts/hermes-home-apple-home.local.json
 artifacts/hermes-home-apple-home/
-scripts/__pycache__/
+__pycache__/
+*.py[cod]
 
 # Local editor workspaces
 *.code-workspace
+
+# Python virtual environments
+.venv/

@@ -24,24 +24,31 @@
     follow: false
   notify: Restart hermes-webui
 
+- name: Install the reviewed WebUI helper scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ hermes_webui_repo_root }}/python/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - managed-overlay.py
+    - credentials.py
+  notify: Restart hermes-webui
+
 - name: Verify imports and workspace access under the runtime identity
   become: true
   become_user: "{{ hermes_webui_runtime_user }}"
   environment:
     HOME: "{{ hermes_webui_hermes_home }}"
     HERMES_HOME: "{{ hermes_webui_hermes_home }}"
-    PYTHONPATH: "{{ hermes_webui_repo_root }}/python"
-  ansible.builtin.command:
-    argv:
-      - "{{ hermes_webui_launcher_python }}"
-      - -B
-      - -c
-      - |
-        import os
-        import yaml
-        from run_agent import AIAgent
-        if not os.access(os.path.join(os.environ['HERMES_HOME'], 'workspace'), os.W_OK | os.X_OK):
-            raise SystemExit('Hermes workspace is not writable')
+    HERMES_MANAGED_DIR: "{{ hermes_webui_managed_dir }}"
+    HERMES_INSTALL_STATE_DIR: /run/hermes-webui/install-state
+    PYTHONDONTWRITEBYTECODE: "1"
+    PYTHONPATH: "{{ hermes_webui_repo_root }}/python:{{ hermes_webui_hermes_agent_dir }}"
+  ansible.builtin.script:
+    cmd: verify-runtime.py
+    executable: "{{ hermes_webui_launcher_python }}"
     chdir: "{{ hermes_webui_hermes_agent_dir }}"
   changed_when: false
   when: not ansible_check_mode
@@ -67,30 +74,64 @@
     force: false
   notify: Restart hermes-webui
 
-- name: Verify the WebUI remote, revision and tracked source
+- name: Inspect the WebUI origin
+  become: true
+  become_user: "{{ hermes_webui_runtime_user }}"
+  ansible.builtin.command:
+    argv: [git, remote, get-url, origin]
+    chdir: "{{ hermes_webui_repo_root }}/source"
+  when: not ansible_check_mode or not hermes_webui_repo_update
+  check_mode: false
+  changed_when: false
+  register: hermes_webui_origin
+
+- name: Inspect the WebUI revision
+  become: true
+  become_user: "{{ hermes_webui_runtime_user }}"
+  ansible.builtin.command:
+    argv: [git, rev-parse, HEAD]
+    chdir: "{{ hermes_webui_repo_root }}/source"
+  when: not ansible_check_mode or not hermes_webui_repo_update
+  check_mode: false
+  changed_when: false
+  register: hermes_webui_revision
+
+- name: Inspect WebUI checkout changes
+  become: true
+  become_user: "{{ hermes_webui_runtime_user }}"
+  ansible.builtin.command:
+    argv: [git, status, --porcelain]
+    chdir: "{{ hermes_webui_repo_root }}/source"
+  when: not ansible_check_mode or not hermes_webui_repo_update
+  check_mode: false
+  changed_when: false
+  register: hermes_webui_source_status
+
+- name: Inspect the WebUI entry point
+  ansible.builtin.stat:
+    path: "{{ hermes_webui_repo_root }}/source/server.py"
+    follow: false
+  register: hermes_webui_entry
+
+- name: Require the reviewed clean WebUI checkout
+  when: not ansible_check_mode or not hermes_webui_repo_update
+  ansible.builtin.assert:
+    that:
+      - hermes_webui_origin.stdout == hermes_webui_repo_url
+      - hermes_webui_revision.stdout == hermes_webui_repo_version
+      - hermes_webui_source_status.stdout == ''
+      - hermes_webui_entry.stat.exists
+      - hermes_webui_entry.stat.isreg and not hermes_webui_entry.stat.islnk
+
+- name: Verify the WebUI overlay adapter matches the delivered source
   become: true
   become_user: "{{ hermes_webui_runtime_user }}"
   ansible.builtin.command:
     argv:
       - /usr/bin/python3
-      - -c
-      - |
-        import subprocess
-        import sys
-        from pathlib import Path
-
-        def git(*args):
-            return subprocess.check_output(["git", *args], text=True).strip()
-
-        if git("remote", "get-url", "origin") != sys.argv[1]:
-            raise SystemExit("Unexpected WebUI origin")
-        if git("rev-parse", "HEAD") != sys.argv[2]:
-            raise SystemExit("Unexpected WebUI revision. Explicitly enable repo_update to change the pin.")
-        if git("status", "--porcelain") or not Path("server.py").is_file() or Path("server.py").is_symlink():
-            raise SystemExit("WebUI source must be a clean checkout with server.py")
-      - "{{ hermes_webui_repo_url }}"
-      - "{{ hermes_webui_repo_version }}"
-    chdir: "{{ hermes_webui_repo_root }}/source"
-  when: not ansible_check_mode or not hermes_webui_repo_update
-  check_mode: false
+      - -B
+      - "{{ hermes_webui_repo_root }}/python/managed-overlay.py"
+      - "{{ hermes_webui_repo_root }}/source"
+      - --verify
   changed_when: false
+  when: not ansible_check_mode

@@ -1,7 +1,0 @@
----
-- name: Compute the scoped restart decision
-  ansible.builtin.import_tasks: ../../tasks/hermes-unifi-restart.yml
-
-- name: Require the restart decision for the selected change
-  ansible.builtin.assert:
-    that: hermes_unifi_restart_required == (item != 'none')

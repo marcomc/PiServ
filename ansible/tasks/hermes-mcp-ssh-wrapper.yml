@@ -1,0 +1,14 @@
+---
+- name: Install root-owned Hermes MCP SSH wrapper
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/templates/{{ piserv_hermes_mcp_ssh_wrapper_template }}"
+    dest: "{{ piserv_hermes_mcp_ssh_wrapper_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+    validate: /bin/sh -n %s
+  when: >-
+    not ansible_check_mode or
+    (piserv_hermes_mcp_ssh_publication_parent_state.results |
+    selectattr('item.path', 'equalto', piserv_hermes_mcp_ssh_wrapper_path | dirname) |
+    map(attribute='stat.exists') | first)

@@ -3,14 +3,29 @@ hermes_agent_user: hermes-agent
 hermes_agent_group: hermes-agent
 hermes_agent_home: /var/lib/hermes-agent
 hermes_agent_install_dir: /usr/local/lib/hermes-agent
-hermes_agent_managed_config_path: >-
-  {{ hermes_agent_install_dir }}/.hermes-config.yaml
+hermes_agent_managed_dir: "{{ hermes_agent_install_dir }}/.hermes-managed"
+hermes_agent_managed_config_path: "{{ hermes_agent_managed_dir }}/config.yaml"
 hermes_agent_venv_state_file: >-
   {{ hermes_agent_install_dir }}/.hermes-venv-managed.yml
 hermes_agent_expected_repo_origin: https://github.com/NousResearch/hermes-agent.git
 hermes_agent_binary_path: /usr/local/bin/hermes
+hermes_agent_desktop_ssh_user: hermes-desktop-ssh
+hermes_agent_desktop_ssh_home: "/var/lib/{{ hermes_agent_desktop_ssh_user }}"
+hermes_agent_desktop_ssh_session: "/usr/local/libexec/{{ hermes_agent_desktop_ssh_user }}-session"
+hermes_agent_desktop_ssh_key_path: "/etc/ssh/{{ hermes_agent_desktop_ssh_user }}.keys"
+hermes_agent_desktop_ssh_sshd_path: "/etc/ssh/sshd_config.d/90-{{ hermes_agent_desktop_ssh_user }}.conf"
+hermes_agent_desktop_ssh_sudo_path: "/etc/sudoers.d/{{ hermes_agent_desktop_ssh_user }}"
+hermes_agent_desktop_ssh_marker: "/etc/ssh/{{ hermes_agent_desktop_ssh_user }}.managed"
+hermes_agent_desktop_ssh_marker_content: "Hermes Agent Desktop SSH v1\n"
+hermes_agent_desktop_ssh_public_key: ""
+hermes_agent_desktop_ssh_bindings: []
+hermes_agent_desktop_ssh_supplementary_groups: []
+hermes_agent_desktop_ssh_environment_file: ""
+hermes_agent_desktop_ssh_environment_variable: HASS_MCP_TOKEN
 hermes_agent_repo_version: latest
 hermes_agent_version: latest
+hermes_agent_python_extras: []
+hermes_agent_python_extra_imports: {}
 hermes_agent_manage_mcp_serve: true
 hermes_agent_mcp_serve_min_version: "0.22.0"
 hermes_agent_mcp_plugin_revision: latest
@@ -24,6 +39,8 @@ hermes_agent_mcp_plugin_files:
   - cli.py
   - hermes_tools.py
   - plugin.yaml
+hermes_agent_bootstrap_plugins: []
+hermes_agent_reseed_bootstrap_plugins: false
 hermes_agent_installer_url: >-
   https://raw.githubusercontent.com/NousResearch/hermes-agent/{{
   hermes_agent_repo_version }}/scripts/install.sh
@@ -51,7 +68,22 @@ hermes_agent_packages:
   - ca-certificates
   - curl
   - git
+  # Libraries for the native Chromium and computer-use packages.
+  - fonts-liberation
+  - libasound2
+  - libatk-bridge2.0-0
+  - libcairo2
+  - libcups2
   - libffi-dev
+  - libgbm1
+  - libnss3
+  - libpango-1.0-0
+  - libxcomposite1
+  - libxdamage1
+  - libxfixes3
+  - libxkbcommon0
+  - libxrandr2
+  - libxtst6
   - python3-dev
   - ripgrep
   - rsync
@@ -68,7 +100,7 @@ hermes_agent_openai_api_key: ""
 hermes_agent_inference_provenance_default_models: []
 hermes_agent_inference_provenance_fallback_models: []
 hermes_agent_manage_home_assistant_mcp: false
-hermes_agent_manage_unifi_network_mcp: false
+hermes_agent_reseed_home_assistant_mcp: false
 hermes_agent_home_assistant_mcp_name: home-assistant-assist
 hermes_agent_home_assistant_mcp_url: ""
 hermes_agent_home_assistant_mcp_token_env_file: >-
@@ -76,33 +108,16 @@ hermes_agent_home_assistant_mcp_token_env_file: >-
 hermes_agent_home_assistant_mcp_token_env_var: HASS_MCP_TOKEN
 hermes_agent_home_assistant_mcp_timeout: 30
 hermes_agent_home_assistant_mcp_connect_timeout: 15
+# Initial user-editable CLI selection, including the requested opt-in tools.
 hermes_agent_enabled_toolsets:
-  - memory
-  - skills
-hermes_agent_catalog_disabled_candidates:
-  - a2a
+  - hermes-cli
   - browser
-  - clarify
   - code_execution
-  - computer_use
-  - connections
-  - cronjob
   - delegation
-  - file
-  - image_gen
-  - kanban
   - session_search
-  - stt
-  - terminal
-  - todo
-  - tts
-  - video
-  - video_gen
-  - vision
   - web
-  - x_search
-hermes_agent_disabled_toolsets: >-
-  {{ hermes_agent_catalog_disabled_candidates | difference(hermes_agent_enabled_toolsets) | sort }}
+  - cronjob
+hermes_agent_disabled_toolsets: []
 hermes_agent_dashboard_host: 127.0.0.1
 hermes_agent_dashboard_port: 9119
 hermes_agent_dashboard_public_url: ""
@@ -111,6 +126,7 @@ hermes_agent_dashboard_service_name: hermes-agent-dashboard.service
 hermes_agent_dashboard_service_managed_state_file: >-
   /etc/systemd/system/.hermes-agent-dashboard-managed.yml
 hermes_agent_dashboard_bind_read_only_paths: []
+hermes_agent_service_inaccessible_paths: []
 hermes_agent_manage_dashboard: true
 hermes_agent_manage_dashboard_chat: false
 hermes_agent_dashboard_tui_runtime_dir: /usr/local/lib/hermes-agent-runtime/tui
@@ -145,7 +161,10 @@ hermes_agent_codex_binary_path: /usr/local/bin/codex
 hermes_agent_codex_link_managed_state_file: >-
   {{ hermes_agent_codex_binary_path }}.hermes-agent-managed.yml
 hermes_agent_codex_home: "{{ hermes_agent_home }}/codex"
+hermes_agent_backup_external_files: []
+hermes_agent_backup_external_artifact_files: []
 hermes_agent_manage_backup: false
+hermes_agent_defer_backup: false
 hermes_agent_backup_group: ""
 hermes_agent_backup_dir: /var/backups/hermes-agent
 hermes_agent_backup_service_name: hermes-agent-backup.service

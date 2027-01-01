@@ -24,21 +24,6 @@
       owner: root
       group: root
       mode_pattern: '^0?[0-7][0145][0145]$'
-    - path: /usr/local/lib
-      required: true
-      owner: root
-      group: root
-      mode_pattern: '^0?[0-7][0145][0145]$'
-    - path: "{{ piserv_hermes_delegation_mcp_managed_dir | dirname }}"
-      required: true
-      owner: root
-      group: root
-      mode_pattern: '^0755$'
-    - path: "{{ piserv_hermes_delegation_mcp_managed_dir }}"
-      required: false
-      owner: root
-      group: "{{ hermes_agent_group }}"
-      mode_pattern: '^0750$'
     - path: /usr/local/libexec
       required: false
       owner: root
@@ -49,36 +34,6 @@
       owner: root
       group: root
       mode_pattern: '^0755$'
-    - path: /etc
-      required: true
-      owner: root
-      group: root
-      mode_pattern: '^0?[0-7][0145][0145]$'
-    - path: "{{ piserv_hermes_delegation_mcp_broker_sudoers_path | dirname }}"
-      required: true
-      owner: root
-      group: root
-      mode_pattern: '^0?[0-7][0145][0145]$'
-    - path: /var
-      required: true
-      owner: root
-      group: root
-      mode_pattern: '^0?[0-7][0145][0145]$'
-    - path: /var/lib
-      required: true
-      owner: root
-      group: root
-      mode_pattern: '^0?[0-7][0145][0145]$'
-    - path: "{{ hermes_agent_home }}"
-      required: true
-      owner: "{{ hermes_agent_user }}"
-      group: "{{ hermes_agent_group }}"
-      mode_pattern: '^0700$'
-    - path: "{{ hermes_agent_home }}/profiles"
-      required: false
-      owner: "{{ hermes_agent_user }}"
-      group: "{{ hermes_agent_group }}"
-      mode_pattern: '^07[0145][0145]$'
   register: piserv_hermes_delegation_mcp_publication_ancestor_states
   changed_when: false
   check_mode: false

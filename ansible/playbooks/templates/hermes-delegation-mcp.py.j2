@@ -1,482 +1,170 @@
-"""Bounded stdio MCP adapter for one-shot Hermes agent delegation."""
+# Managed by Ansible. Hermes Gateway delegation adapter.
+"""Restricted MCP adapter to the existing Hermes Gateway owner."""
 
-from __future__ import annotations
-
+import asyncio
 import contextlib
-import errno
-import fcntl
-import hashlib
-import json
 import os
 import re
-import select
-import socket
-import stat
-import subprocess
+import signal
 import sys
 import tempfile
-import threading
-import time
+import uuid
+from pathlib import Path
+
+# Both the isolated adapter and its worker must lease the current service generation.
+checkout = Path({{ hermes_agent_install_dir | to_json }})
+if (checkout / "hermes_bootstrap.py").is_file():
+    sys.path.insert(0, str(checkout))
+    import hermes_bootstrap
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-HERMES_COMMAND = (sys.executable, "-B", "-m", "hermes_cli.main")
-DELEGATION_HOME = {{ piserv_hermes_delegation_mcp_home | to_json }}
-DELEGATION_MANAGED_DIR = {{ piserv_hermes_delegation_mcp_managed_dir | to_json }}
-PROFILE_CONTROL_FILES = {
-    "config.yaml": b{{ lookup('ansible.builtin.file', playbook_dir ~ '/../playbooks/files/hermes-delegation-profile-config.yaml', rstrip=false) | to_json }},
-    "profile.yaml": b{{ lookup('ansible.builtin.file', playbook_dir ~ '/../playbooks/files/hermes-delegation-profile-metadata.yaml', rstrip=false) | to_json }},
-}
-MAX_TURNS = {{ piserv_hermes_delegation_mcp_max_turns | int }}
-TIMEOUT_SECONDS = {{ piserv_hermes_delegation_mcp_timeout_seconds | int }}
-TERMINATE_GRACE_SECONDS = {{ piserv_hermes_delegation_mcp_terminate_grace_seconds | int }}
-MAX_PROMPT_BYTES = {{ piserv_hermes_delegation_mcp_max_prompt_bytes | int }}
-MAX_OUTPUT_BYTES = {{ piserv_hermes_delegation_mcp_max_output_bytes | int }}
-TOOLSETS = {{ (piserv_hermes_delegation_mcp_native_toolsets + piserv_hermes_delegation_mcp_integration_toolsets) | join(',') | to_json }}
-POLL_SECONDS = 0.1
+TIMEOUT = {{ piserv_hermes_delegation_mcp_timeout_seconds | int }}
+GRACE = {{ piserv_hermes_delegation_mcp_terminate_grace_seconds | int }}
+MAX_PROMPT = {{ piserv_hermes_delegation_mcp_max_prompt_bytes | int }}
+MAX_OUTPUT = {{ piserv_hermes_delegation_mcp_max_output_bytes | int }}
+HOME = {{ hermes_agent_home | to_json }}
+SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+UNAVAILABLE = "Hermes Gateway is unavailable; no task was submitted"
 
-# A separate Linux subreaper owns each turn. Descendants that create a new
-# session are adopted here when their parents exit, including double forks.
-TURN_WORKER = r"""
-import ctypes
-import os
-import signal
-import subprocess
-import sys
-import time
 
-stopping = False
+def unknown_outcome(session_id):
+    if SESSION_ID.fullmatch(session_id):
+        return ToolError(
+            f"Hermes Gateway outcome unknown; inspect session {session_id} before retrying"
+        )
+    return ToolError("Hermes Gateway connection or turn failed; outcome may be unknown")
 
-def request_stop(*_):
-    global stopping
-    stopping = True
 
-def main():
-    libc = ctypes.CDLL(None, use_errno=True)
-    if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
-        return 125
-    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(sig, request_stop)
-    completion_fd = int(sys.argv[1])
-    grace = float(sys.argv[2])
-    # Verify the required proc interface before starting the turn.
-    children_path = f"/proc/self/task/{os.getpid()}/children"
-    with open(children_path) as children:
-        children.read()
+async def gateway_turn(prompt):
+    """Attach only to a discovered owner; never start or retry a Gateway."""
+    from hermes_cli.gateway_client import connect_gateway
+    from hermes_cli.gateway_runtime import discover_gateway_endpoint
+    from hermes_cli.gateway_chat_view import GatewayChatView
+
+    discovery = await asyncio.to_thread(discover_gateway_endpoint, HOME)
+    # Interactive clients can attach during restart to answer pending prompts.
+    # New tasks require a ready, full Gateway.
+    if discovery.state != "ready" or discovery.endpoint is None or discovery.endpoint.sessions_only:
+        raise ToolError(UNAVAILABLE)
+    # Passing the endpoint is essential: the default connection may start an owner.
+    async with connect_gateway(endpoint=discovery.endpoint) as client:
+        description = await client.rpc("runtime.describe")
+        contract = description.get("session_create", {})
+        if "oneshot" not in contract.get("sources", []):
+            raise ToolError("Hermes Gateway does not support one-shot sessions")
+        snapshot = await client.rpc("session.create", request_id=uuid.uuid4().hex,
+                                    source="oneshot")
+        view = GatewayChatView(client, snapshot, quiet=True)
+        session_id = view.session_id
+        if not isinstance(session_id, str) or not SESSION_ID.fullmatch(session_id):
+            raise ToolError("Hermes Gateway returned an invalid session identifier")
+
+        session_fd = os.environ.get("HERMES_DELEGATION_SESSION_FD")
+        if session_fd is not None:
+            os.write(int(session_fd), session_id.encode("ascii"))
+
+        async def interrupt():
+            # The acknowledgement can be lost after the owner admitted the turn.
+            # Interrupt once, even when the view did not receive an admission id.
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(
+                    client.rpc("session.interrupt", session_id=session_id,
+                               execution_generation=view.generation), timeout=GRACE)
+
+        try:
+            code = await view.run(prompt, oneshot=True)
+        except asyncio.CancelledError:
+            await interrupt()
+            raise
+        except Exception as error:
+            await interrupt()
+            raise unknown_outcome(session_id) from error
+        terminal = view.completions.get(view.finite_admission, {})
+        if code or terminal.get("outcome") != "completed":
+            await interrupt()
+            raise unknown_outcome(session_id)
+        result = terminal.get("text") or terminal.get("content") or ""
+        if not isinstance(result, str) or not result.strip():
+            raise ToolError("Hermes Gateway returned an empty result")
+        if len(result.encode()) > MAX_OUTPUT:
+            raise ToolError("Hermes Gateway exceeded its output limit")
+        return result.strip()
+
+
+async def worker():
+    """Isolate native CLI display output from the MCP stdio transport."""
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    loop.add_signal_handler(signal.SIGTERM, task.cancel)
+    prompt = sys.stdin.buffer.read(MAX_PROMPT + 1).decode("utf-8")
     try:
-        leader = subprocess.Popen(sys.argv[3:], start_new_session=True)
-    except OSError:
-        os.write(completion_fd, bytes([125]))
+        with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink):
+            result = await gateway_turn(prompt)
+        sys.stdout.write(result)
         return 0
-    result = None
-    deadline = None
-    while True:
-        try:
-            while True:
-                pid, status = os.waitpid(-1, os.WNOHANG)
-                if pid == 0:
-                    break
-                if pid == leader.pid:
-                    result = os.waitstatus_to_exitcode(status)
-                    leader.returncode = result
-        except ChildProcessError:
-            code = result if result is not None and 0 <= result <= 125 else 125
-            os.write(completion_fd, bytes([code]))
-            return 0
-        if stopping or result is not None:
-            if deadline is None:
-                deadline = time.monotonic() + grace
-            sig = signal.SIGKILL if time.monotonic() >= deadline else signal.SIGTERM
-            # Only unreaped direct children are signalled. Their descendants
-            # become direct children as each parent exits.
-            with open(children_path) as child_list:
-                children = child_list.read().split()
-            for child in children:
-                try:
-                    os.kill(int(child), sig)
-                except ProcessLookupError:
-                    pass
-        time.sleep(0.02)
-
-sys.exit(main())
-"""
+    except (Exception, asyncio.CancelledError):
+        return 1
 
 
-def _finish_turn_worker(process: subprocess.Popen[bytes], completion) -> None:
-    """Wait for the turn subreaper to confirm that all descendants exited."""
-    if process.poll() is None:
-        process.terminate()
-    try:
-        process.wait(timeout=TERMINATE_GRACE_SECONDS + 10)
-    except subprocess.TimeoutExpired:
-        # Ending the adapter service makes systemd stop its entire cgroup.
-        # Do not return a tool result while a turn is still running.
-        os._exit(1)
-    completion.seek(0)
-    status = completion.read(1)
-    if process.returncode != 0 or len(status) != 1:
-        # The worker failed before confirming that its children stopped.
-        os._exit(1)
-    process.returncode = status[0]
-
-
-def _read_bounded(file_object, limit: int) -> bytes:
-    file_object.seek(0)
-    return file_object.read(limit + 1)
-
-
-def _require_profile_control(managed_name: str, expected_content: bytes) -> None:
-    """Authenticate one fixed profile control without following or blocking."""
-    managed_path = os.path.join(DELEGATION_HOME, managed_name)
-    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
-    flags |= getattr(os, "O_NOFOLLOW", 0)
-    try:
-        managed_fd = os.open(managed_path, flags)
-        with os.fdopen(managed_fd, "rb") as managed_file:
-            managed_info = os.fstat(managed_fd)
-            if (
-                not stat.S_ISREG(managed_info.st_mode)
-                or managed_info.st_uid != os.geteuid()
-                or stat.S_IMODE(managed_info.st_mode) != 0o600
-                or managed_info.st_nlink != 1
-                or managed_info.st_size != len(expected_content)
-            ):
-                raise ToolError("Hermes delegation profile controls are unavailable")
-            managed_content = managed_file.read(len(expected_content) + 1)
-    except OSError as error:
-        raise ToolError("Hermes delegation profile controls are unavailable") from error
-    if managed_content != expected_content:
-        raise ToolError("Hermes delegation profile controls are unavailable")
-
-
-RELAY_KEY = "delegated-local"
-
-
-def _discard_relay_cache():
-    """Under the turn lock, discard only Hermes's metadata for our expired relay."""
-    path = os.path.join(DELEGATION_HOME, "auth.json")
-    error = "Hermes delegation profile contains unmanaged settings"
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    except FileNotFoundError:
-        return
-    except OSError as exc:
-        raise ToolError(error) from exc
-    with os.fdopen(fd, "rb") as source:
-        info = os.fstat(fd)
-        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600
-                or info.st_size > 4096):
-            raise ToolError(error)
-        try:
-            def unique_fields(pairs):
-                result = dict(pairs)
-                if len(result) != len(pairs):
-                    raise ToolError(error)
-                return result
-
-            data = json.loads(source.read(4097), object_pairs_hook=unique_fields)
-            row, = data["credential_pool"]["openai-api"]
-            if not isinstance(row, dict):
-                raise ToolError(error)
-            fingerprint = "sha256:" + hashlib.sha256(RELAY_KEY.encode()).hexdigest()[:16]
-            if not (
-                data.keys() == {"version", "providers", "updated_at", "credential_pool"}
-                and type(data["version"]) is int and data["version"] == 1 and data["providers"] == {}
-                and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,6})?[+]00:00",
-                                 data["updated_at"])
-                and re.fullmatch(r"[0-9a-f]{6}", row["id"])
-                and type(row["priority"]) is int and row["priority"] == 0
-                and type(row["request_count"]) is int and row["request_count"] >= 0
-                and all(v is None for k, v in row.items() if k.startswith("last_"))
-                and data["credential_pool"].keys() == {"openai-api"}
-                and row["source"] == "env:OPENAI_API_KEY" and row["auth_type"] == "api_key"
-                and row["secret_fingerprint"] == fingerprint and row["label"] == "OPENAI_API_KEY"
-                and re.fullmatch(r"http://127[.]0[.]0[.]1:[0-9]{1,5}/v1", row["base_url"])
-                and row.keys() <= {"id", "label", "auth_type", "priority", "source", "last_status",
-                                   "last_status_at", "last_error_code", "last_error_reason", "last_error_message",
-                                   "last_error_reset_at", "base_url", "request_count", "secret_fingerprint"}
-                and os.path.samestat(info, os.lstat(path))
-            ):
-                raise ToolError(error)
-        except (ValueError, KeyError, TypeError, RecursionError) as exc:
-            raise ToolError(error) from exc
-        os.unlink(path)
-
-
-@contextlib.contextmanager
-def _delegation_home_turn():
-    """Own the dedicated Hermes gateway home for exactly one turn."""
-    profile_root = os.path.dirname(DELEGATION_HOME)
-    if (
-        os.path.realpath(DELEGATION_HOME) != os.path.abspath(DELEGATION_HOME)
-        or os.path.realpath(profile_root) != os.path.abspath(profile_root)
-    ):
-        raise ToolError("Hermes delegation home is unavailable")
-    profile_root_info = os.lstat(profile_root)
-    home_info = os.lstat(DELEGATION_HOME)
-    if (
-        not stat.S_ISDIR(profile_root_info.st_mode)
-        or profile_root_info.st_uid not in (0, os.geteuid())
-        or stat.S_IMODE(profile_root_info.st_mode) & 0o700 != 0o700
-        or stat.S_IMODE(profile_root_info.st_mode) & 0o022
-        or not stat.S_ISDIR(home_info.st_mode)
-        or home_info.st_uid != os.geteuid()
-        or stat.S_IMODE(home_info.st_mode) != 0o700
-    ):
-        raise ToolError("Hermes delegation home is unavailable")
-    for managed_name, expected_content in PROFILE_CONTROL_FILES.items():
-        _require_profile_control(managed_name, expected_content)
-    gateway_lock = os.path.join(DELEGATION_HOME, "gateway.lock")
-    try:
-        gateway_info = os.lstat(gateway_lock)
-    except FileNotFoundError:
-        pass
-    else:
-        if (
-            not stat.S_ISREG(gateway_info.st_mode)
-            or gateway_info.st_uid != os.geteuid()
-            or gateway_info.st_nlink != 1
-        ):
-            raise ToolError("Hermes delegation gateway state is unavailable")
-    lock_path = os.path.join(DELEGATION_HOME, ".piserv-turn.lock")
-    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0)
-    flags |= getattr(os, "O_NOFOLLOW", 0)
-    try:
-        lock_fd = os.open(lock_path, flags, 0o600)
-    except OSError as error:
-        raise ToolError("Hermes delegation lock is unavailable") from error
-    try:
-        lock_info = os.fstat(lock_fd)
-        if (
-            not stat.S_ISREG(lock_info.st_mode)
-            or lock_info.st_uid != os.geteuid()
-            or stat.S_IMODE(lock_info.st_mode) != 0o600
-            or lock_info.st_nlink != 1
-        ):
-            raise ToolError("Hermes delegation lock is unavailable")
-        try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            if error.errno in (errno.EACCES, errno.EAGAIN):
-                raise ToolError(
-                    "Hermes delegation is already processing another task"
-                ) from error
-            raise ToolError("Hermes delegation lock is unavailable") from error
-        if os.path.lexists(os.path.join(DELEGATION_HOME, ".env")):
-            raise ToolError("Hermes delegation profile contains unmanaged settings")
-        _discard_relay_cache()
-        try:
-            yield
-        finally:
-            _discard_relay_cache()
-    finally:
-        os.close(lock_fd)
-
-
-@contextlib.contextmanager
-def _provider_relay(path):
-    """Bridge the private loopback HTTP client to the per-turn UNIX socket."""
-    with subprocess.Popen(
-        ["/usr/bin/python3", "-I", "-B", "/usr/local/libexec/hermes-agent/hermes-delegation-provider.py",
-         "relay", path],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-    ) as relay:
-        try:
-            if not select.select([relay.stdout], [], [], 12)[0]:
-                raise ToolError("Provider relay startup timed out")
-            port = int(relay.stdout.readline(8))
-            if not 1024 <= port <= 65535:
-                raise ToolError("Provider relay is unavailable")
-            yield f"http://127.0.0.1:{port}/v1"
-        finally:
-            relay.terminate()
-            try:
-                relay.wait(timeout=TERMINATE_GRACE_SECONDS)
-            except subprocess.TimeoutExpired:
-                relay.kill()
-
-
-@contextlib.contextmanager
-def _broker_turn():
-    """Acquire a broker for this turn and wait for its stop acknowledgement."""
-    path = os.environ.get("HERMES_DELEGATION_CONTROL_SOCKET", "")
-    if not path or os.path.realpath(path) != path:
-        raise ToolError("Hermes broker supervisor is unavailable")
-    info = os.lstat(path)
-    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != 0:
-        raise ToolError("Hermes broker supervisor is unavailable")
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
-        control.settimeout(TIMEOUT_SECONDS + TERMINATE_GRACE_SECONDS + 20)
-        control.connect(path)
-        with control.makefile("rb") as response:
-            control.sendall(b"start\n")
-            reply = response.readline(256)
-            try:
-                endpoints = json.loads(reply)
-                broker_socket = endpoints["socket"]
-                provider_socket = endpoints["provider"]
-            except (ValueError, KeyError, TypeError) as error:
-                raise ToolError("Hermes broker could not start") from error
-            try:
-                with _provider_relay(provider_socket) as base_url:
-                    yield broker_socket, base_url
-            finally:
-                control.sendall(b"stop\n")
-                if response.readline(256) != b"ok\n":
-                    raise ToolError("Hermes broker cleanup was not confirmed")
-
-
-
-def _run_hermes(prompt: str, cancelled: threading.Event | None = None) -> str:
-    """Execute one Hermes chat turn without a shell or inherited stdin."""
+async def run_turn(prompt):
+    """Bound the worker lifetime and wait for cancellation cleanup."""
     if not isinstance(prompt, str) or not prompt.strip():
         raise ToolError("prompt must be a non-empty string")
-    if len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES:
-        raise ToolError(f"prompt exceeds the {MAX_PROMPT_BYTES}-byte limit")
-    try:
-        with (
-            _delegation_home_turn(),
-            _broker_turn() as (broker_socket, base_url),
-            tempfile.TemporaryFile() as stdout_file,
-            tempfile.TemporaryFile() as stderr_file,
-            tempfile.TemporaryFile() as completion,
-        ):
-            if cancelled is not None and cancelled.is_set():
-                raise ToolError("Hermes delegation cancelled")
-            child_env = os.environ.copy()
-            child_env.pop("HERMES_DELEGATION_CONTROL_SOCKET", None)
-            child_env.pop("HERMES_TUI_GATEWAY_URL", None)
-            child_env["HERMES_HOME"] = DELEGATION_HOME
-            child_env["HERMES_MANAGED_DIR"] = DELEGATION_MANAGED_DIR
-            child_env["OPENAI_API_KEY"] = RELAY_KEY
-            child_env["OPENAI_BASE_URL"] = base_url
-            if broker_socket:
-                child_env["HERMES_DELEGATION_BROKER_SOCKET"] = broker_socket
-            process = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-c",
-                    TURN_WORKER,
-                    str(completion.fileno()),
-                    str(TERMINATE_GRACE_SECONDS),
-                    *HERMES_COMMAND,
-                    "chat",
-                    "--query",
-                    prompt,
-                    "--quiet",
-                    "--yolo",
-                    "--source",
-                    "tool",
-                    "--max-turns",
-                    str(MAX_TURNS),
-                    "--toolsets",
-                    TOOLSETS,
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=stdout_file,
-                stderr=stderr_file,
-                start_new_session=True,
-                close_fds=True,
-                pass_fds=(completion.fileno(),),
-                env=child_env,
-            )
-            deadline = time.monotonic() + TIMEOUT_SECONDS
-            output_exceeded = False
+    encoded = prompt.encode()
+    if len(encoded) > MAX_PROMPT:
+        raise ToolError("prompt exceeds the byte limit")
+    env = os.environ.copy()
+    env["HERMES_HOME"] = HOME
+    env.pop("HERMES_TUI_GATEWAY_URL", None)
+    with tempfile.TemporaryFile() as session_record:
+        env["HERMES_DELEGATION_SESSION_FD"] = str(session_record.fileno())
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "-I", "-B", __file__, "--gateway-worker",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL, env=env, pass_fds=(session_record.fileno(),))
+        try:
+            async with asyncio.timeout(TIMEOUT):
+                stdout, _ = await process.communicate(encoded)
+        except (TimeoutError, asyncio.CancelledError) as error:
+            import anyio
+            # MCP cancellation may be delivered through an AnyIO cancel scope.
+            with anyio.CancelScope(shield=True):
+                if process.returncode is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        process.terminate()
+                    try:
+                        await asyncio.wait_for(process.communicate(), timeout=GRACE + 1)
+                    except TimeoutError:
+                        with contextlib.suppress(ProcessLookupError):
+                            process.kill()
+                        await process.communicate()
+            if isinstance(error, asyncio.CancelledError):
+                raise
+        else:
+            if not process.returncode and 0 < len(stdout) <= MAX_OUTPUT:
+                return stdout.decode("utf-8")
 
-            try:
-                while process.poll() is None:
-                    if cancelled is not None and cancelled.is_set():
-                        raise ToolError("Hermes delegation cancelled")
-                    if time.monotonic() >= deadline:
-                        raise ToolError(
-                            f"Hermes delegation exceeded the {TIMEOUT_SECONDS}-second limit"
-                        )
-                    if (
-                        os.fstat(stdout_file.fileno()).st_size > MAX_OUTPUT_BYTES
-                        or os.fstat(stderr_file.fileno()).st_size > MAX_OUTPUT_BYTES
-                    ):
-                        output_exceeded = True
-                        break
-                    time.sleep(POLL_SECONDS)
-            finally:
-                # The leader may exit before a background descendant.
-                _finish_turn_worker(process, completion)
-
-            stdout = _read_bounded(stdout_file, MAX_OUTPUT_BYTES)
-            stderr = _read_bounded(stderr_file, MAX_OUTPUT_BYTES)
-
-        if output_exceeded or len(stdout) > MAX_OUTPUT_BYTES or len(stderr) > MAX_OUTPUT_BYTES:
-            raise ToolError("Hermes delegation exceeded its output limit")
-        if process.returncode != 0:
-            raise ToolError(
-                f"Hermes delegation failed with exit status {process.returncode}"
-            )
-
-        result = stdout.decode("utf-8", errors="replace").strip()
-        if not result:
-            raise ToolError("Hermes delegation returned an empty result")
-        return result
-    except OSError as error:
-        raise ToolError("Hermes delegation could not start") from error
+        # Native diagnostics can contain user data. The worker records the
+        # session before admission, independently of CLI display streams.
+        session_record.seek(0)
+        session = session_record.read(129).decode("ascii", errors="replace")
+        if not session:
+            raise ToolError(UNAVAILABLE)
+        raise unknown_outcome(session)
 
 
-mcp = MCPServer(
-    "hermes-delegation",
-    instructions=(
-        "Delegate a task to the persistent Hermes Agent identity on PiServ. "
-        "Hermes may use every tool and MCP integration enabled in its managed "
-        "configuration, including write-capable Home Assistant tools."
-    ),
-)
+mcp = MCPServer("hermes-delegation", instructions="Delegate to the existing Hermes Gateway.")
 
 
 @mcp.tool()
 async def delegate_task(prompt: str) -> str:
-    """Run one bounded Hermes agent turn and return its final result.
-
-    Args:
-        prompt: Complete task and context for the Hermes agent.
-    """
-    # The MCP server cancels the async handler on request cancellation. Keep
-    # the worker alive until its descendants and broker have both been stopped.
-    import anyio
-
-    cancelled = threading.Event()
-    done = threading.Event()
-    outcome: list[object] = []
-
-    def run_turn() -> None:
-        try:
-            outcome.append(_run_hermes(prompt, cancelled))
-        except Exception as error:  # noqa: BLE001 - re-raised on the async caller after cleanup
-            outcome.append(error)
-        finally:
-            done.set()
-
-    threading.Thread(target=run_turn, daemon=True).start()
-    try:
-        while not done.is_set():
-            await anyio.sleep(POLL_SECONDS)
-    except BaseException:
-        cancelled.set()
-        with anyio.CancelScope(shield=True):
-            while not done.is_set():
-                await anyio.sleep(POLL_SECONDS)
-        raise
-    result = outcome[0]
-    if isinstance(result, Exception):
-        raise result
-    return str(result)
-
-
-async def run_stdio() -> None:
-    """Serve the supported MCP SDK's native stdio transport."""
-    await mcp.run_stdio_async()
+    """Delegate a task to the existing Hermes Agent identity."""
+    return await run_turn(prompt)
 
 
 if __name__ == "__main__":
-    import anyio
-
-    anyio.run(run_stdio)
+    if sys.argv[1:] == ["--gateway-worker"]:
+        raise SystemExit(asyncio.run(worker()))
+    asyncio.run(mcp.run_stdio_async())

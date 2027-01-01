@@ -2,13 +2,24 @@
 # Copy to hermes-agent.yml, which is ignored because it may contain a personal
 # local Home Assistant address. The access token stays only on PiServ in
 # /var/lib/hermes-agent/home-assistant-mcp.env.
-piserv_hermes_agent_manage_home_assistant_mcp: false
+# Home Assistant is seeded by default; set false when it is not configured.
+piserv_hermes_agent_manage_home_assistant_mcp: true
 piserv_hermes_agent_home_assistant_mcp_url: ""
-# Provision dedicated UniFi credentials on PiServ before enabling this server.
-piserv_hermes_agent_manage_unifi_network_mcp: true
-piserv_unifi_network_mcp_host: ""
-piserv_unifi_network_mcp_allow_writes: true
-piserv_unifi_network_mcp_allow_deletes: true
+piserv_hermes_agent_home_assistant_mcp_token_env_file: /var/lib/hermes-agent/home-assistant-mcp.env
+
+# Automatically provision the REST CLI for compatible effective HA connectors.
+# Disable this to manage it independently with homeassistant-cli.yml.
+piserv_homeassistant_cli_manage: true
+# Standalone CLI settings, used by homeassistant-cli.yml only.
+piserv_homeassistant_cli_standalone_manage: false
+piserv_homeassistant_cli_server: ""
+piserv_homeassistant_cli_token_env_var: HASS_MCP_TOKEN
+# Defaults to the Home Assistant MCP token file when omitted.
+# piserv_homeassistant_cli_token_env_file: /var/lib/hermes-agent/home-assistant-mcp.env
+# Register external private files and runtime-readable artifacts in the ignored
+# local vars file. Empty lists leave external files out of the backup.
+piserv_hermes_agent_backup_external_files: []
+piserv_hermes_agent_backup_external_artifact_files: []
 # Set these values to expose the dashboard through the PiServ firewall policy.
 # The password itself is generated once on PiServ and stored root-only.
 piserv_hermes_agent_dashboard_host: 127.0.0.1
@@ -75,30 +86,13 @@ piserv_hermes_delegation_mcp_ssh_source_user: admin
 piserv_hermes_delegation_mcp_ssh_source_authorized_keys_path: >-
   /home/admin/.ssh/authorized_keys
 piserv_hermes_delegation_mcp_adapter_path: >-
-  /usr/local/libexec/hermes-agent/hermes-delegation-mcp.py
+  /usr/local/libexec/hermes-agent/hermes-delegation-mcp.gateway.py
 piserv_hermes_delegation_mcp_python_path: >-
   {{ hermes_agent_runtime_venv }}/bin/python
 piserv_hermes_delegation_mcp_timeout_seconds: 300
+piserv_hermes_delegation_mcp_runtime_max_seconds: 3600
 piserv_hermes_delegation_mcp_terminate_grace_seconds: 5
 piserv_hermes_delegation_mcp_max_prompt_bytes: 32768
 piserv_hermes_delegation_mcp_max_output_bytes: 1048576
-piserv_hermes_delegation_mcp_max_turns: 50
-piserv_hermes_delegation_mcp_managed_dir: >-
-  /usr/local/lib/hermes-agent/delegation
-piserv_hermes_delegation_mcp_config_path: >-
-  {{ piserv_hermes_delegation_mcp_managed_dir }}/config.yaml
-piserv_hermes_delegation_mcp_environment_path: >-
-  {{ piserv_hermes_delegation_mcp_managed_dir }}/.env
-piserv_hermes_delegation_mcp_home: >-
-  {{ hermes_agent_home }}/profiles/delegation
-piserv_hermes_delegation_mcp_native_toolsets:
-  - delegation
-  - file
-  - memory
-  - session_search
-  - skills
-  - terminal
-  - todo
-piserv_hermes_delegation_mcp_integration_toolsets: >-
-  {{ [piserv_hermes_agent_home_assistant_mcp_name]
-  if (piserv_hermes_agent_manage_home_assistant_mcp | bool) else [] }}
+piserv_hermes_delegation_mcp_memory_max_bytes: 1073741824
+piserv_hermes_delegation_mcp_limit_as_bytes: 1073741824

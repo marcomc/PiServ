@@ -1,0 +1,155 @@
+---
+- name: Exercise user plugin bootstrap in a disposable Linux fixture
+  hosts: all
+  gather_facts: false
+  become: true
+  vars:
+    hermes_agent_user: nobody
+    hermes_agent_group: nogroup
+    hermes_agent_bootstrap_plugin: example
+    hermes_agent_binary_path: "{{ hermes_agent_install_dir }}/hermes"
+    hermes_agent_home: "{{ hermes_agent_fixture_root.path }}/home"
+    hermes_agent_install_dir: "{{ hermes_agent_fixture_root.path }}/install"
+    hermes_agent_inference_provenance_plugin_name: inference-provenance
+    hermes_agent_reseed_bootstrap_plugins: false
+    hermes_agent_managed_dir: "{{ hermes_agent_fixture_root.path }}/managed"
+  tasks:
+    - name: Allocate a private fixture root
+      ansible.builtin.tempfile:
+        state: directory
+      register: hermes_agent_fixture_root
+
+    - name: Exercise bootstrap lifecycle
+      block:
+        - name: Create fixture directories
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+          loop:
+            - "{{ hermes_agent_fixture_root.path }}"
+            - "{{ hermes_agent_install_dir }}"
+
+        - name: Create runtime home
+          ansible.builtin.file:
+            path: "{{ hermes_agent_home }}"
+            state: directory
+            owner: "{{ hermes_agent_user }}"
+            group: "{{ hermes_agent_group }}"
+            mode: "0700"
+
+        - name: Provide fixture CLI module
+          ansible.builtin.copy:
+            src: fixtures/bootstrap-cli.py
+            dest: "{{ hermes_agent_binary_path }}"
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Create an existing user plugin
+          become: true
+          become_user: "{{ hermes_agent_user }}"
+          ansible.builtin.file:
+            path: "{{ hermes_agent_home }}/plugins/example"
+            state: directory
+            mode: "0700"
+
+        - name: Adopt the existing disabled plugin
+          ansible.builtin.include_tasks: ../tasks/bootstrap-user-plugin.yml
+
+        - name: Require installation as the runtime identity
+          ansible.builtin.stat:
+            path: "{{ hermes_agent_home }}/plugins/example"
+          register: hermes_agent_fixture_plugin
+
+        - name: Verify the installed plugin owner
+          ansible.builtin.assert:
+            that:
+              - hermes_agent_fixture_plugin.stat.pw_name == hermes_agent_user
+
+        - name: Converge with the disabled plugin
+          ansible.builtin.include_tasks: ../tasks/bootstrap-user-plugin.yml
+
+        - name: Remove the plugin as the user
+          become: true
+          become_user: "{{ hermes_agent_user }}"
+          ansible.builtin.file:
+            path: "{{ hermes_agent_home }}/plugins/example"
+            state: absent
+
+        - name: Converge after user removal
+          ansible.builtin.include_tasks: ../tasks/bootstrap-user-plugin.yml
+
+        - name: Inspect removed plugin
+          ansible.builtin.stat:
+            path: "{{ hermes_agent_home }}/plugins/example"
+          register: hermes_agent_fixture_removed
+
+        - name: Require removal to persist
+          ansible.builtin.assert:
+            that: not hermes_agent_fixture_removed.stat.exists
+
+        - name: Request explicit reseed
+          ansible.builtin.include_tasks: ../tasks/bootstrap-user-plugin.yml
+          vars:
+            hermes_agent_reseed_bootstrap_plugins: true
+
+        - name: Inspect the enabled plugin
+          ansible.builtin.stat:
+            path: "{{ hermes_agent_home }}/plugins/example/active"
+          register: hermes_agent_reseeded
+
+        - name: Verify the native installation belongs to the user
+          ansible.builtin.assert:
+            that:
+              - hermes_agent_reseeded.stat.exists
+              - hermes_agent_reseeded.stat.pw_name == hermes_agent_user
+
+        - name: Simulate an interrupted fresh installation
+          become: true
+          become_user: "{{ hermes_agent_user }}"
+          block:
+            - name: Remove the first installation and receipt
+              ansible.builtin.file:
+                path: "{{ hermes_agent_home }}/{{ item }}"
+                state: absent
+              loop:
+                - plugins/example
+                - .hermes-plugin-bootstrap-example.done
+
+            - name: Request partial native publication
+              ansible.builtin.file:
+                path: "{{ hermes_agent_home }}/interrupt"
+                state: touch
+                mode: "0600"
+
+        - name: Reject a partial installation on both initial run and retry
+          ansible.builtin.include_tasks: reject-incomplete-plugin.yml
+          loop: [first, retry]
+          loop_control:
+            loop_var: hermes_agent_bootstrap_attempt
+
+        - name: Complete native activation as the service user
+          become: true
+          become_user: "{{ hermes_agent_user }}"
+          ansible.builtin.file:
+            path: "{{ hermes_agent_home }}/plugins/example/active"
+            state: touch
+            mode: "0600"
+
+        - name: Resume a completed publication without reinstalling
+          ansible.builtin.include_tasks: ../tasks/bootstrap-user-plugin.yml
+      always:
+        - name: Remove the allocated fixture root
+          ansible.builtin.file:
+            path: "{{ hermes_agent_fixture_root.path }}"
+            state: absent
+  handlers:
+    - name: Restart Hermes Agent dashboard
+      ansible.builtin.debug:
+        msg: Fixture handler acknowledged.
+    - name: Reload active Gateway after Agent configuration changes
+      ansible.builtin.debug:
+        msg: Fixture handler acknowledged.

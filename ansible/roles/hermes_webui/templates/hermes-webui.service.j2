@@ -13,13 +13,9 @@ User={{ hermes_webui_runtime_user }}
 Group={{ hermes_webui_runtime_group }}
 RuntimeDirectory=hermes-webui
 RuntimeDirectoryMode=0700
-Environment=HERMES_INSTALL_STATE_DIR=/run/hermes-webui/install-state
-{% if hermes_webui_agent_env_file %}
-EnvironmentFile={{ hermes_webui_agent_env_file }}
-{% endif %}
 EnvironmentFile={{ hermes_webui_repo_root }}/.env
 WorkingDirectory={{ hermes_webui_hermes_agent_dir }}
-ExecStart={{ hermes_webui_launcher_python }} -B {{ hermes_webui_repo_root }}/source/server.py
+ExecStart={{ hermes_webui_launcher_python }} -B {{ hermes_webui_repo_root }}/python/managed-overlay.py {{ hermes_webui_repo_root }}/source
 Restart=on-failure
 RestartSec={{ hermes_webui_systemd_restart_sec }}
 TimeoutStartSec={{ hermes_webui_systemd_timeout_start }}
@@ -29,9 +25,6 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths={{ hermes_webui_hermes_home }}
-{% if hermes_webui_managed_config %}
-BindReadOnlyPaths={{ hermes_webui_managed_config }}:{{ hermes_webui_hermes_home }}/config.yaml
-{% endif %}
 {% if hermes_webui_workspace_policy %}
 BindReadOnlyPaths={{ hermes_webui_workspace_policy }}:{{ hermes_webui_hermes_home }}/workspace/AGENTS.md
 {% endif %}

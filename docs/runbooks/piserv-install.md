@@ -31,7 +31,9 @@ python -m pip install -r ansible/controller-requirements.txt
 
 Ensure the inventory can reach PiServ as `admin`. Export the current trusted
 and recovery network lists as JSON in `PISERV_TRUSTED_IPV4_CIDRS` and
-`PISERV_RECOVERY_IPV4_CIDRS` on the controller. See the
+`PISERV_RECOVERY_IPV4_CIDRS` on the controller. For web access from selected
+recovery networks, also export `PISERV_RECOVERY_WEB_IPV4_CIDRS` on every
+deployment. See the
 [firewall policy runbook](ufw-firewall-policy.md#change-rules) for the policy
 and validation requirements. The installation checks both lists before
 changing networking.

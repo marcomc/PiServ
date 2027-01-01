@@ -1,0 +1,527 @@
+---
+- name: Validate Desktop SSH identities and paths
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_desktop_ssh_user is match('^[a-z_][a-z0-9_-]*$')
+      - hermes_agent_user is match('^[a-z_][a-z0-9_-]*$')
+      - hermes_agent_group is match('^[a-z_][a-z0-9_-]*$')
+      - hermes_agent_desktop_ssh_user != hermes_agent_user
+      - hermes_agent_desktop_ssh_user != 'root'
+      - hermes_agent_user != 'root'
+      - hermes_agent_group != 'root'
+      - hermes_agent_desktop_ssh_home == '/var/lib/' ~ hermes_agent_desktop_ssh_user
+      - >-
+        hermes_agent_desktop_ssh_session ==
+        '/usr/local/libexec/' ~ hermes_agent_desktop_ssh_user ~ '-session'
+      - >-
+        hermes_agent_desktop_ssh_key_path ==
+        '/etc/ssh/' ~ hermes_agent_desktop_ssh_user ~ '.keys'
+      - >-
+        hermes_agent_desktop_ssh_sshd_path ==
+        '/etc/ssh/sshd_config.d/90-' ~ hermes_agent_desktop_ssh_user ~ '.conf'
+      - >-
+        hermes_agent_desktop_ssh_sudo_path ==
+        '/etc/sudoers.d/' ~ hermes_agent_desktop_ssh_user
+      - >-
+        hermes_agent_desktop_ssh_marker ==
+        '/etc/ssh/' ~ hermes_agent_desktop_ssh_user ~ '.managed'
+      - hermes_agent_home is match('^/[a-zA-Z0-9_/-]+$')
+      - hermes_agent_codex_home is match('^/[a-zA-Z0-9_/-]+$')
+      - hermes_agent_managed_dir is match('^/[a-zA-Z0-9_./-]+$')
+      - "'..' not in hermes_agent_home"
+      - "'..' not in hermes_agent_codex_home"
+      - "'..' not in hermes_agent_managed_dir"
+      - hermes_agent_desktop_ssh_bindings is sequence
+      - hermes_agent_desktop_ssh_supplementary_groups is sequence
+      - hermes_agent_desktop_ssh_environment_variable is match('^[A-Z][A-Z0-9_]*\\Z')
+      - >-
+        not hermes_agent_desktop_ssh_environment_file or
+        (hermes_agent_desktop_ssh_environment_file is
+         match('^' ~ (hermes_agent_home | regex_escape) ~ '/[a-zA-Z0-9_-][a-zA-Z0-9._-]*[.]env\\Z') and
+         hermes_agent_desktop_ssh_environment_file is not search('/[.]{1,2}(/|\\Z)'))
+
+- name: Inspect the optional Desktop SSH environment file
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_desktop_ssh_environment_file }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: hermes_agent_desktop_ssh_environment
+  when: hermes_agent_desktop_ssh_environment_file | length > 0
+
+- name: Require a private service-owned Desktop SSH environment file
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_desktop_ssh_environment.stat.isreg | default(false)
+      - not (hermes_agent_desktop_ssh_environment.stat.islnk | default(false))
+      - hermes_agent_desktop_ssh_environment.stat.pw_name == hermes_agent_user
+      - hermes_agent_desktop_ssh_environment.stat.gr_name == hermes_agent_group
+      - hermes_agent_desktop_ssh_environment.stat.mode == '0600'
+      - hermes_agent_desktop_ssh_environment.stat.nlink == 1
+  when: hermes_agent_desktop_ssh_environment_file | length > 0
+
+- name: Validate Desktop SSH sandbox bindings
+  ansible.builtin.assert:
+    that:
+      - item.source is match('^/[a-zA-Z0-9_./-]+$')
+      - item.destination is match('^/[a-zA-Z0-9_./-]+$')
+      - "'..' not in item.source"
+      - "'..' not in item.destination"
+      - item.destination.startswith(hermes_agent_home ~ '/')
+  loop: "{{ hermes_agent_desktop_ssh_bindings }}"
+
+- name: Validate Desktop SSH supplementary groups
+  ansible.builtin.assert:
+    that:
+      - item is match('^[a-z_][a-z0-9_-]*$')
+  loop: "{{ hermes_agent_desktop_ssh_supplementary_groups }}"
+
+- name: Validate inaccessible paths for the Desktop SSH sandbox
+  ansible.builtin.assert:
+    that:
+      - item is match('^/[a-zA-Z0-9_./-]+$')
+      - "'..' not in item"
+  loop: "{{ hermes_agent_service_inaccessible_paths }}"
+
+- name: Require an explicitly supplied Desktop public key
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_desktop_ssh_public_key is defined
+      - hermes_agent_desktop_ssh_public_key is string
+      - hermes_agent_desktop_ssh_public_key is match('^ssh-(ed25519|rsa) [A-Za-z0-9+/]+={0,2}( [^\\r\\n]*)?\\Z')
+    fail_msg: Supply the Desktop SSH public key in hermes_agent_desktop_ssh_public_key.
+
+- name: Inspect the existing Hermes identity
+  ansible.builtin.command: getent passwd {{ hermes_agent_user }}
+  register: hermes_agent_desktop_ssh_agent
+  changed_when: false
+  check_mode: false
+
+- name: Require the expected Hermes home and service account
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_desktop_ssh_agent.stdout.split(':')[5] == hermes_agent_home
+      - hermes_agent_desktop_ssh_agent.stdout.split(':')[6] == '/usr/sbin/nologin'
+      - hermes_agent_desktop_ssh_agent.stdout.split(':')[2] | int > 0
+
+- name: Resolve the SSH resource parent directories
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/realpath
+      - --canonicalize-existing
+      - "{{ item }}"
+  loop:
+    - /
+    - /usr
+    - /usr/local
+    - /var
+    - /etc
+    - /var/lib
+    - /usr/local/libexec
+    - /etc/ssh
+    - /etc/ssh/sshd_config.d
+    - /etc/sudoers.d
+  register: hermes_agent_desktop_ssh_parents
+  changed_when: false
+  check_mode: false
+
+- name: Require canonical SSH resource parents
+  ansible.builtin.assert:
+    that:
+      - item.stdout == item.item
+  loop: "{{ hermes_agent_desktop_ssh_parents.results }}"
+
+- name: Inspect SSH resource parent ownership
+  ansible.builtin.stat:
+    path: "{{ item.item }}"
+    follow: false
+    get_checksum: false
+  loop: "{{ hermes_agent_desktop_ssh_parents.results }}"
+  register: hermes_agent_desktop_ssh_parent_stats
+
+- name: Require root controlled SSH resource parents
+  ansible.builtin.assert:
+    that:
+      - item.stat.isdir | default(false)
+      - item.stat.uid == 0
+      - not item.stat.wgrp
+      - not item.stat.woth
+  loop: "{{ hermes_agent_desktop_ssh_parent_stats.results }}"
+
+- name: Inspect SSH configuration fragments
+  ansible.builtin.find:
+    paths: /etc/ssh/sshd_config.d
+    patterns: "*.conf"
+    file_type: any
+    recurse: false
+  register: hermes_agent_desktop_ssh_ssh_fragments
+
+- name: Reject linked SSH configuration fragments
+  ansible.builtin.assert:
+    that:
+      - item.isreg | default(false)
+      - item.uid == 0
+      - item.nlink == 1
+      - item.mode is match('^0[0-7][0145][0145]$')
+  loop: "{{ hermes_agent_desktop_ssh_ssh_fragments.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Read SSH configuration sources
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop: >-
+    {{ ['/etc/ssh/sshd_config'] +
+       (hermes_agent_desktop_ssh_ssh_fragments.files | map(attribute='path') | list) }}
+  register: hermes_agent_desktop_ssh_ssh_sources
+  no_log: true
+
+- name: Reject SSH includes and matches that could override the Desktop policy
+  vars:
+    directives: >-
+      {{ item.content | b64decode |
+         regex_findall('(?im)^[ \t]*(?:match|include)[ \t=]+[^\r\n]+') |
+         map('trim') | list }}
+    allowed: >-
+      {{ '(?i)^(?:Match[ \t]+all|Match[ \t]+User[ \t]+'
+        ~ '(?!' ~ (hermes_agent_desktop_ssh_user | regex_escape) ~ '(?:[ \t]|$))[a-z0-9_-]+'
+         ~ ('|Include[ \t]+/etc/ssh/sshd_config[.]d/[*][.]conf'
+            if item.item == '/etc/ssh/sshd_config' else '')
+         ~ ')(?:[ \t]*#.*)?[ \t]*$' }}
+  ansible.builtin.assert:
+    that:
+      - directives | reject('match', allowed) | list | length == 0
+    fail_msg: An SSH include or Match rule may override the Desktop policy.
+  loop: "{{ hermes_agent_desktop_ssh_ssh_sources.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.item != hermes_agent_desktop_ssh_sshd_path
+
+- name: Inspect the managed marker
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_desktop_ssh_marker }}"
+    follow: false
+  register: hermes_agent_desktop_ssh_managed
+
+- name: Require a root controlled ownership marker
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_desktop_ssh_managed.stat.isreg | default(false)
+      - hermes_agent_desktop_ssh_managed.stat.uid == 0
+      - hermes_agent_desktop_ssh_managed.stat.nlink == 1
+      - hermes_agent_desktop_ssh_managed.stat.mode == '0644'
+  when: hermes_agent_desktop_ssh_managed.stat.exists
+
+- name: Read the ownership marker
+  ansible.builtin.slurp:
+    src: "{{ hermes_agent_desktop_ssh_marker }}"
+  register: hermes_agent_desktop_ssh_marker_read
+  when: hermes_agent_desktop_ssh_managed.stat.exists
+
+- name: Require the expected ownership marker
+  ansible.builtin.assert:
+    that:
+      - (hermes_agent_desktop_ssh_marker_read.content | b64decode) == hermes_agent_desktop_ssh_marker_content
+  when: hermes_agent_desktop_ssh_managed.stat.exists
+
+- name: Inspect the pending SSH reload record
+  ansible.builtin.stat:
+    path: "/etc/ssh/{{ hermes_agent_desktop_ssh_user }}.reload-pending"
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: hermes_agent_desktop_ssh_pending
+
+- name: Require a root controlled pending SSH reload record
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_desktop_ssh_managed.stat.exists
+      - hermes_agent_desktop_ssh_pending.stat.isreg | default(false)
+      - hermes_agent_desktop_ssh_pending.stat.uid == 0
+      - hermes_agent_desktop_ssh_pending.stat.nlink == 1
+      - hermes_agent_desktop_ssh_pending.stat.mode == '0600'
+  when: hermes_agent_desktop_ssh_pending.stat.exists
+
+- name: Read the pending SSH reload record
+  ansible.builtin.slurp:
+    src: "/etc/ssh/{{ hermes_agent_desktop_ssh_user }}.reload-pending"
+  register: hermes_agent_desktop_ssh_pending_content
+  when: hermes_agent_desktop_ssh_pending.stat.exists
+
+- name: Require the expected pending SSH reload record
+  ansible.builtin.assert:
+    that:
+      - (hermes_agent_desktop_ssh_pending_content.content | b64decode) == hermes_agent_desktop_ssh_marker_content
+  when: hermes_agent_desktop_ssh_pending.stat.exists
+
+- name: Inspect reserved paths before taking ownership
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - "{{ hermes_agent_desktop_ssh_home }}"
+    - "{{ hermes_agent_desktop_ssh_session }}"
+    - "{{ hermes_agent_desktop_ssh_key_path }}"
+    - "{{ hermes_agent_desktop_ssh_sshd_path }}"
+    - "{{ hermes_agent_desktop_ssh_sudo_path }}"
+  register: hermes_agent_desktop_ssh_paths
+
+- name: Reject unrelated existing resources
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_desktop_ssh_managed.stat.exists or not item.stat.exists
+    fail_msg: A reserved Desktop SSH path exists without the managed marker.
+  loop: "{{ hermes_agent_desktop_ssh_paths.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Require existing managed paths to be root controlled
+  ansible.builtin.assert:
+    that:
+      - item.stat.uid == 0
+      - item.stat.mode is match('^0[0-7][0145][0145]$')
+      - >-
+        (item.item == hermes_agent_desktop_ssh_home and item.stat.isdir | default(false)) or
+        (item.item != hermes_agent_desktop_ssh_home and item.stat.isreg | default(false) and item.stat.nlink == 1)
+    fail_msg: Refusing linked or writable Desktop SSH resources.
+  loop: "{{ hermes_agent_desktop_ssh_paths.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stat.exists
+
+- name: Inspect the Desktop SSH account
+  ansible.builtin.command: "getent passwd {{ hermes_agent_desktop_ssh_user }}"
+  register: hermes_agent_desktop_ssh_account
+  changed_when: false
+  failed_when: hermes_agent_desktop_ssh_account.rc not in [0, 2]
+  check_mode: false
+
+- name: Reject an unrelated Desktop SSH account
+  ansible.builtin.assert:
+    that:
+      - >-
+        hermes_agent_desktop_ssh_account.rc == 2 or
+        (hermes_agent_desktop_ssh_managed.stat.exists and
+         hermes_agent_desktop_ssh_account.stdout.split(':')[2] | int > 0 and
+         hermes_agent_desktop_ssh_account.stdout.split(':')[5] == hermes_agent_desktop_ssh_home and
+         hermes_agent_desktop_ssh_account.stdout.split(':')[6] == '/bin/sh')
+
+- name: Snapshot the managed sudo policy, launcher and public key
+  ansible.builtin.slurp:
+    src: "{{ item.item }}"
+  loop: "{{ [hermes_agent_desktop_ssh_paths.results[4], hermes_agent_desktop_ssh_paths.results[1], hermes_agent_desktop_ssh_paths.results[2]] }}"
+  register: hermes_agent_desktop_ssh_previous_resources
+  when: item.stat.exists
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Reconcile the Desktop SSH resources
+  block:
+    - name: Record ownership before creating the managed resources
+      ansible.builtin.copy:
+        content: "{{ hermes_agent_desktop_ssh_marker_content }}"
+        dest: "{{ hermes_agent_desktop_ssh_marker }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Create the dedicated SSH principal
+      ansible.builtin.user:
+        name: "{{ hermes_agent_desktop_ssh_user }}"
+        home: "{{ hermes_agent_desktop_ssh_home }}"
+        create_home: false
+        shell: /bin/sh
+        password_lock: true
+        system: true
+
+    - name: Create the root controlled SSH home
+      ansible.builtin.file:
+        path: "{{ hermes_agent_desktop_ssh_home }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the session launcher
+      ansible.builtin.template:
+        src: hermes-desktop-ssh-session.sh.j2
+        dest: "{{ hermes_agent_desktop_ssh_session }}"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Authorize only the supplied public key
+      ansible.builtin.copy:
+        content: "{{ hermes_agent_desktop_ssh_public_key }}\n"
+        dest: "{{ hermes_agent_desktop_ssh_key_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+        validate: /usr/bin/ssh-keygen -l -f %s
+
+    - name: Permit the SSH principal to start the sandbox launcher
+      ansible.builtin.copy:
+        content: "{{ hermes_agent_desktop_ssh_user }} ALL=(root) NOPASSWD: {{ hermes_agent_desktop_ssh_session }}\n"
+        dest: "{{ hermes_agent_desktop_ssh_sudo_path }}"
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    - name: Read the previous managed SSH configuration
+      ansible.builtin.slurp:
+        src: "{{ hermes_agent_desktop_ssh_sshd_path }}"
+      register: hermes_agent_desktop_ssh_previous_sshd
+      when: hermes_agent_desktop_ssh_paths.results[3].stat.exists
+
+    - name: Install and validate the SSH configuration
+      block:
+        - name: Preview the Desktop SSH configuration
+          ansible.builtin.copy: &desktop_ssh_config
+            content: |
+              # Managed by Ansible
+              Match User {{ hermes_agent_desktop_ssh_user }}
+                  AuthorizedKeysFile {{ hermes_agent_desktop_ssh_key_path }}
+                  AuthenticationMethods publickey
+                  PasswordAuthentication no
+                  KbdInteractiveAuthentication no
+                  AllowTcpForwarding local
+                  PermitOpen 127.0.0.1:* localhost:*
+                  AllowStreamLocalForwarding no
+                  AllowAgentForwarding no
+                  X11Forwarding no
+                  PermitTunnel no
+                  PermitTTY no
+                  PermitUserRC no
+                  ForceCommand /usr/bin/sudo -n {{ hermes_agent_desktop_ssh_session }} "$SSH_ORIGINAL_COMMAND"
+              Match all
+            dest: "{{ hermes_agent_desktop_ssh_sshd_path }}"
+            owner: root
+            group: root
+            mode: "0644"
+            validate: /usr/sbin/sshd -t -f %s
+          check_mode: true
+          register: hermes_agent_desktop_ssh_preview
+          when: not ansible_check_mode
+
+        - name: Record the required SSH reload before changing configuration
+          ansible.builtin.copy:
+            content: "{{ hermes_agent_desktop_ssh_marker_content }}"
+            dest: "/etc/ssh/{{ hermes_agent_desktop_ssh_user }}.reload-pending"
+            owner: root
+            group: root
+            mode: "0600"
+          when:
+            - not ansible_check_mode
+            - hermes_agent_desktop_ssh_preview.changed
+            - not hermes_agent_desktop_ssh_pending.stat.exists
+
+        - name: Restrict SSH to Desktop commands and local forwarding
+          ansible.builtin.copy: *desktop_ssh_config
+
+        - name: Validate the complete SSH configuration before reload
+          ansible.builtin.command: /usr/sbin/sshd -t
+          changed_when: false
+          check_mode: false
+          when: not ansible_check_mode
+
+        - name: Validate the effective Desktop SSH policy
+          ansible.builtin.include_tasks: desktop-ssh-effective.yml
+          when: not ansible_check_mode
+
+        - name: Reload the validated SSH configuration
+          ansible.builtin.systemd_service:
+            name: ssh
+            state: reloaded
+          register: hermes_agent_desktop_ssh_reload
+          when:
+            - not ansible_check_mode
+            - hermes_agent_desktop_ssh_preview.changed or hermes_agent_desktop_ssh_pending.stat.exists
+
+        - name: Clear the completed SSH reload record
+          ansible.builtin.file:
+            path: "/etc/ssh/{{ hermes_agent_desktop_ssh_user }}.reload-pending"
+            state: absent
+          when:
+            - not ansible_check_mode
+            - hermes_agent_desktop_ssh_preview.changed or hermes_agent_desktop_ssh_pending.stat.exists
+
+      rescue:
+        - name: Restore the previous SSH configuration
+          ansible.builtin.copy:
+            content: "{{ hermes_agent_desktop_ssh_previous_sshd.content | b64decode }}"
+            dest: "{{ hermes_agent_desktop_ssh_sshd_path }}"
+            owner: root
+            group: root
+            mode: "0644"
+          when: hermes_agent_desktop_ssh_paths.results[3].stat.exists
+
+        - name: Remove the newly created SSH configuration
+          ansible.builtin.file:
+            path: "{{ hermes_agent_desktop_ssh_sshd_path }}"
+            state: absent
+          when: not hermes_agent_desktop_ssh_paths.results[3].stat.exists
+
+        - name: Validate the restored SSH configuration
+          ansible.builtin.command: /usr/sbin/sshd -t
+          changed_when: false
+
+        - name: Validate the restored effective SSH policy
+          ansible.builtin.include_tasks: desktop-ssh-effective.yml
+          when:
+            - not ansible_check_mode
+            - hermes_agent_desktop_ssh_reload is defined
+            - hermes_agent_desktop_ssh_reload is not skipped
+            - hermes_agent_desktop_ssh_paths.results[3].stat.exists
+
+        - name: Reload the validated restored SSH configuration
+          ansible.builtin.systemd_service:
+            name: ssh
+            state: reloaded
+          when:
+            - not ansible_check_mode
+            - hermes_agent_desktop_ssh_reload is defined
+            - hermes_agent_desktop_ssh_reload is not skipped
+            - hermes_agent_desktop_ssh_paths.results[3].stat.exists
+
+        - name: Clear the restored SSH reload record
+          ansible.builtin.file:
+            path: "/etc/ssh/{{ hermes_agent_desktop_ssh_user }}.reload-pending"
+            state: absent
+          when:
+            - not ansible_check_mode
+            - hermes_agent_desktop_ssh_reload is defined
+            - hermes_agent_desktop_ssh_reload is not skipped
+            - hermes_agent_desktop_ssh_paths.results[3].stat.exists
+
+        - name: Report the failed SSH configuration
+          ansible.builtin.fail:
+            msg: The SSH configuration failed validation or reload and was restored.
+
+  rescue:
+    - name: Restore previously managed SSH resources
+      ansible.builtin.copy:
+        content: "{{ item.content | b64decode }}"
+        dest: "{{ item.item.item }}"
+        owner: root
+        group: root
+        mode: "{{ item.item.stat.mode }}"
+      loop: "{{ hermes_agent_desktop_ssh_previous_resources.results }}"
+      loop_control:
+        label: "{{ item.item.item }}"
+      when: item.item.stat.exists
+
+    - name: Remove newly created SSH resources
+      ansible.builtin.file:
+        path: "{{ item.item.item }}"
+        state: absent
+      loop: "{{ hermes_agent_desktop_ssh_previous_resources.results }}"
+      loop_control:
+        label: "{{ item.item.item }}"
+      when: not item.item.stat.exists
+
+    - name: Report the failed Desktop SSH reconciliation
+      ansible.builtin.fail:
+        msg: The Desktop SSH reconciliation failed and prior managed resources were restored.

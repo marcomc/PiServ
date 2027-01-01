@@ -6,8 +6,12 @@ import importlib
 import logging
 import os
 import sys
+from pathlib import Path
 
-sys.path.insert(0, {{ hermes_agent_install_dir | to_json }})
+checkout = Path({{ hermes_agent_install_dir | to_json }})
+sys.path.insert(0, str(checkout))
+if (checkout / "hermes_bootstrap.py").is_file():
+    importlib.import_module("hermes_bootstrap")
 bridge_module = importlib.import_module("plugins.mcp-serve.bridge")
 
 

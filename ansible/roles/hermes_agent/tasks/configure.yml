@@ -199,72 +199,70 @@
 - name: Manage Hermes dashboard authentication material
   ansible.builtin.import_tasks: dashboard-auth.yml
 
-- name: Inspect the existing Hermes runtime configuration
-  ansible.builtin.stat:
-    path: "{{ hermes_agent_home }}/config.yaml"
-    follow: false
-    get_checksum: false
-  register: hermes_agent_runtime_config_stat
-  check_mode: false
+- name: Migrate the writable configuration before publishing managed policy
+  ansible.builtin.include_tasks: configure-managed-overlay.yml
   when: hermes_agent_runtime_user_available
 
-- name: Require a protected runtime configuration before preserving preferences
-  ansible.builtin.assert:
-    that:
-      - hermes_agent_runtime_config_stat.stat.isreg
-      - hermes_agent_runtime_config_stat.stat.nlink == 1
-      - hermes_agent_runtime_config_stat.stat.pw_name == hermes_agent_user
-      - hermes_agent_runtime_config_stat.stat.mode == '0600'
-  when:
-    - hermes_agent_runtime_user_available
-    - hermes_agent_runtime_config_stat.stat.exists
-
-- name: Read the existing Hermes runtime preferences
-  ansible.builtin.slurp:
-    src: "{{ hermes_agent_home }}/config.yaml"
-  register: hermes_agent_runtime_config_content
-  no_log: true
-  when:
-    - hermes_agent_runtime_user_available
-    - hermes_agent_runtime_config_stat.stat.exists
-
-- name: Preserve the runtime telemetry preference
+- name: Reset pending service dependency synchronization
   ansible.builtin.set_fact:
-    hermes_agent_preserved_telemetry: >-
-      {{ ((hermes_agent_runtime_config_content.content | b64decode | from_yaml) or {}).get('telemetry', {}) }}
-  no_log: true
+    hermes_agent_pm_bootstrap_pending: false
+
+- name: Initialize the service-owned dependency environment
+  ansible.builtin.include_tasks: bootstrap-user-runtime.yml
   when:
     - hermes_agent_runtime_user_available
-    - hermes_agent_runtime_config_stat.stat.exists
+    - hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
+    - not ansible_check_mode or not (hermes_agent_pm_path_transition_pending | default(false) | bool)
 
-- name: Require a valid runtime telemetry preference
+- name: Record pending runtime and dependency work for the preview
+  ansible.builtin.set_fact:
+    hermes_agent_runtime_preview_pending: >-
+      {{ ansible_check_mode and
+         (not (hermes_agent_runtime_user_available | bool) or
+          hermes_agent_install_required | bool or
+          (hermes_agent_python_extras | length > 0 and
+           hermes_agent_runtime_venv == (hermes_agent_install_dir ~ '/venv')) or
+          hermes_agent_pm_path_transition_pending | default(false) | bool or
+          hermes_agent_pm_bootstrap_pending | default(false) | bool) }}
+
+- name: Bootstrap selected user-owned Hermes plugins
+  ansible.builtin.include_tasks: bootstrap-user-plugin.yml
+  loop: "{{ hermes_agent_bootstrap_plugins }}"
+  loop_control:
+    loop_var: hermes_agent_bootstrap_plugin
+  when:
+    - hermes_agent_runtime_user_available
+    - not ansible_check_mode or hermes_agent_checkout.stat.exists
+
+- name: Preview Python extras on an uninstalled host
+  ansible.builtin.debug:
+    msg: Hermes Python extras require a package-managed core and service PM bootstrap before synchronization.
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - hermes_agent_python_extras | length > 0
+    - >-
+      not (hermes_agent_checkout.stat.exists | default(false)) or
+      hermes_agent_runtime_venv == (hermes_agent_install_dir ~ '/venv')
+
+- name: Require the service-owned PM for requested Python extras
   ansible.builtin.assert:
-    that: hermes_agent_preserved_telemetry | default({}) is mapping
-  no_log: true
+    that: hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
+    fail_msg: Python extras require the native service-owned Hermes PM environment.
+  when:
+    - hermes_agent_python_extras | length > 0
+    - hermes_agent_runtime_user_available
+    - not ansible_check_mode
 
-- name: Install root-controlled authoritative Hermes configuration
-  ansible.builtin.template:
-    src: config.yaml.j2
-    dest: "{{ hermes_agent_managed_config_path }}"
-    owner: root
-    group: "{{ hermes_agent_group }}"
-    mode: "0640"
-  no_log: true
-  when: hermes_agent_runtime_user_available
-  notify:
-    - Restart Hermes Agent dashboard
-    - Reload active Gateway after Agent configuration changes
-
-- name: Install Hermes runtime configuration mount point
-  ansible.builtin.template:
-    src: config.yaml.j2
-    dest: "{{ hermes_agent_home }}/config.yaml"
-    owner: "{{ hermes_agent_user }}"
-    group: "{{ hermes_agent_group }}"
-    mode: "0600"
-  no_log: true
-  when: hermes_agent_runtime_user_available
-  notify: Restart Hermes Agent dashboard
+- name: Reconcile selected Hermes Python extras
+  ansible.builtin.include_tasks: bootstrap-python-extras.yml
+  when:
+    - hermes_agent_runtime_user_available
+    - not ansible_check_mode or hermes_agent_checkout.stat.exists
+    - >-
+      not ansible_check_mode or
+      hermes_agent_runtime_venv != (hermes_agent_install_dir ~ '/venv')
+    - not ansible_check_mode or not (hermes_agent_pm_path_transition_pending | default(false) | bool)
 
 - name: Ensure the Agent can resume last-good configuration backups
   ansible.builtin.include_tasks: seed-runtime-backup.yml
@@ -316,34 +314,37 @@
     group: "{{ hermes_agent_group }}"
     mode: "0600"
   no_log: true
+  tags: [hermes-provider-key]
+  register: hermes_agent_provider_key_update
   when:
     - hermes_agent_openai_api_key | length > 0
     - not ansible_check_mode
     - hermes_agent_runtime_user_available
     - not ansible_check_mode or hermes_agent_checkout.stat.exists
-  notify: Restart Hermes Agent dashboard
+  notify:
+    - Restart Hermes Agent dashboard
+    - Reload active Gateway after Agent configuration changes
 
 - name: Verify the operator-provisioned OpenAI API key exists
-  ansible.builtin.command:
-    argv:
-      - "{{ hermes_agent_runtime_venv }}/bin/python"
-      - -B
-      - -c
-      - >-
-        from dotenv import dotenv_values;
-        import sys;
-        sys.exit(0 if (dotenv_values(sys.argv[1]).get('OPENAI_API_KEY') or '').strip() else 1)
-      - "{{ hermes_agent_home }}/.env"
+  ansible.builtin.script:
+    cmd: >-
+      {{ (role_path ~ '/files/check-provider-key.py') | quote }}
+      {{ (hermes_agent_home ~ '/.env') | quote }}
+    executable: "{{ hermes_agent_runtime_venv }}/bin/python"
   become: true
   become_user: "{{ hermes_agent_user }}"
   changed_when: false
   check_mode: false
   no_log: true
   when:
-    - hermes_agent_provider == 'openai-api'
-    - not ansible_check_mode or hermes_agent_openai_api_key | length == 0
     - hermes_agent_runtime_user_available
+    - hermes_agent_provider == 'openai-api'
+    - >-
+      not hermes_agent_overlay_paths.results[1].stat.exists or
+      hermes_agent_openai_api_key | length > 0
+    - not ansible_check_mode or hermes_agent_openai_api_key | length == 0
     - not ansible_check_mode or hermes_agent_checkout.stat.exists
+    - not ansible_check_mode or not (hermes_agent_runtime_preview_pending | default(false) | bool)
 
 - name: Configure Hermes dashboard terminal UI runtime
   ansible.builtin.include_tasks: configure-dashboard-tui.yml
@@ -476,6 +477,65 @@
     hermes_agent_managed_unit_state_parent: >-
       {{ hermes_agent_dashboard_service_state_targets.results[1] }}
 
+- name: Report deferred service validation while runtime installation is pending
+  ansible.builtin.debug:
+    msg: >-
+      The pending Hermes runtime and service package transition cannot be
+      validated until apply; service policy and runtime probes are deferred.
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - hermes_agent_runtime_preview_pending | bool
+
+- name: Inspect effective policy before configuring service access
+  ansible.builtin.include_tasks: validate-service-policy.yml
+  when: >-
+    not ansible_check_mode or
+    ((hermes_agent_overlay_paths.results[1].stat.exists | default(false)) and
+     not (hermes_agent_runtime_preview_pending | bool))
+
+- name: Inspect the optional Gateway for effective configuration changes
+  ansible.builtin.stat:
+    path: /etc/systemd/system/hermes-gateway.service
+    follow: false
+  register: hermes_agent_existing_gateway
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Read an existing administrator-owned Gateway unit
+  ansible.builtin.slurp:
+    src: /etc/systemd/system/hermes-gateway.service
+  register: hermes_agent_existing_gateway_content
+  no_log: true
+  when:
+    - not ansible_check_mode
+    - hermes_agent_existing_gateway.stat.exists
+    - hermes_agent_existing_gateway.stat.isreg
+    - hermes_agent_existing_gateway.stat.uid == 0
+    - hermes_agent_existing_gateway.stat.nlink == 1
+    - hermes_agent_existing_gateway.stat.mode == '0644'
+
+- name: Reconcile the managed Gateway with the effective user configuration
+  when:
+    - not ansible_check_mode
+    - >-
+      (hermes_agent_existing_gateway_content.content | default('') | b64decode).startswith(
+      '# Managed by marcomc.hermes_agent\n')
+  block:
+    - name: Authenticate the effective Gateway unit
+      ansible.builtin.include_tasks: inspect-gateway-unit.yml
+
+    - name: Publish the updated Gateway configuration binding
+      ansible.builtin.template:
+        src: hermes-gateway.service.j2
+        dest: /etc/systemd/system/hermes-gateway.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Reload systemd daemon
+        - Reload active Gateway after Agent configuration changes
+
 - name: Configure Hermes Agent dashboard service
   ansible.builtin.template:
     src: hermes-agent-dashboard.service.j2
@@ -556,158 +616,6 @@
     hermes_agent_policy_handler: Restart Hermes Agent dashboard
   when: hermes_agent_manage_dashboard and not ansible_check_mode
 
-- name: Reconcile previously managed Hermes Agent backup service
-  ansible.builtin.include_tasks: reconcile-managed-systemd-unit.yml
-  vars:
-    hermes_agent_managed_unit_label: Hermes Agent backup service
-    hermes_agent_managed_unit_name: "{{ hermes_agent_backup_service_name }}"
-    hermes_agent_managed_unit_name_pattern: >-
-      ^[A-Za-z0-9][A-Za-z0-9_.@-]*\.service$
-    hermes_agent_managed_unit_should_exist: "{{ hermes_agent_manage_backup }}"
-    hermes_agent_managed_unit_state_file: >-
-      {{ hermes_agent_backup_service_managed_state_file }}
-    hermes_agent_managed_unit_state_parent: >-
-      {{ hermes_agent_backup_service_state_targets.results[1] }}
-
-- name: Reconcile previously managed Hermes Agent backup timer
-  ansible.builtin.include_tasks: reconcile-managed-systemd-unit.yml
-  vars:
-    hermes_agent_managed_unit_label: Hermes Agent backup timer
-    hermes_agent_managed_unit_name: "{{ hermes_agent_backup_timer_name }}"
-    hermes_agent_managed_unit_name_pattern: >-
-      ^[A-Za-z0-9][A-Za-z0-9_.@-]*\.timer$
-    hermes_agent_managed_unit_should_exist: "{{ hermes_agent_manage_backup }}"
-    hermes_agent_managed_unit_state_file: >-
-      {{ hermes_agent_backup_timer_managed_state_file }}
-    hermes_agent_managed_unit_state_parent: >-
-      {{ hermes_agent_backup_timer_state_targets.results[1] }}
-
-- name: Configure Hermes Agent backups
-  when:
-    - hermes_agent_manage_backup
-    - hermes_agent_runtime_user_available
-  block:
-    - name: Create private Hermes Agent backup directory
-      ansible.builtin.file:
-        path: "{{ hermes_agent_backup_dir }}"
-        state: directory
-        owner: "{{ hermes_agent_user }}"
-        group: "{{ hermes_agent_group }}"
-        mode: "0700"
-
-    - name: Install Hermes Agent backup helper
-      ansible.builtin.copy:
-        src: backup-state.py
-        dest: "{{ hermes_agent_install_dir }}/.hermes-agent-backup.py"
-        owner: root
-        group: root
-        mode: "0644"
-
-    - name: Install isolated Hermes Agent backup staging service
-      ansible.builtin.template:
-        src: hermes-agent-backup-stage.service.j2
-        dest: "/etc/systemd/system/{{ hermes_agent_backup_stage_service_name }}"
-        owner: root
-        group: root
-        mode: "0644"
-
-    - name: Install Hermes Agent backup service
-      ansible.builtin.template:
-        src: hermes-agent-backup.service.j2
-        dest: "/etc/systemd/system/{{ hermes_agent_backup_service_name }}"
-        owner: root
-        group: root
-        mode: "0644"
-
-    - name: Inspect configured Hermes Agent backup service
-      ansible.builtin.stat:
-        path: "/etc/systemd/system/{{ hermes_agent_backup_service_name }}"
-        checksum_algorithm: sha256
-      register: hermes_agent_configured_backup_service
-      changed_when: false
-      check_mode: false
-
-    - name: Record managed Hermes Agent backup service state
-      ansible.builtin.copy:
-        content: >-
-          {{ {
-            'name': hermes_agent_backup_service_name,
-            'sha256': hermes_agent_configured_backup_service.stat.checksum
-          } | to_nice_yaml(indent=2) }}
-        dest: "{{ hermes_agent_backup_service_managed_state_file }}"
-        owner: root
-        group: root
-        mode: "0600"
-      when: not ansible_check_mode
-
-    - name: Install Hermes Agent backup timer
-      ansible.builtin.template:
-        src: hermes-agent-backup.timer.j2
-        dest: "/etc/systemd/system/{{ hermes_agent_backup_timer_name }}"
-        owner: root
-        group: root
-        mode: "0644"
-
-    - name: Inspect configured Hermes Agent backup timer
-      ansible.builtin.stat:
-        path: "/etc/systemd/system/{{ hermes_agent_backup_timer_name }}"
-        checksum_algorithm: sha256
-      register: hermes_agent_configured_backup_timer
-      changed_when: false
-      check_mode: false
-
-    - name: Record managed Hermes Agent backup timer state
-      ansible.builtin.copy:
-        content: >-
-          {{ {
-            'name': hermes_agent_backup_timer_name,
-            'sha256': hermes_agent_configured_backup_timer.stat.checksum
-          } | to_nice_yaml(indent=2) }}
-        dest: "{{ hermes_agent_backup_timer_managed_state_file }}"
-        owner: root
-        group: root
-        mode: "0600"
-      when: not ansible_check_mode
-
-    - name: Enable Hermes Agent backup timer
-      ansible.builtin.systemd_service:
-        name: "{{ hermes_agent_backup_timer_name }}"
-        enabled: true
-        state: started
-        daemon_reload: true
-      when: not ansible_check_mode
-
-- name: Inspect disabled Hermes Agent backup units
-  ansible.builtin.stat:
-    path: "/etc/systemd/system/{{ item }}"
-  loop:
-    - "{{ hermes_agent_backup_service_name }}"
-    - "{{ hermes_agent_backup_stage_service_name }}"
-    - "{{ hermes_agent_backup_timer_name }}"
-  register: hermes_agent_backup_units
-  changed_when: false
-  when: not hermes_agent_manage_backup
-
-- name: Disable Hermes Agent backup units
-  ansible.builtin.systemd_service:
-    name: "{{ item.item }}"
-    enabled: false
-    state: stopped
-  loop: "{{ hermes_agent_backup_units.results }}"
-  loop_control:
-    label: "{{ item.item }}"
-  when:
-    - not hermes_agent_manage_backup
-    - item.stat.exists
-    - not ansible_check_mode
-
-- name: Remove disabled Hermes Agent backup units
-  ansible.builtin.file:
-    path: "/etc/systemd/system/{{ item }}"
-    state: absent
-  loop:
-    - "{{ hermes_agent_backup_service_name }}"
-    - "{{ hermes_agent_backup_stage_service_name }}"
-    - "{{ hermes_agent_backup_timer_name }}"
-  when: not hermes_agent_manage_backup
-  notify: Reload systemd daemon
+- name: Reconcile Hermes Agent backups
+  ansible.builtin.import_tasks: backup.yml
+  when: not hermes_agent_defer_backup | bool

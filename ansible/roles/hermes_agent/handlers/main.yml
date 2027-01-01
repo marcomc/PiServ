@@ -34,6 +34,7 @@
   ansible.builtin.systemd_service:
     name: hermes-gateway.service
     state: restarted
+    daemon_reload: true
 
 - name: Restart Hermes Gateway
   when: not ansible_check_mode

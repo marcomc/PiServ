@@ -1,0 +1,42 @@
+---
+- name: Inspect the pending native dependency restore
+  become: true
+  become_user: "{{ hermes_agent_user }}"
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_home }}/.hermes-pm-recovery.json"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  register: hermes_agent_pm_restore
+
+- name: Require an unchanged native package snapshot at the original installation paths
+  when: hermes_agent_pm_restore.stat.exists
+  become: true
+  become_user: "{{ hermes_agent_user }}"
+  block:
+    - name: Require the private extraction record
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_pm_restore.stat.isreg and hermes_agent_pm_restore.stat.nlink == 1
+          - hermes_agent_pm_restore.stat.pw_name == hermes_agent_user
+          - hermes_agent_pm_restore.stat.mode == '0600' and hermes_agent_pm_restore.stat.size <= 16384
+
+    - name: Authenticate the checkout at the recovery boundary
+      ansible.builtin.include_tasks: validate-checkout.yml
+
+    - name: Require the installed revision before replay
+      ansible.builtin.assert:
+        that: hermes_agent_installed_revision.stdout == hermes_agent_effective_repo_version
+        fail_msg: Install the exact archived Hermes revision before promoting its restored home.
+
+    - name: Check frozen package inputs without starting Hermes
+      become: true
+      become_user: root
+      ansible.builtin.script:
+        cmd: >-
+          ../files/backup-state.py check-recovery {{ hermes_agent_home | quote }}
+          {{ hermes_agent_install_dir | quote }} {{ hermes_agent_effective_repo_version | quote }}
+          --owner {{ hermes_agent_pm_restore.stat.uid }}
+        executable: /usr/bin/python3 -I -B
+      check_mode: false
+      changed_when: false

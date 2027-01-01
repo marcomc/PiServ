@@ -3,9 +3,11 @@
   hosts: piserv
   gather_facts: true
   become: true
+  vars_files:
+    - ../vars/hermes-webui.yml
   vars:
     piserv_hermes_desktop_tls_dir: /etc/caddy/hermes-desktop
-    piserv_hermes_desktop_caddy_config: |
+    piserv_hermes_desktop_only_caddy_config: |
       {
         auto_https disable_redirects
       }
@@ -14,7 +16,30 @@
         tls {{ piserv_hermes_desktop_tls_dir }}/cert.pem {{ piserv_hermes_desktop_tls_dir }}/key.pem
         reverse_proxy 127.0.0.1:9120
       }
+    piserv_hermes_desktop_webui_caddy_config: |
+      {{ piserv_hermes_desktop_only_caddy_config | trim }}
+      {% if piserv_hermes_webui_lan_hostname | default('') | length > 0 %}
+      https://{{ piserv_hermes_webui_lan_hostname }} {
+        bind {{ piserv_hermes_desktop_bind }}
+        tls /etc/caddy/hermes-webui/cert.pem /etc/caddy/hermes-webui/key.pem
+        reverse_proxy 127.0.0.1:8787
+      }
+      {% endif %}
+    piserv_hermes_desktop_caddy_config: >-
+      {{ piserv_hermes_desktop_webui_caddy_config
+         if (piserv_hermes_webui_lan_hostname | default('') | length > 0 and
+             piserv_hermes_webui_lan_enabled | default(true) | bool)
+         else piserv_hermes_desktop_only_caddy_config }}
   tasks:
+    - name: Explain the optional LAN publication
+      ansible.builtin.debug:
+        msg: LAN HTTPS is unmanaged until a Desktop hostname is configured.
+      when: not (piserv_hermes_desktop_hostname | default('') | length)
+
+    - name: Leave LAN HTTPS unchanged when no hostname is configured
+      ansible.builtin.meta: end_host
+      when: not (piserv_hermes_desktop_hostname | default('') | length)
+
     - name: Check the Desktop HTTPS prerequisites
       ansible.builtin.import_tasks: ../tasks/hermes-desktop-preflight.yml
 

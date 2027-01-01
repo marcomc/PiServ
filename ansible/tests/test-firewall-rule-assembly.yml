@@ -26,6 +26,22 @@
              'comment': 'PiServ trusted IPv4 ingress'}
           - piserv_firewall_rules | selectattr('route', 'defined') | list | length == 0
 
+    - name: Select the recovery network for web access
+      ansible.builtin.import_tasks: ../tasks/firewall/build-host-rules.yml
+      vars:
+        piserv_firewall_recovery_web_cidrs: [203.0.113.0/24]
+
+    - name: Verify both TCP web rules are limited to the selected source
+      ansible.builtin.assert:
+        that:
+          - piserv_firewall_rules | length == 7
+          - >-
+            piserv_firewall_host_rules[-2:] == [
+              {'rule': 'allow', 'from_ip': '203.0.113.0/24', 'to_port': '80',
+               'protocol': 'tcp', 'comment': 'PiServ recovery web ingress'},
+              {'rule': 'allow', 'from_ip': '203.0.113.0/24', 'to_port': '443',
+               'protocol': 'tcp', 'comment': 'PiServ recovery web ingress'}]
+
     - name: Set an empty manual host policy
       ansible.builtin.set_fact:
         piserv_firewall_trusted_ipv4_cidrs: []

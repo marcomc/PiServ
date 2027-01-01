@@ -1,0 +1,108 @@
+---
+- name: Inspect service package store paths before mutation
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  loop:
+    - {path: "{{ hermes_agent_home }}/tools", directory: true}
+    - {path: "{{ hermes_agent_home }}/installs", directory: true}
+    - {path: "{{ hermes_agent_user_pm_state }}", directory: true}
+    - {path: "{{ hermes_agent_user_pm_state }}/environments", directory: true}
+    - {path: "{{ hermes_agent_user_pm_state }}/pm-runtime", directory: true}
+    - {path: "{{ hermes_agent_user_pm_state }}/pm-runtime/generations", directory: true}
+    - {path: "{{ hermes_agent_user_pm_state }}/inputs", directory: true}
+    - {path: "{{ hermes_agent_user_pm_state }}/locks", directory: true}
+    - {path: "{{ hermes_agent_user_pm_state }}/leases", directory: true}
+    - {path: "{{ hermes_agent_user_pm_state }}/leases/pm-runtime", directory: true}
+    - {path: "{{ hermes_agent_user_pm_state }}/bootstrap", directory: true}
+    - {path: "{{ hermes_agent_home }}/tools/facts.json", directory: false}
+    - {path: "{{ hermes_agent_home }}/tools/.facts.json.lock", directory: false}
+    - {path: "{{ hermes_agent_home }}/tools/.install.lock", directory: false}
+    - {path: "{{ hermes_agent_user_pm_state }}/facts.json", directory: false}
+    - {path: "{{ hermes_agent_user_pm_state }}/.facts.json.lock", directory: false}
+    - {path: "{{ hermes_agent_user_pm_state }}/.bootstrap-revision", directory: false}
+    - {path: "{{ hermes_agent_user_pm_state }}/.install.lock", directory: false}
+    - {path: "{{ hermes_agent_user_pm_state }}/.recovery.lock", directory: false}
+    - {path: "{{ hermes_agent_user_pm_state }}/inputs/.project-root", directory: false}
+    - {path: "{{ hermes_agent_user_pm_state }}/locks/install.lock", directory: false}
+    - {path: "{{ hermes_agent_user_pm_state }}/locks/prepare.lock", directory: false}
+    - {path: "{{ hermes_agent_user_pm_state }}/pm-runtime/.prepare.lock", directory: false}
+    - {path: "{{ hermes_agent_user_pm_state }}/pm-runtime/selected.json", directory: false}
+    - {path: "{{ hermes_agent_user_pm_state }}/publication.json", directory: false}
+  register: hermes_agent_preflight_pm_paths
+  changed_when: false
+  check_mode: false
+
+- name: Detect a service package store with missing selection facts
+  vars:
+    existing_paths: >-
+      {{ hermes_agent_preflight_pm_paths.results | selectattr('stat.exists') |
+         map(attribute='item.path') | list }}
+  ansible.builtin.set_fact:
+    hermes_agent_pm_incomplete_state: >-
+      {{ (hermes_agent_user_pm_state ~ '/facts.json') not in existing_paths and
+         ((hermes_agent_user_pm_state ~ '/environments') in existing_paths or
+          (hermes_agent_user_pm_state ~ '/inputs') in existing_paths or
+          (hermes_agent_user_pm_state ~ '/pm-runtime/generations') in existing_paths or
+          (hermes_agent_user_pm_state ~ '/pm-runtime/selected.json') in existing_paths or
+          (hermes_agent_user_pm_state ~ '/publication.json') in existing_paths) }}
+
+- name: Report incompatible service package paths in check mode
+  ansible.builtin.debug:
+    msg: >-
+      {{ item.item.path }} requires a separately verified service-owned PM transition
+      before apply. The planned bootstrap and extras cannot yet be verified.
+  changed_when: true
+  loop: "{{ hermes_agent_preflight_pm_paths.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+  register: hermes_agent_preflight_pm_report
+  when:
+    - ansible_check_mode
+    - item.stat.exists
+    - >-
+      item.stat.pw_name | default('') != hermes_agent_user or
+      not (item.stat.isdir | default(false) if item.item.directory else
+           (item.stat.isreg | default(false) and item.stat.nlink | default(0) == 1))
+
+- name: Report incomplete service package selection in check mode
+  ansible.builtin.debug:
+    msg: Existing service package state has no selection facts. Restore or explicitly recover it before apply.
+  changed_when: true
+  register: hermes_agent_preflight_pm_incomplete_report
+  when:
+    - ansible_check_mode
+    - hermes_agent_pm_incomplete_state | bool
+
+- name: Record a pending package store transition in check mode
+  ansible.builtin.set_fact:
+    hermes_agent_pm_path_transition_pending: >-
+      {{ hermes_agent_preflight_pm_report is changed or
+         hermes_agent_preflight_pm_incomplete_report is changed }}
+  when: ansible_check_mode
+
+- name: Require compatible service package paths before runtime mutation
+  ansible.builtin.assert:
+    that:
+      - >-
+        not item.stat.exists or
+        (item.stat.pw_name | default('') == hermes_agent_user and
+         (item.stat.isdir | default(false) if item.item.directory else
+          (item.stat.isreg | default(false) and item.stat.nlink | default(0) == 1)))
+    fail_msg: >-
+      {{ item.item.path }} requires a separately verified service-owned PM transition
+      before runtime mutation. Preserve the existing package state.
+  loop: "{{ hermes_agent_preflight_pm_paths.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+  when: not ansible_check_mode
+
+- name: Require existing service package selection facts before runtime mutation
+  ansible.builtin.assert:
+    that: not (hermes_agent_pm_incomplete_state | bool)
+    fail_msg: >-
+      Existing service package state has no selection facts. Restore or explicitly
+      recover it before runtime mutation so recorded extras are not lost.
+  when: not ansible_check_mode

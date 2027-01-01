@@ -84,6 +84,7 @@ inventory, documentation, and retained Git history.
 | `docs/tracks/` | Implementation checklists for active workstreams |
 | `ansible/` | Inventory and playbooks |
 | `scripts/` | Operator scripts and remote helpers |
+| [`tools/`](tools/README.md) | macOS client and routing installation, status, tests, and removal |
 | `vendor/` | Downloaded upstream references and third-party setup material |
 
 ## Vendor Resources
@@ -153,7 +154,7 @@ Active implementation tracks:
 | [Hermes WebUI and Gateway](docs/runbooks/hermes-webui.md) | Use Desktop over LAN or Tailscale HTTPS, share chats with Hermex and manage scheduled jobs |
 | [External SSD storage](docs/runbooks/external-storage.md) | Operate the PiServ-owned ext4 volume for shared data and backups |
 | [Wi-Fi connectivity watchdog](docs/runbooks/wifi-connectivity-watchdog.md) | Recover Wi-Fi after access-point or mesh outages |
-| [Hermes Agent](docs/tracks/hermes-agent-framework-research.md) | Run the persistent agent with an [SSH-only messaging bridge](docs/runbooks/hermes-mcp-ssh.md) and separate [agent delegation MCP](docs/runbooks/hermes-delegation-mcp-ssh.md) |
+| [Hermes Agent](docs/tracks/hermes-agent-framework-research.md) | Run the persistent agent, use the [SSH messaging bridge](docs/runbooks/hermes-mcp-ssh.md) or [delegate tasks to the active Gateway over SSH](docs/runbooks/hermes-delegation-mcp-ssh.md) |
 
 ## Automation
 
@@ -180,8 +181,13 @@ preflights external storage without mutation, then imports the steady-state
 configuration playbooks in dependency order: Tailscale, firewall, base host
 policy, Wi-Fi connectivity watchdog, external storage, Freenove, pCloud, Home
 Assistant MQTT Agent, Freebox CLI, Hermes Agent, its Gateway, Hermes WebUI,
-Jackett and RaiPlaySound. A converged second run should report `changed=0`
-unless live state has drifted.
+Hermes Tailscale Services, LAN HTTPS, Jackett and RaiPlaySound. A converged
+second run should report `changed=0` unless live state has drifted.
+
+Hermes LAN HTTPS runs when a Desktop hostname is configured. Tailnet
+Service publication is opt-in during the full install. The
+[Hermes access runbook](docs/runbooks/hermes-webui.md) describes the DNS,
+authentication and Tailscale prerequisites.
 
 The NVMe migration playbook is intentionally excluded because it is destructive
 and one-time. The pCloud health-check playbook is also separate because it is

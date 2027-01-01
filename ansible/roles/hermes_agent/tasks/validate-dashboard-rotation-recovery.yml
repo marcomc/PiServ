@@ -86,9 +86,6 @@
       - >-
         current[3] == journal.contents[3] or
         (proposal | length > 0 and (current[3] | b64decode | from_yaml) == new_policy)
-      - >-
-        current[4] == journal.contents[3] or
-        (proposal | length > 0 and (current[4] | b64decode | from_yaml) == new_policy)
     fail_msg: >-
       Dashboard files changed outside this rotation. Preserve the journal and
       reconcile the intervening changes before retrying.

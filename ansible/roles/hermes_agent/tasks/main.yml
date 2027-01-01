@@ -12,6 +12,15 @@
 - name: Validate Hermes Agent target and policy
   ansible.builtin.import_tasks: validate-target.yml
 
+- name: Validate the requested catalog plugins before changing the host
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_bootstrap_plugins is sequence and hermes_agent_bootstrap_plugins is not string
+      - hermes_agent_bootstrap_plugins | unique | length == hermes_agent_bootstrap_plugins | length
+      - hermes_agent_bootstrap_plugins | reject('match', '^[a-z][a-z0-9_-]*\\Z') | list | length == 0
+      - hermes_agent_inference_provenance_plugin_name not in hermes_agent_bootstrap_plugins
+      - "'mcp-serve' not in hermes_agent_bootstrap_plugins"
+
 - name: Validate Hermes Agent installer destination
   ansible.builtin.import_tasks: validate-installer-target.yml
 
@@ -21,7 +30,7 @@
 - name: Validate managed inference provenance destination
   ansible.builtin.import_tasks: validate-inference-provenance-target.yml
 
-- name: Validate Hermes Agent backup storage
+- name: Validate Hermes Agent backup storage and explicit sources
   ansible.builtin.import_tasks: validate-backup-storage.yml
 
 - name: Validate Hermes Agent systemd unit targets
@@ -52,23 +61,49 @@
   vars:
     hermes_agent_runtime_user_phase: preflight
 
+- name: Validate external artifacts before runtime identity changes
+  ansible.builtin.import_tasks: validate-backup-artifacts-preflight.yml
+
 - name: Configure Hermes Agent runtime identity
   ansible.builtin.include_tasks: runtime-user.yml
   vars:
     hermes_agent_runtime_user_phase: mutate
 
-- name: Validate Hermes Agent runtime access to backup storage
-  ansible.builtin.include_tasks: validate-backup-access.yml
+- name: Report pending backup access checks for identity changes
+  ansible.builtin.debug:
+    msg: Actual backup access will be verified after runtime account reconciliation.
+  when: hermes_agent_backup_identity_pending | default(false) | bool
+
+- name: Validate backup access and external artifacts
+  when:
+    - not hermes_agent_defer_backup | bool
+    - not ansible_check_mode or not (hermes_agent_backup_identity_pending | default(false) | bool)
+  block:
+    - name: Validate Hermes Agent runtime access to backup storage
+      ansible.builtin.include_tasks: validate-backup-access.yml
+
+    - name: Authenticate external artifacts as the backup identity
+      ansible.builtin.import_tasks: validate-backup-artifacts.yml
 
 - name: Install Hermes Agent system packages
   ansible.builtin.apt:
-    name: "{{ hermes_agent_packages }}"
+    name: "{{ (hermes_agent_packages + ['python3-yaml']) | unique | list }}"
     state: present
     update_cache: true
     cache_valid_time: 3600
 
-- name: Validate the operator-provisioned Home Assistant MCP token
+- name: Inspect managed policy before initial Home Assistant provisioning
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_managed_config_path }}"
+    follow: false
+  register: hermes_agent_existing_overlay
+  check_mode: false
+
+- name: Validate the Home Assistant MCP token when seeding
   ansible.builtin.import_tasks: validate-home-assistant-mcp-token.yml
+  when: >-
+    hermes_agent_reseed_home_assistant_mcp | bool or
+    not hermes_agent_existing_overlay.stat.exists
 
 - name: Install resolved Hermes Agent runtime
   ansible.builtin.import_tasks: install-hermes.yml

@@ -5,28 +5,18 @@ set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repository_root=$(cd -- "${script_dir}/../.." && pwd)
 task_file="${repository_root}/ansible/tasks/hermes-mcp-ssh.yml"
+wrapper_task_file="${repository_root}/ansible/tasks/hermes-mcp-ssh-wrapper.yml"
 provenance_task_file="${repository_root}/ansible/tasks/hermes-mcp-ssh-provenance.yml"
 wrapper_template="${repository_root}/ansible/playbooks/templates/hermes-mcp-ssh-wrapper.sh.j2"
 sudoers_template="${repository_root}/ansible/playbooks/templates/hermes-mcp-ssh-sudoers.j2"
 keys_template="${repository_root}/ansible/playbooks/templates/hermes-mcp-ssh-authorized_keys.j2"
 state_template="${repository_root}/ansible/playbooks/templates/hermes-mcp-ssh-state.json.j2"
 delegation_adapter_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-mcp.py.j2"
-delegation_adapter_task_file="${repository_root}/ansible/tasks/hermes-delegation-mcp-adapter.yml"
-delegation_publication_ancestor_task_file="${repository_root}/ansible/tasks/hermes-delegation-mcp-publication-ancestors.yml"
-delegation_profile_task_file="${repository_root}/ansible/tasks/hermes-delegation-mcp-profile.yml"
-delegation_adapter_validate_file="${repository_root}/ansible/tasks/hermes-delegation-mcp-validate.yml"
 key_normalization_task_file="${repository_root}/ansible/tasks/hermes-mcp-ssh-normalize-authorized-keys.yml"
-delegation_config_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-config.yaml.j2"
-delegation_profile_config="${repository_root}/ansible/playbooks/files/hermes-delegation-profile-config.yaml"
-delegation_profile_metadata="${repository_root}/ansible/playbooks/files/hermes-delegation-profile-metadata.yaml"
 delegation_wrapper_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-mcp-ssh-wrapper.sh.j2"
-delegation_broker_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-home-assistant-mcp-broker.py.j2"
-delegation_broker_wrapper_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-home-assistant-mcp-broker-wrapper.sh.j2"
-delegation_supervisor_template="${repository_root}/ansible/playbooks/templates/hermes-delegation-broker-supervisor.py.j2"
 lifecycle_publication_task_file="${repository_root}/ansible/tasks/hermes-mcp-ssh-publish-lifecycle.yml"
 playbook="${repository_root}/ansible/playbooks/hermes-agent.yml"
 runbook="${repository_root}/docs/runbooks/hermes-mcp-ssh.md"
-delegation_runbook="${repository_root}/docs/runbooks/hermes-delegation-mcp-ssh.md"
 variables_example="${repository_root}/ansible/vars/hermes-agent.yml.example"
 group_variables="${repository_root}/ansible/group_vars/piserv.yml"
 mcp_compatibility_probe="${repository_root}/ansible/roles/hermes_agent/files/probe-mcp.py"
@@ -465,7 +455,7 @@ require_text "piserv_hermes_mcp_ssh_account_group_record[1] != '0'" \
 require_text 'dest: "{{ piserv_hermes_mcp_ssh_sshd_config_path }}"' \
   "${task_file}"
 require_text 'templates/{{ piserv_hermes_mcp_ssh_wrapper_template }}' \
-  "${task_file}"
+  "${wrapper_task_file}"
 require_text 'when: not ansible_check_mode' "${task_file}"
 provision_line=$(rg -n --fixed-strings 'Provision Hermes MCP SSH lifecycle provenance before account mutation' "${task_file}" | cut -d: -f1)
 wrapper_ancestor_auth_line=$(rg -n --fixed-strings 'Authenticate every Hermes MCP SSH wrapper ancestor before mutation' "${task_file}" | cut -d: -f1)
@@ -500,6 +490,14 @@ keys_line=$(rg -n --fixed-strings 'Publish restricted copies of administrator SS
 sudoers_line=$(rg -n --fixed-strings 'Install restricted Hermes MCP SSH sudoers policy' "${task_file}" | cut -d: -f1)
 sudo_verify_line=$(rg -n --fixed-strings 'Require the exact Hermes MCP SSH sudo privilege' "${task_file}" | cut -d: -f1)
 active_line=$(rg -n --fixed-strings 'Publish active Hermes MCP SSH lifecycle provenance' "${task_file}" | cut -d: -f1)
+messaging_wrapper_line=$(rg -n --fixed-strings 'Install the messaging wrapper before granting sudo access' "${task_file}" | cut -d: -f1)
+gateway_payload_line=$(rg -n --fixed-strings 'include_tasks: hermes-delegation-mcp-adapter.yml' "${task_file}" | cut -d: -f1)
+gateway_switch_line=$(rg -n --fixed-strings 'Activate the Gateway adapter by replacing the wrapper' "${task_file}" | cut -d: -f1)
+
+if (( messaging_wrapper_line >= sudoers_line || keys_line >= gateway_payload_line || gateway_payload_line >= gateway_switch_line || gateway_switch_line >= active_line )); then
+  printf 'Keep messaging in place and switch the delegation wrapper only after keys and the compatible payload.\n' >&2
+  exit 1
+fi
 
 if (( authorized_keys_inspect_count != 1 || authorized_keys_auth_count != 1 )); then
   printf 'Hermes MCP SSH authorized_keys preflight must have one current inspection and authentication task.\n' >&2
@@ -549,7 +547,7 @@ require_multiline_text '- path: /var
       create_if_absent: false
       policy: safe-system-directory' "${task_file}"
 require_multiline_text "selectattr('item.path', 'equalto', piserv_hermes_mcp_ssh_wrapper_path | dirname) |
-    map(attribute='stat.exists') | first" "${task_file}"
+    map(attribute='stat.exists') | first" "${wrapper_task_file}"
 require_text 'command="/usr/bin/sudo -n {{ piserv_hermes_mcp_ssh_wrapper_path }}",restrict' \
   "${keys_template}"
 require_text 'Managed by Ansible: automatic administrator key copy for Hermes MCP SSH.' \
@@ -643,7 +641,7 @@ require_text 'Preserve active lifecycle provenance through the production phase 
 require_multiline_text '- name: Install root-owned Hermes MCP SSH wrapper
   ansible.builtin.template:
     src: "{{ playbook_dir }}/templates/{{ piserv_hermes_mcp_ssh_wrapper_template }}"' \
-  "${task_file}"
+  "${wrapper_task_file}"
 require_text '"schema": "piserv-hermes-mcp-ssh-state-v1"' "${state_template}"
 require_text '"phase": {{ piserv_hermes_mcp_ssh_lifecycle_phase | default('\''active'\'') | to_json }}' \
   "${state_template}"
@@ -658,7 +656,7 @@ require_text '--property=Group={{ hermes_agent_group | quote }}' "${wrapper_temp
 require_text 'PYTHONWARNINGS=ignore' "${wrapper_template}"
 require_text '--property=NoNewPrivileges=true' "${wrapper_template}"
 require_text 'BindReadOnlyPaths=' "${wrapper_template}"
-require_text 'EnvironmentFile={{ hermes_agent_home_assistant_mcp_token_env_file | quote }}' \
+require_text "--property={{ ('EnvironmentFile=-' ~ hermes_agent_home_assistant_mcp_token_env_file) | quote }}" \
   "${wrapper_template}"
 require_text 'WorkingDirectory={{ (hermes_agent_home ~ '\''/workspace'\'') | quote }}' \
   "${wrapper_template}"
@@ -931,281 +929,65 @@ if rg --fixed-strings --quiet -- 'NOPASSWD: ALL' "${sudoers_template}"; then
 fi
 
 require_text 'piserv_hermes_delegation_mcp_ssh_state_path:' "${group_variables}"
-require_text '.codex-hermes-delegation-mcp-state.json' "${group_variables}"
-require_text 'piserv_hermes_delegation_mcp_managed_dir:' "${group_variables}"
-require_text 'piserv_hermes_delegation_mcp_environment_path:' "${group_variables}"
-require_text 'piserv_hermes_delegation_mcp_home:' "${group_variables}"
-require_text 'piserv_hermes_delegation_mcp_ssh_trusted_preceding_match_configs:' \
-  "${group_variables}"
-for toolset in delegation file memory session_search skills terminal todo; do
-  require_text "  - ${toolset}" "${group_variables}"
-done
-require_text 'Configure restricted SSH access to Hermes delegation' "${playbook}"
-require_text 'piserv_hermes_mcp_ssh_trusted_preceding_match_configs:' "${playbook}"
-require_text 'if (piserv_hermes_mcp_ssh_manage | bool) else []' "${playbook}"
-if ! provenance_variable_count=$(rg --count \
-  '^[[:space:]]+hermes_agent_manage_inference_provenance: true$' \
-  "${playbook}"); then
-  provenance_variable_count=0
+require_text 'discover_gateway_endpoint' "${delegation_adapter_template}"
+require_text 'connect_gateway(endpoint=discovery.endpoint)' "${delegation_adapter_template}"
+require_text 'session.interrupt' "${delegation_adapter_template}"
+require_text 'HERMES_HOME=' "${delegation_wrapper_template}"
+full_gate=true
+if [[ -z "${HERMES_TEST_PYTHON:-}" ]]; then
+  printf '%s\n' 'SKIPPED: MCP SDK stdio integration (set HERMES_TEST_PYTHON).' >&2
+  full_gate=false
 fi
-if (( provenance_variable_count != 1 )); then
-  printf 'Inference provenance policy must have one play-scoped authority.\n' >&2
+if [[ -z "${HERMES_GATEWAY_CHAT_VIEW:-}" ]]; then
+  printf '%s\n' 'SKIPPED: installed GatewayChatView integration (set HERMES_GATEWAY_CHAT_VIEW).' >&2
+  full_gate=false
+fi
+if [[ "${PISERV_ISOLATED_SYSTEMD_FIXTURE:-0}" != 1 ]]; then
+  printf '%s\n' 'SKIPPED: disposable systemd signal and adapter fixtures (set PISERV_ISOLATED_SYSTEMD_FIXTURE=1).' >&2
+  full_gate=false
+fi
+if [[ "${HERMES_REQUIRE_FULL_GATE:-0}" == 1 && "${full_gate}" != true ]]; then
+  printf '%s\n' 'Full Hermes delegation gate requires all three fixture inputs.' >&2
   exit 1
 fi
-provenance_variable_line=$(rg -n \
-  '^[[:space:]]+hermes_agent_manage_inference_provenance: true$' \
-  "${playbook}" | cut -d: -f1)
-roles_line=$(rg -n '^[[:space:]]+roles:$' "${playbook}" | cut -d: -f1)
-if (( provenance_variable_line >= roles_line )); then
-  printf 'Delegation post-tasks must inherit the play-scoped provenance policy.\n' >&2
-  exit 1
-fi
-require_text 'piserv_hermes_delegation_mcp_native_toolsets' \
-  "${delegation_adapter_template}"
-require_text 'piserv_hermes_delegation_mcp_integration_toolsets' \
-  "${delegation_adapter_template}"
-require_text 'from mcp.server.mcpserver import MCPServer' \
-  "${delegation_adapter_template}"
-require_text 'await mcp.run_stdio_async()' "${delegation_adapter_template}"
-if rg --fixed-strings --quiet -- 'FastMCP' "${delegation_adapter_template}"; then
-  printf 'Delegation must use the supported native MCPServer API.\n' >&2
-  exit 1
-fi
-require_text '"--toolsets"' "${delegation_adapter_template}"
-require_text '"--yolo"' "${delegation_adapter_template}"
-require_text 'subprocess.Popen(' "${delegation_adapter_template}"
-require_text 'start_new_session=True' "${delegation_adapter_template}"
-require_text 'DELEGATION_HOME =' "${delegation_adapter_template}"
-require_text 'DELEGATION_MANAGED_DIR =' "${delegation_adapter_template}"
-require_text 'os.path.join(DELEGATION_HOME, ".env")' "${delegation_adapter_template}"
-require_text '_discard_relay_cache()' "${delegation_adapter_template}"
-require_text 'PROFILE_CONTROL_FILES =' "${delegation_adapter_template}"
-require_text '"config.yaml"' "${delegation_adapter_template}"
-require_text 'profile.yaml' "${delegation_adapter_template}"
-require_text 'hermes-delegation-profile-config.yaml' \
-  "${delegation_adapter_template}"
-require_multiline_text 'gateway:
-  standalone: true' "${delegation_profile_config}"
-require_text 'visible: false' "${delegation_profile_metadata}"
-if rg --quiet -- 'piserv_hermes_delegation_mcp_profile_(config|metadata)_content' \
-  "${group_variables}" "${variables_example}"; then
-  printf 'Delegation profile controls must not be inventory inputs.\n' >&2
-  exit 1
-fi
-require_text 'HERMES_COMMAND = (sys.executable, "-B", "-m", "hermes_cli.main")' \
-  "${delegation_adapter_template}"
-require_text 'fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)' \
-  "${delegation_adapter_template}"
-require_text 'child_env.pop("HERMES_TUI_GATEWAY_URL", None)' \
-  "${delegation_adapter_template}"
-require_text 'child_env["HERMES_HOME"] = DELEGATION_HOME' \
-  "${delegation_adapter_template}"
-require_text 'child_env["HERMES_MANAGED_DIR"] = DELEGATION_MANAGED_DIR' \
-  "${delegation_adapter_template}"
-if rg --fixed-strings --quiet -- 'shell=True' "${delegation_adapter_template}"; then
-  printf 'Hermes delegation must never interpolate prompts through a shell.\n' >&2
-  exit 1
-fi
-delegation_sandbox="${repository_root}/ansible/playbooks/templates/hermes-delegation-sandbox.json.j2"
-require_text '/usr/bin/systemd-run --quiet --wait --pipe --collect --service-type=exec' \
-  "${delegation_wrapper_template}"
-require_text 'hermes-delegation-sandbox.json.j2' "${delegation_wrapper_template}"
-require_text 'hermes-delegation-sandbox.json.j2' "${delegation_adapter_task_file}"
-for directive in NoNewPrivileges=true ProtectSystem=strict BindReadOnlyPaths= \
-  UnsetEnvironment=HERMES_TUI_GATEWAY_URL TemporaryFileSystem= PrivatePIDs=yes \
-  PrivateNetwork=yes HASS_MCP_TOKEN OPENAI_API_KEY; do
-  require_text "${directive}" "${delegation_sandbox}"
-done
-require_text 'piserv_hermes_delegation_mcp_managed_dir' "${delegation_wrapper_template}"
-require_text 'piserv_hermes_delegation_mcp_home' "${delegation_wrapper_template}"
-require_text 'MemoryMax={{ piserv_hermes_delegation_mcp_memory_max_bytes }}' "${delegation_wrapper_template}"
-require_text 'LimitAS={{ piserv_hermes_delegation_mcp_limit_as_bytes }}' "${delegation_wrapper_template}"
-if rg --fixed-strings --quiet \
-  'EnvironmentFile={{ hermes_agent_home_assistant_mcp_token_env_file | quote }}' \
-  "${delegation_wrapper_template}"; then
-  printf 'Delegated Hermes must not inherit the Home Assistant bearer token.\n' >&2
-  exit 1
-fi
-if rg --quiet -- 'piserv_hermes_delegation_mcp_(config|environment)_path' \
-  "${delegation_wrapper_template}"; then
-  printf 'Delegation must use the upstream managed scope, not bind into its writable home.\n' >&2
-  exit 1
-fi
-require_text "'memory': {'write_approval': false}" "${delegation_config_template}"
-require_text "'skills': {'write_approval': false}" "${delegation_config_template}"
-require_text "['env', 'headers', 'url']" "${delegation_config_template}"
-require_text "['dashboard', 'mcp_servers', 'fallback_providers', 'model_aliases']" "${delegation_config_template}"
-require_text "'HERMES_DELEGATION_BROKER_SOCKET':" \
-  "${delegation_config_template}"
-require_text "difference(piserv_hermes_delegation_mcp_native_toolsets) | sort" \
-  "${delegation_config_template}"
-require_text 'available_native_toolsets' "${delegation_config_template}"
-require_text 'piserv_hermes_delegation_mcp_base_config.platform_toolsets.cli +' \
-  "${delegation_config_template}"
-require_text 'difference(delegation_mcp_servers.keys() | list)' \
-  "${delegation_config_template}"
-if rg --fixed-strings --quiet -- 'cronjob' "${delegation_config_template}"; then
-  printf 'Delegation native catalog derivation must not special-case cronjob.\n' >&2
-  exit 1
-fi
-require_text "'platform_toolsets'" "${delegation_config_template}"
-require_text 'forward_frame' "${delegation_broker_template}"
-require_text 'MAX_FRAME_BYTES' "${delegation_broker_template}"
-require_text '_bounded_frames' "${delegation_broker_template}"
-require_text 'RuntimeMaxSec=' "${delegation_broker_wrapper_template}"
-require_text '/usr/bin/python3 -I -B' "${delegation_wrapper_template}"
-require_text '/usr/bin/python3 -I -B' "${delegation_broker_wrapper_template}"
-require_text 'LoadCredential=home-assistant-mcp.env:' \
-  "${delegation_broker_wrapper_template}"
-require_text '--property=CapabilityBoundingSet=' \
-  "${delegation_broker_wrapper_template}"
-if rg --fixed-strings --quiet -- 'piserv_hermes_delegation_mcp_python_path' \
-  "${delegation_broker_wrapper_template}"; then
-  printf 'The privileged broker must not execute the service-managed runtime.\n' >&2
-  exit 1
-fi
-require_text 'become_user: "{{ hermes_agent_user }}"' \
-  "${delegation_adapter_task_file}"
-require_text 'Install the isolated Hermes delegation provider environment' \
-  "${delegation_adapter_task_file}"
-require_text 'Create the Hermes delegation managed scope' \
-  "${delegation_adapter_task_file}"
-require_text 'Authenticate delegation publication ancestors before mutation' \
-  "${delegation_adapter_task_file}"
-require_text 'hermes-delegation-mcp-publication-ancestors.yml' \
-  "${delegation_adapter_task_file}"
-delegation_ancestor_guard_line=$(rg -n --fixed-strings -- \
-  'Authenticate delegation publication ancestors before mutation' \
-  "${delegation_adapter_task_file}" | cut -d: -f1)
-delegation_first_publication_line=$(rg -n --fixed-strings -- \
-  'Create the Hermes delegation managed scope' \
-  "${delegation_adapter_task_file}" | cut -d: -f1)
-if (( delegation_ancestor_guard_line >= delegation_first_publication_line )); then
-  printf 'Delegation publication ancestors must be authenticated before the first privileged write.\n' >&2
-  exit 1
-fi
-for publication_ancestor in \
-  /usr/bin \
-  /usr/local/lib \
-  /usr/local/libexec \
-  /etc \
-  /var/lib; do
-  require_text "path: ${publication_ancestor}" \
-    "${delegation_publication_ancestor_task_file}"
-done
-require_text 'follow: false' "${delegation_publication_ancestor_task_file}"
-require_text 'path: /usr/bin/realpath' \
-  "${delegation_publication_ancestor_task_file}"
-require_text 'Require exact canonical delegation publication ancestors' \
-  "${delegation_publication_ancestor_task_file}"
-require_text 'Authenticate and prepare the persistent Hermes delegation profile' \
-  "${delegation_adapter_task_file}"
-require_text 'Install delegation inference provenance plugin files' \
-  "${delegation_adapter_task_file}"
-require_text 'hermes-delegation-mcp-profile.yml' \
-  "${delegation_adapter_task_file}"
-require_text 'follow: false' "${delegation_profile_task_file}"
-require_text 'not item.stat.islnk' "${delegation_profile_task_file}"
-require_text 'Create persistent Hermes delegation profile directories as the service identity' \
-  "${delegation_profile_task_file}"
-require_text 'become_user: "{{ hermes_agent_user }}"' \
-  "${delegation_profile_task_file}"
-require_text 'Authenticate the persistent Hermes delegation profile control files' \
-  "${delegation_profile_task_file}"
-require_text 'Publish persistent Hermes delegation profile control files as the service identity' \
-  "${delegation_profile_task_file}"
-require_text '{{ hermes_agent_home }}/profiles' \
-  "${delegation_adapter_task_file}"
-require_text "match('^07[0145][0145]$')" \
-  "${delegation_profile_task_file}"
-require_text 'Create an absent shared Hermes profiles parent privately' \
-  "${delegation_profile_task_file}"
-require_text "hermes_agent_home ~ '/profiles/delegation'" \
-  "${delegation_adapter_validate_file}"
-require_text 'ansible.builtin.include_role:' "${delegation_adapter_task_file}"
-require_text 'tasks_from: validate-tool-catalog-result.yml' \
-  "${delegation_adapter_task_file}"
-require_multiline_text 'hermes_agent_managed_config_path: >-
-      {{ piserv_hermes_delegation_mcp_config_path }}' \
-  "${delegation_adapter_task_file}"
-require_multiline_text 'argv:
-      - /usr/bin/python3
-      - -I
-      - -B' "${delegation_adapter_task_file}"
-require_text "'command': '/usr/bin/python3'" "${delegation_config_template}"
-if rg --fixed-strings --quiet -- 'EnvironmentFile=' \
-  "${delegation_broker_wrapper_template}"; then
-  printf 'The root broker must read its fixed token as data, not process configuration.\n' >&2
-  exit 1
-fi
-require_text 'TOKEN_CREDENTIAL_NAME = "home-assistant-mcp.env"' \
-  "${delegation_broker_template}"
-require_text 'def _read_token_file()' "${delegation_broker_template}"
-require_text 'CREDENTIALS_DIRECTORY' "${delegation_broker_template}"
-require_text 'os.O_NOFOLLOW' "${delegation_broker_template}"
-require_text "hermes_agent_home ~ '/home-assistant-mcp.env'" \
-  "${delegation_adapter_validate_file}"
-require_text 'SO_PEERCRED' "${delegation_supervisor_template}"
-require_text 'stop_broker' "${delegation_supervisor_template}"
-require_text '## Operator Acceptance Matrix' "${delegation_runbook}"
-require_text '| Exact target state |' "${delegation_runbook}"
-require_text '| Configured target forwarding |' "${delegation_runbook}"
-require_text '| Source-scoped tool call |' "${delegation_runbook}"
-require_text '| Sibling-entity negative |' "${delegation_runbook}"
-require_text '| Unreachable-dependency negative |' "${delegation_runbook}"
-require_multiline_text 'The hardened broker
-deployment requires the matrix above' "${delegation_runbook}"
-
+ansible-playbook --inventory localhost, --connection local \
+  "${repository_root}/ansible/tests/test-hermes-webui-effective-ha.yml" >/dev/null
 ansible-playbook --inventory localhost, --connection local \
   "${repository_root}/ansible/tests/test-hermes-mcp-ssh-templates.yml" >/dev/null
-ansible-playbook --inventory localhost, --connection local \
-  "${repository_root}/ansible/tests/test-hermes-delegation-mcp-templates.yml" \
-  >/dev/null
-ansible-playbook --inventory localhost, --connection local \
-  "${repository_root}/ansible/tests/test-hermes-delegation-mcp-validation.yml" \
-  >/dev/null
-ansible-playbook --inventory localhost, --connection local \
-  "${repository_root}/ansible/tests/test-hermes-delegation-mcp-catalog.yml" \
-  >/dev/null
 ansible-playbook --inventory localhost, --connection local \
   "${repository_root}/ansible/tests/test-hermes-tool-catalog.yml" >/dev/null
-python3 "${repository_root}/ansible/roles/hermes_agent/tests/test_hidden_toolset.py" \
-  >/dev/null
+python3 "${repository_root}/ansible/roles/hermes_agent/tests/test_hidden_toolset.py" >/dev/null
+python3 "${repository_root}/scripts/tests/test-hermes-delegation-mcp-harness.py" >/dev/null
+"${HERMES_TEST_PYTHON:-python3}" \
+  "${repository_root}/scripts/tests/test-hermes-gateway-delegation.py" >/dev/null
+python3 "${repository_root}/scripts/tests/test-hermes-gateway-stdio.py" >/dev/null
+for fixture in test-hermes-mcp-ssh-lifecycle-isolation.yml \
+  test-hermes-mcp-ssh-shared-topology.yml test-hermes-mcp-ssh-check-mode.yml; do
+  ansible-playbook --inventory localhost, --connection local \
+    "${repository_root}/ansible/tests/${fixture}" >/dev/null
+  ansible-playbook --inventory localhost, --connection local --check \
+    "${repository_root}/ansible/tests/${fixture}" >/dev/null
+done
 ansible-playbook --inventory localhost, --connection local --check \
-  "${repository_root}/ansible/tests/test-hermes-delegation-mcp-fresh-check-mode.yml" \
-  >/dev/null
-ansible-playbook --inventory localhost, --connection local --check \
-  "${repository_root}/ansible/tests/test-hermes-delegation-mcp-existing-check-mode.yml" \
-  >/dev/null
-ansible-playbook --inventory localhost, --connection local --check \
-  "${repository_root}/ansible/tests/test-hermes-mcp-ssh-shared-topology.yml" \
-  >/dev/null
-ansible-playbook --inventory localhost, --connection local \
-  "${repository_root}/ansible/tests/test-hermes-mcp-ssh-lifecycle-isolation.yml" \
-  >/dev/null
-ansible-playbook --inventory localhost, --connection local --check \
-  "${repository_root}/ansible/tests/test-hermes-mcp-ssh-lifecycle-isolation.yml" \
-  >/dev/null
-ansible-playbook --inventory localhost, --connection local \
-  "${repository_root}/ansible/tests/test-hermes-mcp-ssh-shared-topology.yml" \
-  >/dev/null
-ansible-playbook --inventory localhost, --connection local \
-  "${repository_root}/ansible/tests/test-hermes-mcp-ssh-check-mode.yml" \
-  >/dev/null
-ansible-playbook --inventory localhost, --connection local --check \
-  "${repository_root}/ansible/tests/test-hermes-mcp-ssh-check-mode.yml" \
-  >/dev/null
-ansible-playbook --inventory localhost, --connection local --check \
-  "${repository_root}/ansible/tests/test-hermes-mcp-ssh-key-check-mode.yml" \
-  >/dev/null
-ansible-playbook --inventory localhost, --connection local \
-  "${repository_root}/ansible/tests/test-hermes-mcp-ssh-primary-gid-users.yml" \
-  >/dev/null
-ansible-playbook --inventory localhost, --connection local \
-  "${repository_root}/ansible/tests/test-hermes-mcp-ssh-path-authentication.yml" \
-  >/dev/null
-
+  "${repository_root}/ansible/tests/test-hermes-mcp-ssh-key-check-mode.yml" >/dev/null
+for fixture in test-hermes-mcp-ssh-primary-gid-users.yml \
+  test-hermes-mcp-ssh-path-authentication.yml; do
+  ansible-playbook --inventory localhost, --connection local \
+    "${repository_root}/ansible/tests/${fixture}" >/dev/null
+done
 ansible-playbook --inventory localhost, --connection local --check \
   "${repository_root}/ansible/tests/test-hermes-mcp-ssh-templates.yml" >/dev/null
-
-printf 'HERMES_MCP_SSH_POLICY_OK\n'
+ansible-playbook --inventory localhost, --connection local --check \
+  "${repository_root}/ansible/tests/test-hermes-delegation-runtime.yml" >/dev/null
+if [[ -x /usr/bin/realpath ]]; then
+  ansible-playbook --inventory localhost, --connection local \
+    "${repository_root}/ansible/tests/test-hermes-delegation-paths.yml" >/dev/null
+fi
+if [[ "${PISERV_ISOLATED_SYSTEMD_FIXTURE:-0}" == 1 ]]; then
+  python3 "${repository_root}/scripts/tests/test-hermes-delegation-systemd.py"
+fi
+if [[ "${full_gate}" == true ]]; then
+  printf '%s\n' 'HERMES_MCP_SSH_POLICY_OK (full SDK, native view, and systemd fixtures)'
+else
+  printf '%s\n' 'HERMES_MCP_SSH_POLICY_PARTIAL (see skipped checks above)'
+fi

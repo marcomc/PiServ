@@ -1,0 +1,38 @@
+---
+- name: Test native tool catalog parsing
+  hosts: localhost
+  gather_facts: false
+  vars:
+    fixture_catalog: |
+      Built-in toolsets (cli):
+        yes enabled memory Memory
+        yes enabled future_tool Future tool
+      Plugin toolsets (cli):
+        yes enabled custom_plugin Custom plugin
+      MCP servers:
+        custom-server  all tools enabled
+  tasks:
+    - name: Accept new native toolsets and user plugins
+      ansible.builtin.include_tasks: ../tasks/validate-tool-catalog-result.yml
+      vars:
+        hermes_agent_tool_catalog_output:
+          stdout: "{{ fixture_catalog }}"
+
+    - name: Reject duplicate native catalog entries
+      block:
+        - name: Parse a duplicate catalog
+          ansible.builtin.include_tasks: ../tasks/validate-tool-catalog-result.yml
+          vars:
+            hermes_agent_tool_catalog_output:
+              stdout: "{{ fixture_catalog | replace('yes enabled future_tool', 'yes enabled memory') }}"
+
+        - name: Fail after unexpected acceptance
+          ansible.builtin.fail:
+            msg: Duplicate catalog entries were accepted.
+      rescue:
+        - name: Require the catalog assertion to reject the duplicate
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Require a readable native Hermes tool catalog'
+              - ansible_failed_result.msg == 'The native Hermes CLI tool catalog could not be parsed.'
+              - "'unique' in ansible_failed_result.assertion"

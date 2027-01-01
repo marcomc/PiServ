@@ -4,6 +4,28 @@ All notable changes to this role are documented here.
 
 ## [Unreleased]
 
+- Bootstrap optional native catalog plugins as the service user and preserve
+  manual changes, including removals and disabled plugins.
+- Separate privileged core installation from user package management. Start
+  consumers with the selected service dependencies and validate live leases.
+- Save native package selection and locked workspace inputs for verified
+  recovery while excluding regenerated environments.
+- Support project-selected Python extras in the service-owned Hermes PM
+  environment without changing the configured speech provider.
+- Defer dependent probes during a pending runtime or service PM bootstrap and
+  validate service PM paths before replacing the runtime.
+
+- Use Hermes-managed uvx for user-owned MCP packages and exclude
+  standard uv caches from backups.
+
+- Use the native managed scope for required security and dashboard policy while
+  preserving user-managed models, connectors, plugins and configuration.
+- Seed Home Assistant once with a durable marker and provide explicit reseeding.
+- Back up explicitly registered private external credential files and retain
+  user-owned plugin and skill dependencies.
+- Guard service startup against missing or ineffective managed policy, and
+  include the managed overlay and guard in scheduled backups.
+
 - Derive the Gateway's UniFi credential mask from the installed Agent policy.
   Reconcile stale mounts and verify access under the running service identity.
 - Share Gateway unit ownership checks with dependent playbooks and allow

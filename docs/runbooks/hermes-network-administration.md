@@ -9,14 +9,13 @@
 - [Change and recovery](#change-and-recovery)
 - [Home Assistant and Apple Home](#home-assistant-and-apple-home)
 - [Validation](#validation)
+- [Regression coverage changes](#regression-coverage-changes)
 
 ## Scope
 
-Hermes runs on PiServ and talks directly to the local UniFi console through
-the Network MCP server. The Mac is outside the runtime path. The role defaults
-to read only. PiServ enables writes and deletions with preview tokens.
-Deployment requires the verified console identity and dedicated credentials.
-The Hermes CLI platform also enables the native file toolset.
+Network administration uses the controller or a client appropriate to each
+device. Users may configure a UniFi Network MCP client in their private Hermes configuration.
+PiServ and Hermes do not require a UniFi controller.
 
 ## Topology and naming
 
@@ -49,33 +48,106 @@ descriptions are not proof of support on the current console.
 
 ## Activation
 
-1. Verify the console identity and certificate from PiServ. Store the dedicated
-   Network API key and local site administrator password in the operator vault.
-2. Set the controller host, verified fingerprint and local username in the
-   ignored Hermes vars file. Keep secrets out of the repository.
-3. Use `hermes-unifi-network.yml` for a scoped deployment to an existing
-   Hermes installation. To provision or rotate credentials, set
-   `piserv_unifi_network_mcp_provision_credentials=true` and supply
-   `piserv_unifi_network_mcp_api_key` and
-   `piserv_unifi_network_mcp_password` through a protected Ansible vars source.
-   The provisioning tasks publish root-owned files for the runtime group.
-4. Run the scoped playbook with `--check`, then apply it after authorization.
-   Configuration, policy, package, launcher or credential changes refresh
-   the Gateway, dashboard and any active managed WebUI. An absent or stopped
-   WebUI stays that way. Resolve foreign units and overrides before retrying.
-   The playbook checks the WebUI listener and both read-only mounts against
-   the published files. Rerunning repairs an interrupted WebUI restart.
-   The scoped playbook requires an active Gateway and dashboard. The full
-   Agent playbook reconciles an active Gateway with the installed policy
-   and leaves initial startup to the separate Gateway playbook.
-   Restart separately started interactive sessions to replace their MCP children.
-   If activation fails, the scoped workflow restores the previous credentials
-   and Hermes configuration, then refreshes the same set of consumers.
-   An MCP package or launcher upgrade may remain after rollback. Always
-   inspect it before retrying.
-5. Check the live inventory, unconfirmed deletion preview and Hermes MCP
-   discovery. Verify a real write only for an approved target with independent
-   recovery access. The role does not create accounts or rotate vault entries.
+Hermes resolves bare `uvx` through its managed package store on supported
+platforms. Configure MCP servers manually in the private Hermes user
+configuration. For Python packages, use `uvx` as the command and specify the
+desired package version in the arguments.
+Review the package's permissions and configure credentials through an appropriate
+private mechanism. Preserve any existing client installation and credentials.
+
+The Agent playbook does not install a UniFi package, write its credentials,
+edit user MCP entries, or restart services for connector changes. Restart the
+affected consumer after an authorized configuration change. Verify the
+intended controller and tool catalog separately.
+
+## Recovering an existing user-owned connector
+
+The existing connector may still reference
+`/usr/local/bin/unifi-network-mcp`. Retaining its configuration alone cannot
+restore that executable on a clean host. The Agent playbook does not migrate
+it or remove the old installation.
+
+The preferred path is a one-time operator-approved update to the existing
+connector after verifying that Hermes can resolve `uvx`. Keep the old launcher
+and runtime until the replacement and a clean restore have been verified.
+
+1. Take a fresh private Hermes backup and verify that the user configuration
+   and the separately registered credential files can be restored. Record
+   the current connector identity and launcher metadata without printing
+   configuration or credential contents. Preserve the current launcher and
+   its runtime through a verified recovery source for rollback.
+2. Have the operator verify the installed package version, interpreter and
+   effective launcher policy locally. The previous launcher supplies the
+   controller host and site, controller type, TLS verification and optional
+   fingerprint, deferred initialization, WebSocket setting, permission mode,
+   preview requirement, read-only and deletion gates, redaction, and optional
+   username. Preserve the actual values and credential-file references.
+   Do not substitute defaults or copy secret values into the connector.
+   The retired launcher used `UNIFI_NETWORK_HOST`,
+   `UNIFI_NETWORK_SITE`, `UNIFI_NETWORK_CONTROLLER_TYPE`,
+   `UNIFI_NETWORK_VERIFY_SSL`, `UNIFI_NETWORK_SSL_FINGERPRINT` when set,
+   `UNIFI_DEFER_CONTROLLER_INIT`, `UNIFI_NETWORK_WEBSOCKET_ENABLED`,
+   `UNIFI_NETWORK_TOOL_PERMISSION_MODE`, `UNIFI_NETWORK_REQUIRE_PREVIEW_TOKEN`,
+   `UNIFI_NETWORK_READ_ONLY`, `UNIFI_POLICY_NETWORK_DESTRUCTIVE`,
+   `UNIFI_POLICY_NETWORK_DELETE` and `UNIFI_NETWORK_REDACT_SENSITIVE_FIELDS`.
+   The API key and optional password were referenced through
+   `UNIFI_NETWORK_API_KEY_FILE` and `UNIFI_NETWORK_PASSWORD_FILE`.
+   Preserve `UNIFI_NETWORK_USERNAME` when present. Confirm the installed
+   launcher's actual settings before updating.
+3. Update only the existing connector through a supported configuration
+   interface or an atomic operator edit. Use `uvx`
+   with arguments `--from`, `unifi-network-mcp==<verified-version>`,
+   `unifi-network-mcp`. Native uv defaults use the Hermes subprocess HOME
+   and `.cache/uv` without a connector-specific cache setting. Check for
+   existing user uv or XDG overrides before relying on that location.
+   Preserve other connector fields,
+   user settings and file-based credential references. Recheck that no
+   concurrent user edit occurred before publishing. Retain the previous
+   private configuration for rollback.
+4. Verify the effective environment and policy against the old launcher
+   locally, reporting only pass/fail for sensitive values. Hermes filters
+   subprocess environments, so confirm the intended cache and policy reach
+   the package. A direct uvx launch does not reproduce the launcher's exact
+   environment allowlist. If that boundary is required, retain the launcher
+   and its verified runtime until an equivalent approach is approved.
+5. Under the Hermes identity, use read-only MCP discovery for the existing
+   connector and compare the tool catalog and policy with the baseline.
+   Verify the credential paths remain readable without displaying contents.
+   Restart only the affected consumer if needed and authorized. Roll back the
+   connector from the private copy if discovery or policy checks fail.
+
+The Hermes package manager owns its uv toolchain. Tasks delegated through the
+[SSH endpoint](hermes-delegation-mcp-ssh.md) run in the primary Gateway with
+its enabled connectors and permissions. Review authorized keys before
+enabling a connector that can change network state.
+
+For a clean-host restore, restore the private configuration and credential
+files with their recorded ownership and permissions, restore the Hermes
+managed tool store or provision it with Hermes PM, and repeat discovery with
+an empty standard uv cache. Verify the pinned package source is available. If
+retaining the legacy connector, restore and verify the launcher **and** its
+complete compatible virtual environment before starting Hermes.
+
+The generic external-artifact backup list can preserve an exact protected
+regular launcher file and its metadata when the backup identity can read it.
+It cannot recursively capture a virtual environment or follow a launcher
+symlink. Register credential files separately through the private external-file
+list. Restore registered artifacts into the isolated restore directory first,
+check their inventory, metadata and contents privately, then have an
+administrator restore approved files to their recorded paths. A launcher
+alone is insufficient. Retain a compatible, verified runtime recovery source
+or a separately tested package and dependency reconstruction procedure.
+
+Validate the isolated restore by checking the external-artifact inventory
+under `.hermes-external-artifacts/inventory.json` and the private credential
+inventory under `.hermes-external-files/inventory.json`. Compare restored
+file contents and ownership, group and mode privately with the source.
+Check the launcher executable and its interpreter and package dependencies.
+For the migrated path, start with an empty uvx cache and run
+`hermes mcp get unifi-network --probe --json` as the Hermes identity with
+the service environment. Inspect only the probe status and tool names.
+Compare the effective policy and catalog with the approved baseline.
+A successful discovery does not verify controller writes.
 
 ## Change and recovery
 
@@ -114,17 +186,9 @@ using the existing acceptance procedure after approval.
 
 ## Validation
 
-To test activation and rollback without a controller, follow the
-[isolated WebUI fixture instructions](hermes-webui.md#local-regression-checks)
-in a fresh container. Replace both Python test commands with
-`HERMES_UNIFI_FIXTURE=1 /usr/bin/python3 ansible/tests/test-hermes-unifi-webui.py -v`.
-The fixture uses real systemd mounts and synthetic Hermes services.
-
-Run `ansible-playbook ansible/tests/test-unifi-network-mcp.yml -i localhost,`
-for offline rendering and launcher policy checks. The role also tests live
-device, client and network inventory and an unconfirmed deletion preview under
-the Hermes identity. The preview must match the selected network and include
-a token. No deletion is confirmed.
+Check the effective service environment and the intended MCP server separately.
+Use a read-only inventory request to verify the configured controller. A
+successful package launch alone does not establish controller access.
 
 On 2026-12-28, the dedicated API key and local session returned HTTP 200.
 The scoped deployment and Hermes UniFi and HA MCP probes passed. HomeKit
@@ -137,3 +201,11 @@ An independent MCP read confirmed that no matching record remained.
 The full playbook passed in check mode after correcting the file toolset
 validation. It reported six pending changes, which were not applied.
 Review dashboard settings before applying the full playbook.
+
+## Regression coverage changes
+
+The dedicated UniFi installer and its activation fixtures have been retired.
+The Agent managed-overlay tests retain user connector preservation and
+selection checks. The shared WebUI/Gateway fixture retains service policy
+checks. Verify a delegated read through the configured Gateway and match the
+requested resource to the recorded tool call before enabling writes.

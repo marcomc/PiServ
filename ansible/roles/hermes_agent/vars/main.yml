@@ -1,0 +1,5 @@
+---
+# The installer and the service must never share a mutable dependency store.
+hermes_agent_core_home: "{{ hermes_agent_home }}-core"
+hermes_agent_user_pm_state: >-
+  {{ hermes_agent_home }}/installs/{{ (hermes_agent_install_dir | hash('sha256'))[:16] }}

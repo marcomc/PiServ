@@ -4,7 +4,8 @@
     that:
       - hermes_agent_user != 'root'
       - hermes_agent_group != 'root'
-      - hermes_agent_home is match('^/')
+      - hermes_agent_home is match('^(/[a-zA-Z0-9._-]+)+\\Z')
+      - hermes_agent_core_home == hermes_agent_home ~ '-core'
       - hermes_agent_home not in ['/', '/tmp', '/var', '/var/lib', '/usr', '/usr/local', '/etc', '/run', '/home', '/opt']
       - hermes_agent_install_dir is match('^/')
       - not hermes_agent_install_dir.endswith('/*')
@@ -25,6 +26,7 @@
     - "{{ hermes_agent_install_dir }}"
     - "{{ hermes_agent_installer_path }}"
     - "{{ hermes_agent_codex_home }}"
+    - "{{ hermes_agent_core_home }}"
   register: hermes_agent_resolved_managed_paths
   changed_when: false
   check_mode: false
@@ -56,6 +58,38 @@
       {{ hermes_agent_resolved_managed_paths.results[2].stdout |
       default(hermes_agent_installer_path) }}.
   when: hermes_agent_runtime_user_phase == 'preflight'
+
+- name: Inspect the independent installer home before changing the host
+  ansible.builtin.include_tasks: inspect-runtime.yml
+  when: hermes_agent_runtime_user_phase == 'preflight'
+
+- name: Inspect the installer home before adopting persistent dependency state
+  ansible.builtin.stat:
+    path: "{{ hermes_agent_core_home }}"
+    follow: false
+    get_checksum: false
+  register: hermes_agent_installer_home
+  when: hermes_agent_runtime_user_phase == 'preflight'
+
+- name: Require this role's binding on an existing installer home
+  when:
+    - hermes_agent_runtime_user_phase == 'preflight'
+    - hermes_agent_installer_home.stat.exists
+  block:
+    - name: Identify the existing core and its checkout
+      ansible.builtin.stat:
+        path: "{{ hermes_agent_core_home }}/.hermes-core"
+        follow: false
+        checksum_algorithm: sha256
+      register: hermes_agent_core_binding
+
+    - name: Reject an unrelated installer directory before changing permissions
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_core_binding.stat.exists
+          - hermes_agent_core_binding.stat.isreg and hermes_agent_core_binding.stat.nlink == 1
+          - hermes_agent_core_binding.stat.uid == 0 and hermes_agent_core_binding.stat.mode == '0600'
+          - hermes_agent_core_binding.stat.checksum == hermes_agent_install_dir | hash('sha256')
 
 - name: Inspect Hermes installer parent directory
   ansible.builtin.stat:
@@ -220,6 +254,12 @@
       unprivileged, compatible, and positively identified before mutation.
   when: hermes_agent_runtime_user_phase == 'preflight'
 
+- name: Validate any pending dependency restore before modifying the host
+  ansible.builtin.include_tasks: validate-recovery.yml
+  when:
+    - hermes_agent_runtime_user_phase == 'preflight'
+    - hermes_agent_home_state.stat.exists
+
 - name: Create Hermes Agent system group
   ansible.builtin.group:
     name: "{{ hermes_agent_group }}"
@@ -240,6 +280,7 @@
     shell: /usr/sbin/nologin
     system: true
     state: present
+  register: hermes_agent_user_reconciliation
   when: hermes_agent_runtime_user_phase == 'mutate'
 
 - name: Read configured Hermes Agent runtime account
@@ -252,6 +293,8 @@
 
 - name: Record whether the Hermes runtime account is available
   ansible.builtin.set_fact:
+    hermes_agent_backup_identity_pending: >-
+      {{ ansible_check_mode and hermes_agent_manage_backup and hermes_agent_user_reconciliation is changed }}
     hermes_agent_runtime_user_available: >-
       {{
         (ansible_facts.getent_passwd | default({})).get(hermes_agent_user)

@@ -49,19 +49,19 @@ assert_count 1 "--unit=\"\${active_inner_unit}\""
 assert_count 1 'stop_active_inner_unit() {'
 assert_count 1 'if ! stop_active_inner_unit; then'
 assert_count 1 "systemctl is-active --quiet \"\${unit}.service\""
-assert_count 1 "restored_config=\"\${evidence_dir}/restored-config.yaml\""
-assert_count 1 'install -o root -g hermes-agent -m 0640'
-assert_count 2 "\"\${imported_config}\" \"\${restored_config}\""
-assert_count 1 "BindReadOnlyPaths=\${config_artifact}:\${hermes_home}/config.yaml"
+assert_count 1 "restored_managed_dir=\"\${work_dir}/.hermes-managed\""
+assert_count 1 "--setenv=\"HERMES_MANAGED_DIR=\${managed_directory}\""
+assert_count 1 "cmp --silent -- \"\${restored}\" \"\${private_stage}/.hermes-managed-overlay/\${name}\""
+assert_count 1 "backup.__globals__[\"private_stage\"]"
+assert_count 1 "require_overlay=True"
 assert_count 1 "--property=\"ReadWritePaths=\${read_write_paths}\""
 assert_count 1 "test \"\${writable_path}\" = \"\${backup_stage}\""
 assert_count 1 "hermes-agent:hermes-agent:700"
-if grep --fixed-strings --quiet \
-  "BindReadOnlyPaths=\${managed_config}:\${hermes_home}/config.yaml" "${script_path}"; then
-  printf 'Restored commands must not substitute the live managed configuration.\n' >&2
+if grep --fixed-strings --quiet -- '.hermes-config.yaml' "${script_path}"; then
+  printf 'Restored commands must use the native managed overlay.\n' >&2
   exit 1
 fi
-assert_count 3 \
+assert_count 1 \
   "timeout --signal=TERM --kill-after=10s \"\${operation_timeout_seconds}\""
 assert_count 2 'timeout --signal=TERM --kill-after=2s 15s'
 assert_count 7 'timeout --kill-after=5s 30s'
@@ -80,29 +80,19 @@ if (( outer_seconds <= worst_case_seconds )); then
   exit 1
 fi
 
-grep --fixed-strings --quiet \
-  "<\"\${script_dir}/hermes_audit.py\"" "${script_path}"
-grep --fixed-strings --quiet \
-  "\"\${restore_home}\" \"\${action_source}\" \"backup-restore action\"" "${script_path}"
-grep --fixed-strings --quiet \
-  "\"\${restore_home}\" \"\${restore_source}\" \"backup-restore cleanup\"" "${script_path}"
-grep --fixed-strings --quiet \
-  "\"\${restore_home}\" \"\${action_source}\" \"\${restored_config}\"" "${script_path}"
-grep --fixed-strings --quiet \
-  "\"\${restore_home}\" \"\${restore_source}\" \"\${restored_config}\"" "${script_path}"
-grep --fixed-strings --quiet \
-  "\"\${source_home}\" \"backup\" \"\${managed_config}\"" "${script_path}"
-grep --fixed-strings --quiet \
-  "\"\${source_home}\" \"backup\" \"\${managed_config}\" \"\${backup_stage}\"" \
-  "${script_path}"
+grep --fixed-strings --quiet -- "<\"\${script_dir}/hermes_audit.py\"" "${script_path}"
+grep --fixed-strings --quiet -- "\"\${restore_home}\" \"\${action_source}\" \"backup-restore action\"" "${script_path}"
+grep --fixed-strings --quiet -- "\"\${restore_home}\" \"\${restore_source}\" \"backup-restore cleanup\"" "${script_path}"
 
 endpoint_function="${test_dir}/authenticate-restored-mcp-endpoint.sh"
 sed -n '/^authenticate_restored_mcp_endpoint() {$/,/^}$/p' \
   "${script_path}" >"${endpoint_function}"
 cat >>"${endpoint_function}" <<'EOF'
 api_url=http://homeassistant.local:8123/api
-restored_config=${ENDPOINT_TEST_CONFIG:?}
+restored_user_config=${ENDPOINT_TEST_CONFIG:?}
 restore_home=/restore
+agent_uid="$(id -u)"
+restored_managed_dir=/restored-managed
 work_dir=${ENDPOINT_TEST_WORK_DIR:?}
 run_protected_hermes() {
   printf '%s\n' "$*" >>"${ENDPOINT_TEST_LAUNCH_LOG:?}"
@@ -116,6 +106,7 @@ mcp_servers:
   home-assistant-assist:
     url: "http://other-home-assistant.local:8123/api/mcp"
 EOF
+chmod 0600 "${test_dir}/mismatched-restored-config.yaml"
 : >"${test_dir}/endpoint-launch.log"
 if ENDPOINT_TEST_CONFIG="${test_dir}/mismatched-restored-config.yaml" \
   ENDPOINT_TEST_WORK_DIR="${test_dir}" \
@@ -136,8 +127,9 @@ grep --fixed-strings --quiet \
 cat >"${test_dir}/matching-restored-config.yaml" <<'EOF'
 mcp_servers:
   home-assistant-assist:
-    url: "http://homeassistant.local:8123/api/mcp"
+    url: http://homeassistant.local:8123/api/mcp
 EOF
+chmod 0600 "${test_dir}/matching-restored-config.yaml"
 : >"${test_dir}/endpoint-launch.log"
 if ENDPOINT_TEST_CONFIG="${test_dir}/matching-restored-config.yaml" \
   ENDPOINT_TEST_WORK_DIR="${test_dir}" \

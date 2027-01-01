@@ -1,32 +1,4 @@
 ---
-- name: Inspect the Hermes profiles directory before isolating the installer
-  ansible.builtin.stat:
-    path: "{{ hermes_agent_home }}/profiles"
-    follow: false
-    get_checksum: false
-  register: hermes_agent_profiles_state
-
-- name: Require a safe profiles directory for installer isolation
-  ansible.builtin.assert:
-    that:
-      - >-
-        not hermes_agent_profiles_state.stat.exists or
-        (hermes_agent_profiles_state.stat.isdir and
-        not hermes_agent_profiles_state.stat.islnk and
-        hermes_agent_profiles_state.stat.pw_name == hermes_agent_user and
-        hermes_agent_profiles_state.stat.gr_name == hermes_agent_group and
-        hermes_agent_profiles_state.stat.mode is match('^07[0145][0145]$'))
-    fail_msg: The Hermes profiles parent must be a private service-owned directory.
-
-- name: Create the profiles mount point when absent
-  ansible.builtin.file:
-    path: "{{ hermes_agent_home }}/profiles"
-    state: directory
-    owner: "{{ hermes_agent_user }}"
-    group: "{{ hermes_agent_group }}"
-    mode: "0700"
-  when: not hermes_agent_profiles_state.stat.exists
-
 - name: Define the isolated installer command prefix
   ansible.builtin.set_fact:
     hermes_agent_isolated_command_prefix:
@@ -36,11 +8,15 @@
       - --pipe
       - --collect
       - --service-type=exec
-      - "--property=TemporaryFileSystem={{ hermes_agent_home }}/profiles:ro"
+      - "--property=InaccessiblePaths={{ hermes_agent_home }}"
       - --property=CapabilityBoundingSet=~CAP_SYS_ADMIN
       - --setenv=HOME=/root
-      - "--setenv=HERMES_HOME={{ hermes_agent_home }}"
+      - "--setenv=HERMES_HOME={{ hermes_agent_core_home }}"
+      - --setenv=HERMES_INSTALL_STATE_DIR=
+      - --setenv=HERMES_INSTALL_ROOT=
+      - --setenv=HERMES_RUNTIME_DIR=
+      - --setenv=PYTHONPATH=
+      - --setenv=PYTHONHOME=
       - "--setenv=UV_PYTHON_INSTALL_DIR={{ hermes_agent_uv_python_install_dir }}"
       - "--setenv=UV_PYTHON_BIN_DIR={{ hermes_agent_uv_python_bin_dir }}"
-      - --setenv=HERMES_INSTALL_STATE_DIR=
       - --

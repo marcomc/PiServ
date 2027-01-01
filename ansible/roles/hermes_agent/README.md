@@ -17,13 +17,17 @@ This directory is prepared for later extraction into the planned
 - [Release selection](#release-selection)
 - [Role Variables](#role-variables)
 - [Example Playbook](#example-playbook)
+- [User-owned MCP packages](#user-owned-mcp-packages)
+- [Native managed configuration](#native-managed-configuration)
 - [Scheduled jobs](#scheduled-jobs)
 - [Dashboard Authentication](#dashboard-authentication)
+- [Desktop SSH](#desktop-ssh)
 - [Provider Login](#provider-login)
 - [Backups](#backups)
 - [Local Models](#local-models)
 - [Testing](#testing)
 - [Release](#release)
+- [Recovery validation](#recovery-validation)
 - [License](#license)
 
 ## Requirements
@@ -41,14 +45,13 @@ by default. Provider authorization is performed by the operator.
 
 ## Security Posture
 
-The default CLI allowlist contains only `memory` and `skills`. Their write paths
-still require operator approval. Terminal, file, browser, code execution, Home
-Assistant, and all other bundled toolsets are disabled.
+The initial CLI selection uses `hermes-cli` plus browser, code execution,
+delegation, session search, web and cron. Tool selection
+and memory and skill write preferences are editable by the runtime user.
 
-When enabled explicitly, the optional Home Assistant capability uses only the
-official Assist MCP endpoint. It does not enable Hermes' built-in Home
-Assistant toolset, which has direct service-call tools. The Home Assistant
-instance remains the authority for the exposed-entity policy.
+The optional Home Assistant Assist MCP connector and the optional native
+Home Assistant plugin are configured independently. The plugin can call
+Home Assistant services directly; provision its credentials separately.
 
 Hermes runs as the non-login `hermes-agent` system user. Its systemd services
 use a private state directory, `NoNewPrivileges`, a cleared capability set, and
@@ -115,12 +118,19 @@ Until then, include the local role by its role directory name:
 | `hermes_agent_group` | `hermes-agent` | Runtime group. |
 | `hermes_agent_home` | `/var/lib/hermes-agent` | Private persistent state. |
 | `hermes_agent_install_dir` | `/usr/local/lib/hermes-agent` | Root-owned Hermes checkout. |
-| `hermes_agent_managed_config_path` | install-tree artifact | Regular non-symlink configuration published as `root:{{ hermes_agent_group }}` mode `0640` and bound read-only over runtime `config.yaml`. |
+| `hermes_agent_managed_dir` | `{{ hermes_agent_install_dir }}/.hermes-managed` | Root-owned native managed scope, mode `0750`. |
+| `hermes_agent_service_inaccessible_paths` | `[]` | Optional additional paths masked from managed services. |
+| `hermes_agent_backup_external_files` | `[]` | Explicit root-owned private credential files included in backups. |
+| `hermes_agent_backup_external_artifact_files` | `[]` | Explicit external files streamed by the unprivileged backup service. |
+| `hermes_agent_reseed_home_assistant_mcp` | `false` | Restore the configured Home Assistant connector for one run. |
+| `hermes_agent_managed_config_path` | `{{ hermes_agent_managed_dir }}/config.yaml` | Root-owned managed overlay, mode `0640`. |
 | `hermes_agent_venv_state_file` | `{{ hermes_agent_install_dir }}/.hermes-venv-managed.yml` | Root-private revision and digest record for the installed virtual environment. |
 | `hermes_agent_expected_repo_origin` | canonical upstream URL | Required origin for an existing checkout. |
 | `hermes_agent_binary_path` | `/usr/local/bin/hermes` | Fixed Hermes CLI path installed upstream. |
 | `hermes_agent_repo_version` | `latest` | Resolve the latest stable GitHub release on each run, or specify a full commit SHA. |
 | `hermes_agent_version` | `latest` | Expected CLI version when explicitly pinning a commit. |
+| `hermes_agent_python_extras` | `[]` | Hermes PM extras maintained in the service user's environment; an omitted extra is not removed. |
+| `hermes_agent_python_extra_imports` | `{}` | Requested extra names mapped to modules that must import from the selected environment; failed imports trigger native PM repair. |
 | `hermes_agent_installer_url` | upstream commit URL | Installer URL for an explicit pin. |
 | `hermes_agent_installer_path` | `/usr/local/libexec/hermes-agent-installer` | Root-owned local installer path outside shared temporary directories. |
 | `hermes_agent_uv_python_install_dir` | `/usr/local/share/uv/python` | uv Python runtime directory. |
@@ -146,8 +156,10 @@ Until then, include the local role by its role directory name:
 | `hermes_agent_home_assistant_mcp_token_env_var` | `HASS_MCP_TOKEN` | Token variable name referenced from the managed config. |
 | `hermes_agent_home_assistant_mcp_timeout` | `30` | Per-request MCP timeout in seconds (`1`-`300`). |
 | `hermes_agent_home_assistant_mcp_connect_timeout` | `15` | Initial MCP connection timeout in seconds (`1`-`60`, no greater than the request timeout). |
-| `hermes_agent_enabled_toolsets` | `memory`, `skills` | Explicit CLI allowlist. |
-| `hermes_agent_disabled_toolsets` | role list | Explicitly disabled bundled toolsets. |
+| `hermes_agent_enabled_toolsets` | Native CLI composite and requested opt-ins | Initial CLI selection in the user configuration. |
+| `hermes_agent_disabled_toolsets` | `[]` | Initial disabled toolsets in the user configuration. |
+| `hermes_agent_bootstrap_plugins` | `[]` | Native catalog names to install and enable once, e.g. `[homeassistant]`. |
+| `hermes_agent_reseed_bootstrap_plugins` | `false` | Reinstall missing requested plugins for this run. Preserve disabled installations. |
 | `hermes_agent_dashboard_public_url` | Empty | Canonical HTTPS origin for a reverse proxy. Requires managed dashboard authentication. |
 | `hermes_agent_dashboard_secondary_url` | Empty | Optional independent HTTPS origin without a port. Requires loopback, managed authentication and `ss`. Shares the main dashboard policy and home on port 9120. |
 | `hermes_agent_dashboard_host` | `127.0.0.1` | Dashboard bind address. |
@@ -175,6 +187,7 @@ Until then, include the local role by its role directory name:
 | `hermes_agent_codex_binary_path` | `/usr/local/bin/codex` | Active Codex CLI symlink. |
 | `hermes_agent_codex_home` | `{{ hermes_agent_home }}/codex` | Private Codex state directory. |
 | `hermes_agent_manage_backup` | `false` | Install a scheduled Hermes-state backup timer. |
+| `hermes_agent_defer_backup` | `false` | Defer backup reconciliation, preserving existing units and timers. |
 | `hermes_agent_backup_group` | empty | Existing group permitted to access the backup path. |
 | `hermes_agent_backup_dir` | `/var/backups/hermes-agent` | Backup archive directory. |
 | `hermes_agent_backup_service_name` | `hermes-agent-backup.service` | Role-marked backup systemd service target. |
@@ -241,51 +254,151 @@ in both normal and check mode.
 The backup group and directory are deployment values. Do not put host-specific
 mount paths, credentials, or provider tokens into the role defaults.
 
+## User-owned MCP packages
+
+Hermes resolves bare `uvx` commands through its own package manager on
+supported platforms. Configure MCP commands and arguments in the private user
+configuration. Pin package versions when reproducibility is required.
+The role does not install or remove individual MCP packages or change their
+credentials. Clients that delegate to the active Gateway use its configured
+connectors, runtime identity and effective permissions.
+
+## Native managed configuration
+
+The dashboard and Gateway use the root-owned native overlay while
+`config.yaml` stays private and writable. Models, providers, fallbacks,
+plugins, connectors, skills and scheduled jobs belong to the user. The managed
+policy retains dashboard authentication. Models, toolsets, memory and skill
+approval settings are user preferences. Initial provisioning seeds memory and
+profile enablement, disables write approval for memory and skills, and enables
+the agent-created skill guard. Subsequent runs preserve user changes. Hermes
+expands its native CLI composite; MCP selections follow Hermes rules.
+When managed provenance is enabled, validation requires its plugin to be
+enabled in the user configuration and rejects an explicit disablement.
+
+The role accepts a list of native catalog names in
+`hermes_agent_bootstrap_plugins`. It installs and enables each missing plugin
+as the service user, including its declared dependencies. It adopts an
+existing installation without changing its enabled state. A private receipt
+preserves manual removal across deployments. To reinstall missing entries,
+use `hermes_agent_reseed_bootstrap_plugins: true` for one run. Resolve an
+interrupted installation with the native CLI before retrying if its
+registration is incomplete.
+
+The administrator owns the checkout and its separate installer home at
+`{{ hermes_agent_home }}-core`. The service group has read access to the
+core interpreter and install stamp. The service identity manages its own
+tools and package environments under the user home. Run plugin and package
+commands with that identity, the same `HOME` and `HERMES_HOME`, and the
+configured `HERMES_MANAGED_DIR`. Leave `HERMES_INSTALL_STATE_DIR` unset.
+The native launcher selects and leases the current dependency generation.
+Restart the dependent services after package changes to activate the new
+generation. Rerun the role to reconcile them with the current selection.
+The role adopts an existing valid user environment, initializes a fresh one
+and synchronizes packages on a core revision change.
+It checks known service PM paths before runtime replacement and refuses
+incompatible ownership or file types. Preserve and migrate existing state
+separately before retrying. Check mode reports pending bootstrap and defers
+dependent runtime validation; it cannot establish that the future runtime works.
+
+On initial provisioning, `hermes_agent_manage_home_assistant_mcp` seeds an
+initially enabled Home Assistant connector. A durable
+`.hermes-mcp-bootstrap-v1` marker is saved inside the home and included in
+backups. Once initialized, convergence does not recreate or overwrite the
+connector. To restore the configured definition deliberately, set
+`hermes_agent_reseed_home_assistant_mcp: true` for one run and remove the
+variable afterward. The role fails if an existing managed installation loses
+its bootstrap marker. Restore the marker and configuration together, or use
+the explicit reseed operation after reviewing the state. If initial migration
+is interrupted, a pending marker stops retries. Review the saved configuration
+and private pre-migration copy before recovering the marker and retrying.
+
+Migration retains existing user values and fills absent values from the legacy
+policy and installation defaults. A private `config.yaml.pre-overlay-*` copy
+preserves the original bytes. The legacy `.hermes-config.yaml` is retained for
+recovery. Complete any pending dashboard rotation before migration.
+
+The startup guard runs with the selected Hermes Python for native loader imports
+and loads PyYAML from the root-controlled Debian `python3-yaml` package. It does
+not add the system package directory to the venv search path or modify the PM
+environment. The guard authenticates the managed path and checks the native
+loader's effective dashboard authentication policy. A Hermes release without the
+required managed-scope API fails startup. Restart services after policy changes.
+Additional service-specific credential masks can be supplied through
+`hermes_agent_service_inaccessible_paths` by the consuming deployment.
+
+Dependent clients must use the same effective configuration. WebUI versions
+that read raw YAML require an integration change to apply the native overlay
+for reads while writing only the user file. External integration tasks and
+SSH wrappers must use the current paths and avoid full-file binds.
+
+Scheduled backups include the user home, the overlay, the startup guard and
+its tool policy and runtime provenance record.
+`hermes_agent_backup_external_files` may list exact, private, root-owned
+regular files outside the home, including external integration credentials
+and WebUI's `.hermes-webui-password` and `.env`. The role validates their paths,
+ancestors, ownership and permissions before service changes, then validates
+them again during each backup. Sources are staged temporarily for the
+unprivileged archive writer and included in the private archive. The archive
+contains the source path and file metadata as well as file contents. An
+isolated restore places these files under `.hermes-external-files/`, with an
+`inventory.json` mapping. An administrator must review and restore each file
+to its original location. Restore the WebUI password and environment together
+so that the existing password is preserved.
+
+User data includes nested virtual environments, dependencies and Git metadata.
+Backups retain the selected native workspace and lockfile, package selection,
+optional-package preferences, tool store and bootstrap receipts. The writer
+uses both native publication locks until verification. A concurrent update
+can defer a backup. Generated environments, previous generations, nested
+backups, transient downloader locks and standard `cache/uv`, `cache/pnpm`
+and `.cache/uv` caches are excluded. Other cache data stays in scope.
+
+Extract into a private empty directory on disk. For recovery, provide the
+same UID/GID and install the recorded core revision at the original checkout
+path. With all consumers stopped, restore the home at its recorded location
+and run the role. The recovery marker binds the archived package inputs to
+the home, checkout and revision. The role verifies it before and after native
+`pm repair` and removes it only after accepting the new generation. Keep
+the archive until the restored configuration, plugins and services have been
+validated. Package sources must be reachable to rebuild missing dependencies.
+The archive does not include the separate administrator-owned core.
+
+External artifacts must also be visible inside the backup service. Paths under
+`/home`, `/root`, `/run/user`, `/tmp` and `/var/tmp` are rejected because
+`ProtectHome` or `PrivateTmp` hides or replaces them.
+
+External paths are not automatically captured. Register individual external model or other artifact files using
+`hermes_agent_backup_external_artifact_files`. The unprivileged backup service
+streams readable files directly into the archive and records their original
+paths and metadata under `.hermes-external-artifacts/`. It does not stage
+large files in `/run`.
+
+External symlink targets are not copied automatically. Backups fail when a
+plugin, skill or scheduled-job tree points outside the home unless the target
+is an explicitly registered artifact file. Inventory those resources and
+maintain a verified reinstall or separate backup before relying on recovery.
+The external credential option is limited to root-owned private files up to
+1 MiB. Both external options accept files only. Register every required file
+and keep a separate recovery plan for external directories and symlink targets. Verify Desktop/backend, WebUI and Gateway
+catalogs and a complete isolated restore before deployment.
+
 ## Scheduled jobs
 
-First converge the Agent with `cronjob` enabled in the CLI toolset and absent
-from the disabled toolsets. Then include the role as root with
+Enable `cronjob` in the user CLI toolset when scheduled jobs should run. The
+role resolves the effective selection using the installed Hermes runtime.
+Include the role as root with
 `tasks_from: gateway.yml`. Pass the same home, installation directory, user,
 group and read-only workspace bindings used by the dashboard.
 
-The entry point verifies the managed policy against the runtime copy and
+The entry point verifies the managed policy and writable user configuration and
 selects the installed Python from package-manager state or a legacy virtual
-environment. It starts and enables `hermes-gateway.service` and waits for
-`cron status` to confirm automatic execution. It rejects foreign units,
+environment. It starts and enables `hermes-gateway.service`. When the user enables
+`cronjob`, it waits for `cron status` to confirm automatic execution. It rejects foreign units,
 overrides and incomplete installations. The separate `webui-runtime.yml`
 entry point validates this shared runtime for a dependent WebUI without
 managing its service. Rerun dependent entry points after upgrades or changes
 to the shared policy, workspace bindings or service credentials.
-
-The Gateway follows the installed policy for the `unifi-network` CLI
-toolset. It masks `/etc/unifi-network-mcp` when the integration is disabled.
-When enabled, it runs the installed UniFi launcher's `--check-credentials`
-probe in the Gateway mount namespace with the service UID, GID and groups.
-Upgrade the UniFi role first. Its launcher checks the configured API key and
-any required session password without reading their contents.
-
-The installer withdraws the previous runtime record before modifying the
-checkout. It publishes the replacement only after verifying the revision,
-interpreter and dependencies. The Agent, Gateway and WebUI use the same
-checkout validator. It checks the root-owned directory chain and Git metadata
-before running Git. Use a dedicated full or partial clone with a single
-configured origin, standard tracking branches and no local hooks, includes,
-external object stores or custom filters. Linked worktrees and shared Git
-objects are unsupported. The validator compares the complete index and tracked
-files against the commit, allowing removal of the upstream recovery marker.
-Each service checks the revision and dependency fingerprint against the private
-record.
-The package manager can reuse a damaged environment on reinstall. If its record
-is stale or missing, restore a verified checkout, package environment and
-matching record together before rerunning the role. An upgrade from a
-package-managed checkout must select a new environment.
-
-The role derives a runtime generation from the interpreter environment path
-and the root-private revision and dependency record. The dashboard and
-Gateway compare it with the running process, and the messaging bridge
-includes it in its restart record. The WebUI entry point exports the same
-generation. A rerun therefore recovers a missed restart even when the
-interpreter path and managed policy are unchanged.
 
 ## Dashboard Authentication
 
@@ -320,8 +433,10 @@ sudo -u hermes-agent -H env \
 For `openai-api`, provision `OPENAI_API_KEY` in the runtime user's private
 Hermes `.env` file, or supply `hermes_agent_openai_api_key` from an Ansible
 Vault or other protected variable source. The role preserves existing entries
-when this variable is empty and checks for a key when the API provider is the
-default. Never commit the key. API billing and ChatGPT OAuth quotas are separate.
+when this variable is empty. A nonempty value updates the private `.env` even
+when the managed overlay already exists. The role checks for a key when the API
+provider is the default during initial provisioning or when a value is supplied.
+Never commit the key. API billing and ChatGPT OAuth quotas are separate.
 
 ## Backups
 
@@ -351,6 +466,29 @@ services. It also validates bounded memory/address-space settings and their
 ordering before rendering systemd units. A host that cannot complete a guarded
 64K provider proof while preserving its protected-service reserve is not a
 supported local-model provider target.
+
+## Desktop SSH
+
+The optional `desktop-ssh` task entry point configures a dedicated SSH
+principal for Hermes Desktop. Invoke it with `include_role` and
+`tasks_from: desktop-ssh` after installing the Agent.
+
+Supply `hermes_agent_desktop_ssh_public_key` and any required
+`hermes_agent_desktop_ssh_bindings` with `source` and `destination` paths.
+Use `hermes_agent_desktop_ssh_supplementary_groups` for the service groups
+needed by the session. The launcher runs commands as the Agent user in a
+systemd sandbox. The SSH principal can forward to loopback ports and has
+access to the Agent's state through the launcher.
+
+Set `hermes_agent_desktop_ssh_environment_file` to a private, service-owned
+`.env` file under the Agent home when the session needs the Home Assistant
+token. The sandbox reads the unquoted bearer token assigned to
+`hermes_agent_desktop_ssh_environment_variable` as the Agent user.
+
+The entry point requires OpenSSH, sudo and systemd. It validates the SSH
+configuration before reloading SSH and restores managed files on failure.
+SSH reloads only when its configuration changes or a pending reload needs
+retrying after an interruption.
 
 ## Testing
 
@@ -415,6 +553,18 @@ from this directory.
 See [docs/releasing.md](docs/releasing.md). The guide applies after this role
 directory is extracted into its own public repository; it does not publish or
 import anything from the current parent repository.
+
+## Recovery validation
+
+The restore preflight reads the frozen dependency inputs as root because
+archived installer metadata can be root-owned and private. It checks the
+service-owned home and restricts reads to regular, unlinked files owned by
+the service, readable plugin declarations or recognized private root records.
+It checks service access to ordinary inputs and their directories. Native PM
+replay still runs as the service identity using the frozen workspace and lock.
+Upstream plugin provenance treats unreadable sidecars as absent during
+discovery. Plugin management commands that require those sidecars can fail.
+No ownership or permissions are changed.
 
 ## License
 

@@ -13,8 +13,8 @@
     - name: Validate the shared Agent policy and service identity
       ansible.builtin.include_tasks: validate-service-policy.yml
 
-    - name: Check scheduler policy and service ownership
-      ansible.builtin.include_tasks: validate-gateway.yml
+    - name: Authenticate Gateway unit ownership
+      ansible.builtin.include_tasks: inspect-gateway-unit.yml
 
     - name: Prepare the optional workspace mount target
       ansible.builtin.include_tasks: prepare-workspace-target.yml
@@ -50,25 +50,25 @@
         hermes_agent_policy_unit: hermes-gateway.service
         hermes_agent_policy_handler: Restart Hermes Gateway
         hermes_agent_policy_restart_required: "{{ hermes_agent_gateway_refresh_required | default(false) }}"
-        hermes_agent_policy_python: "{{ hermes_agent_runtime_venv }}/bin/python"
-        hermes_agent_policy_unifi: "{{ 'enabled' if hermes_agent_gateway_uses_unifi else 'disabled' }}"
+        hermes_agent_policy_python: >-
+          {{ hermes_agent_runtime_venv ~ '/bin/python'
+             if hermes_agent_runtime_venv == (hermes_agent_install_dir ~ '/venv') else '' }}
 
-    - name: Wait for the Hermes scheduler
-      when: not ansible_check_mode
+    - name: Wait for the Hermes scheduler when enabled
+      when:
+        - not ansible_check_mode
+        - hermes_agent_service_cron_enabled
       become: true
       become_user: "{{ hermes_agent_user }}"
       environment:
         HOME: "{{ hermes_agent_home }}"
         HERMES_HOME: "{{ hermes_agent_home }}"
-        HERMES_INSTALL_STATE_DIR: /run/hermes-gateway/install-state
+        HERMES_MANAGED_DIR: "{{ hermes_agent_managed_dir }}"
       ansible.builtin.command:
-        argv:
-          - "{{ hermes_agent_runtime_venv }}/bin/python"
-          - -B
-          - -m
-          - hermes_cli.main
-          - cron
-          - status
+        argv: >-
+          {{ ([hermes_agent_runtime_venv ~ '/bin/python', '-B', '-m', 'hermes_cli.main']
+             if hermes_agent_runtime_venv == (hermes_agent_install_dir ~ '/venv')
+             else [hermes_agent_binary_path]) + ['cron', 'status'] }}
         chdir: "{{ hermes_agent_install_dir }}"
       register: hermes_agent_gateway_cron_status
       changed_when: false
