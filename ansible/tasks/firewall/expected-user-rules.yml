@@ -13,3 +13,10 @@
         + ["ufw allow in on tailscale0 comment 'PiServ Tailscale ingress'",
            "ufw allow 41641/udp comment 'Tailscale direct UDP'"]
       }}
+
+- name: Include only the selected host web exceptions in the expected inventory
+  ansible.builtin.set_fact:
+    piserv_firewall_expected_commands: >-
+      {{ piserv_firewall_expected_commands +
+         ["ufw allow from " ~ item.0 ~ " to any port " ~ item.1 ~ " proto tcp comment 'PiServ recovery web ingress'"] }}
+  loop: "{{ piserv_firewall_recovery_web_cidrs | default([]) | product(['80', '443']) | list }}"

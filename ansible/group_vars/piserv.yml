@@ -27,6 +27,10 @@ piserv_firewall_manual_trusted_cidrs: >-
 piserv_firewall_recovery_cidrs: >-
   {{ (lookup('ansible.builtin.env', 'PISERV_RECOVERY_IPV4_CIDRS')
       | default('null', true)) | from_json }}
+# Only explicitly selected recovery networks also receive host web ingress.
+piserv_firewall_recovery_web_cidrs: >-
+  {{ (lookup('ansible.builtin.env', 'PISERV_RECOVERY_WEB_IPV4_CIDRS')
+      | default('[]', true)) | from_json }}
 piserv_firewall_excluded_cidrs: []
 piserv_firewall_additional_trusted_cidrs: []
 # In auto mode, listed physical links and their VLANs supply local prefixes.

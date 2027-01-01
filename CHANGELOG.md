@@ -4,6 +4,9 @@
 
 ## [0.8.0] - Unreleased
 
+- Allow HTTP and HTTPS from explicitly selected recovery networks while
+  retaining SSH-only access for the others and keeping Docker ingress separate.
+
 - Recognize macOS protocol-specific route flags while retaining explicit
   static-route ownership checks after Tailscale reconnects.
 

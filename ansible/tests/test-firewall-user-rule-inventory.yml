@@ -45,3 +45,18 @@
           ansible.builtin.assert:
             that:
               - ansible_failed_task.name == 'Reject unexpected or missing UFW user rules'
+
+    - name: Build commands with one SSH-only and one web-enabled recovery network
+      ansible.builtin.include_tasks: ../tasks/firewall/expected-user-rules.yml
+      vars:
+        piserv_firewall_recovery_cidrs: [198.51.100.0/24, 203.0.113.0/24]
+        piserv_firewall_recovery_web_cidrs: [203.0.113.0/24]
+
+    - name: Verify the exact web inventory without granting general ingress
+      ansible.builtin.assert:
+        that:
+          - piserv_firewall_expected_commands | length == 7
+          - >-
+            piserv_firewall_expected_commands[-2:] == [
+              "ufw allow from 203.0.113.0/24 to any port 80 proto tcp comment 'PiServ recovery web ingress'",
+              "ufw allow from 203.0.113.0/24 to any port 443 proto tcp comment 'PiServ recovery web ingress'"]
