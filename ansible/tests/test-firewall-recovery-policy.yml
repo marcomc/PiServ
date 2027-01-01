@@ -102,3 +102,27 @@
         piserv_firewall_trusted_networks_mode: manual
         piserv_firewall_excluded_cidrs: [198.51.100.0/24]
         piserv_firewall_recovery_cidrs: [198.51.100.0/24]
+
+    - name: Accept one selected recovery web network
+      ansible.builtin.include_tasks: ../tasks/firewall/resolve-recovery-policy.yml
+      vars:
+        piserv_firewall_trusted_networks_mode: manual
+        piserv_firewall_recovery_cidrs: [198.51.100.0/25, 198.51.100.128/25]
+        piserv_firewall_recovery_web_cidrs: [198.51.100.0/25]
+
+    - name: Reject a web exception broader than the selected recovery network
+      block:
+        - name: Validate an unapproved web supernet
+          ansible.builtin.include_tasks: ../tasks/firewall/resolve-recovery-policy.yml
+          vars:
+            piserv_firewall_trusted_networks_mode: manual
+            piserv_firewall_recovery_cidrs: [198.51.100.0/25]
+            piserv_firewall_recovery_web_cidrs: [198.51.100.0/24]
+        - name: Fail if the web exception broadened recovery access
+          ansible.builtin.fail:
+            msg: Unapproved web network accepted.
+      rescue:
+        - name: Verify the exact recovery membership check rejected the network
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name == 'Require each web network to match an approved recovery prefix'

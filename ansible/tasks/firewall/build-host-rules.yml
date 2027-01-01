@@ -19,6 +19,14 @@
            'protocol': 'tcp', 'comment': 'PiServ recovery SSH ingress'}] }}
   loop: "{{ piserv_firewall_recovery_cidrs | default([]) }}"
 
+- name: Allow host HTTP and HTTPS from selected recovery networks
+  ansible.builtin.set_fact:
+    piserv_firewall_host_rules: >-
+      {{ piserv_firewall_host_rules +
+         [{'rule': 'allow', 'from_ip': item.0, 'to_port': item.1,
+           'protocol': 'tcp', 'comment': 'PiServ recovery web ingress'}] }}
+  loop: "{{ piserv_firewall_recovery_web_cidrs | default([]) | product(['80', '443']) | list }}"
+
 - name: Assemble PiServ firewall policy
   ansible.builtin.set_fact:
     piserv_firewall_rules: >-

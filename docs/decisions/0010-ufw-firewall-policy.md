@@ -28,7 +28,7 @@ default netfilter mode.
 | Routed default | Deny |
 | Logging | Low |
 | Trusted IPv4 host ingress | Allow all ports and protocols from selected networks on any interface |
-| Recovery IPv4 host ingress | Allow SSH TCP `22` only |
+| Recovery IPv4 host ingress | SSH TCP `22`, plus TCP `80` and `443` for explicitly selected recovery prefixes |
 | Jackett Docker ingress | Allow TCP `9117` from trusted IPv4 networks and `tailscale0` |
 | LAN IPv6 ingress | Deny by default |
 | Tailnet ingress | Allow traffic arriving on `tailscale0` |

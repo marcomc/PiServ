@@ -8,6 +8,7 @@
 - [Apply](#apply)
 - [Verify](#verify)
 - [Change Rules](#change-rules)
+  - [Recovery web validation](#recovery-web-validation)
 - [Recovery](#recovery)
 - [Observed PiServ State](#observed-piserv-state)
 
@@ -24,7 +25,7 @@ Tailscale administration access.
 | Outgoing host traffic | Allowed |
 | Routed traffic | Default denied; Tailscale and Docker may accept packets before UFW |
 | Trusted IPv4 host ingress | Allowed on all ports and protocols, regardless of ingress interface |
-| Recovery IPv4 host ingress | SSH TCP `22` only |
+| Recovery IPv4 host ingress | SSH TCP `22`, optional host TCP `80` and `443` per selected prefix |
 | Jackett TCP `9117` | Docker permits trusted IPv4 networks and `tailscale0` |
 | IPv6 LAN ingress | Denied by default |
 | Ingress on `tailscale0` | Allowed |
@@ -110,7 +111,7 @@ An exclusion must match a discovered network and cannot overlap any remaining
 trusted network. In `manual` mode, only
 `piserv_firewall_manual_trusted_cidrs` is used for trusted ingress. Inactive
 mode settings are ignored. Tailscale discovery is independent of the host
-selection. Recovery networks allow SSH on TCP `22` only and must not overlap
+selection. Recovery networks allow SSH on TCP `22` by default and must not overlap
 trusted networks or active automatic exclusions.
 
 IPv4 prefixes are calculated from each selected interface, including multiple
@@ -193,6 +194,14 @@ source and export them as JSON arrays in `PISERV_TRUSTED_IPV4_CIDRS` and
 Automatic interface discovery cannot identify routed trusted networks and can
 include a recovery interface. Use the default manual policy for this topology.
 
+For host web access, export `PISERV_RECOVERY_WEB_IPV4_CIDRS` as a JSON list
+of exact prefixes from the approved recovery list on every deployment.
+Use the network source to derive the prefixes. Omitting the variable or
+setting it to `[]` restores SSH-only access on the next firewall deployment.
+The exception covers all host listeners on TCP `80` and `443`. It does not
+create a listener, change Docker access or grant general trusted ingress.
+Use HTTPS for Hermes.
+
 Preview both playbooks with the same environment:
 
 ```sh
@@ -212,7 +221,24 @@ trusted networks, run both the firewall and Jackett playbooks to update both
 ingress paths. IPv6 management access requires a separately reviewed dual-stack
 policy.
 
+### Recovery web validation
+
+On PiServ, `ansible-playbook ansible/playbooks/firewall.yml --check --diff`
+showed only two additional host rules and the role's fact-triggered reset.
+After verifying the exact existing inventory and separate SSH access, the
+additive deployment used `--skip-tags ufw-configure-reset` once. The normal
+playbook then reported `changed=0`. Do not skip the reset for removals.
+
+An interface-bound `curl` to the dashboard returned the HTTPS login redirect
+on Ethernet, Wi-Fi and Tailscale. SSH still worked, UFW blocked an unrelated
+management port and the Docker chain was unchanged. Port 80 refused the
+connection because there was no HTTP listener. Keep using HTTPS.
+
 ## Recovery
+
+If a deployment stops between publishing UFW facts and rebuilding the rules,
+compare `sudo ufw show added` with the declared inventory before retrying.
+Unchanged facts alone cannot prove that stale exceptions were revoked.
 
 If a rule change blocks ordinary LAN access, connect through the already
 verified Tailscale path or use the physical touchscreen and keyboard.
