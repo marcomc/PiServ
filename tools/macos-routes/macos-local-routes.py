@@ -316,7 +316,8 @@ def route_table_inspection(output, target=None):
         valid = (len(fields) >= 4
                  and (fields[0] == 'default' or fields[0].startswith('link#')
                       or re.fullmatch(r'(?:\d{1,3}\.){1,3}\d{1,3}(?:/\d+)?', fields[0]))
-                and re.fullmatch(r'[A-Za-z]+', fields[2])
+                # netstat uses 1, 2 and 3 for protocol-specific route flags.
+                and re.fullmatch(r'[A-Za-z123]+', fields[2])
                 and 'U' in fields[2])
         if valid:
             rows.append(tuple(fields[:4]))
@@ -353,7 +354,7 @@ def route_matches(address, route):
                 malformed_field = True
             elif match.group(1):
                 values = match.group(1).split(',')
-                if all(re.fullmatch(r'[A-Za-z]+', value) for value in values):
+                if all(re.fullmatch(r'(?:[A-Za-z]+|PROTO[123])', value) for value in values):
                     flags = set(values)
                 else:
                     malformed_field = True

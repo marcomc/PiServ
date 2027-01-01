@@ -212,6 +212,17 @@ class RouteTests(unittest.TestCase):
                 [], 0, lookup, '')):
             self.assertIsNone(routes.route_matches(ADDRESS, LAN))
 
+    def test_unknown_numeric_lookup_flags_are_unknown(self):
+        for flag in ('PROTO4', 'GATEWAY3'):
+            lookup = ('destination: 198.51.100.7\n'
+                      'gateway: 192.0.2.1\n'
+                      'interface: en1\n'
+                      f'flags: <UP,GATEWAY,HOST,{flag}>\n')
+            with self.subTest(flag=flag), patch.object(
+                    routes, 'run', return_value=subprocess.CompletedProcess(
+                        [], 0, lookup, '')):
+                self.assertIsNone(routes.route_matches(ADDRESS, LAN))
+
     def test_cloned_host_cache_is_not_an_explicit_pending_route(self):
         table = ("Destination        Gateway       Flags Netif\n"
                  "198.51.100.7      192.0.2.1    UHLWI en1\n")
@@ -220,18 +231,29 @@ class RouteTests(unittest.TestCase):
             self.assertFalse(routes.host_route_exists(ADDRESS))
 
     def test_static_route_and_cloned_cache_for_same_target_are_not_ambiguous(self):
-        table = ("Destination        Gateway       Flags Netif\n"
-                 "198.51.100.7      192.0.2.1    UGHS  en1\n"
-                 "198.51.100.7      192.0.2.1    UHWIi en1\n")
-        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
-                [], 0, table, '')):
-            self.assertTrue(routes.host_route_exists(ADDRESS))
+        header = "Destination        Gateway       Flags Netif\n"
+        static = "198.51.100.7      192.0.2.1    UGHS   en1\n"
+        cache = "198.51.100.7      link#42      UHW3Ig utun4\n"
+        for rows in (static + cache, cache + static):
+            with self.subTest(rows=rows), patch.object(
+                    routes, 'run', return_value=subprocess.CompletedProcess(
+                        [], 0, header + rows, '')):
+                self.assertTrue(routes.host_route_exists(ADDRESS))
+
+    def test_numeric_protocol_cache_alone_is_not_owned(self):
+        for flag in '123':
+            table = ("Destination        Gateway       Flags Netif\n"
+                     f"198.51.100.7      link#42      UHW{flag}Ig utun4\n")
+            with self.subTest(flag=flag), patch.object(
+                    routes, 'run', return_value=subprocess.CompletedProcess(
+                        [], 0, table, '')):
+                self.assertIs(routes.host_route_exists(ADDRESS), False)
 
     def test_pending_static_route_with_cloned_cache_stays_manual(self):
         routes.save_state({ADDRESS: LAN}, routes.PENDING)
         table = ("Destination        Gateway       Flags Netif\n"
                  "198.51.100.7      192.0.2.1    UGHS  en1\n"
-                 "198.51.100.7      192.0.2.1    UHWIi en1\n")
+                 "198.51.100.7      link#42      UHW3Ig utun4\n")
         with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
                 [], 0, table, '')):
             with self.assertRaisesRegex(ValueError, 'Ambiguous'):
@@ -239,23 +261,26 @@ class RouteTests(unittest.TestCase):
         self.assertTrue(routes.PENDING.exists())
 
     def test_route_match_accepts_static_route_with_cloned_cache(self):
-        lookup = ("destination: 198.51.100.7\n"
-                  "gateway: 192.0.2.1\n"
-                  "interface: en1\n"
-                  "flags: <UP,GATEWAY,HOST,DONE,WASCLONED,IFSCOPE,IFREF,GLOBAL>\n")
-        table = ("Destination        Gateway       Flags Netif\n"
-                 "198.51.100.7      192.0.2.1    UGHS  en1\n"
-                 "198.51.100.7      192.0.2.1    UHWIi en1\n")
-        with patch.object(routes, 'run', side_effect=[
-                subprocess.CompletedProcess([], 0, lookup, ''),
-                subprocess.CompletedProcess([], 0, table, '')]):
-            self.assertTrue(routes.route_matches(ADDRESS, LAN))
+        header = "Destination        Gateway       Flags Netif\n"
+        static = "198.51.100.7      192.0.2.1    UGHS   en1\n"
+        cache = "198.51.100.7      link#42      UHW3Ig utun4\n"
+        for flag in '123':
+            lookup = ("destination: 198.51.100.7\n"
+                      "gateway: 192.0.2.1\n"
+                      "interface: en1\n"
+                      f"flags: <UP,GATEWAY,HOST,DONE,WASCLONED,IFSCOPE,IFREF,GLOBAL,PROTO{flag}>\n")
+            for rows in (static + cache, cache + static):
+                with self.subTest(flag=flag, rows=rows), patch.object(
+                        routes, 'run', side_effect=[
+                            subprocess.CompletedProcess([], 0, lookup, ''),
+                            subprocess.CompletedProcess([], 0, header + rows, '')]):
+                    self.assertTrue(routes.route_matches(ADDRESS, LAN))
 
     def test_multiple_static_target_routes_remain_ambiguous_with_cache(self):
         table = ("Destination        Gateway       Flags Netif\n"
                  "198.51.100.7      192.0.2.1    UGHS  en1\n"
                  "198.51.100.7      192.0.2.2    UGHS  en2\n"
-                 "198.51.100.7      192.0.2.1    UHWIi en1\n")
+                 "198.51.100.7      link#42      UHW3Ig utun4\n")
         with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
                 [], 0, table, '')):
             self.assertIsNone(routes.host_route_exists(ADDRESS))
@@ -269,7 +294,7 @@ class RouteTests(unittest.TestCase):
                   "flags: <UP,GATEWAY,HOST,DONE,WASCLONED,IFSCOPE,IFREF,GLOBAL>\n")
         table = ("Destination        Gateway       Flags Netif\n"
                  "198.51.100.7      192.0.2.1    UGHS  en1\n"
-                 "198.51.100.7      192.0.2.1    UHWIi en1\n")
+                 "198.51.100.7      link#42      UHW3Ig utun4\n")
         with patch.object(routes, 'inspect', return_value=view), patch.object(
                 routes, 'route_interface', return_value='utun4'), patch.object(
                 routes, 'run', side_effect=[
@@ -298,6 +323,13 @@ class RouteTests(unittest.TestCase):
     def test_target_row_with_unusable_flags_is_unknown(self):
         table = ('Destination        Gateway       Flags Netif\n'
                  '198.51.100.7      192.0.2.1    garbage en1\n')
+        with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, table, '')):
+            self.assertIsNone(routes.host_route_exists(ADDRESS))
+
+    def test_target_row_with_unknown_numeric_flag_is_unknown(self):
+        table = ('Destination        Gateway       Flags Netif\n'
+                 '198.51.100.7      192.0.2.1    UHW4  en1\n')
         with patch.object(routes, 'run', return_value=subprocess.CompletedProcess(
                 [], 0, table, '')):
             self.assertIsNone(routes.host_route_exists(ADDRESS))
