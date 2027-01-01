@@ -46,7 +46,8 @@ The helper uses system DNS and verifies HTTPS with normal certificate
 validation. When an authenticated Tailscale route is selected, it can install
 a single host route over a separately verified LAN interface. It removes its
 own override when the address or LAN path changes and checks the actual
-fallback. With Tailscale off it leaves ordinary LAN routing alone. Missing or
+fallback. With Tailscale off it retains an existing verified LAN override while
+that path remains healthy; it does not create a new override. Missing or
 ambiguous system DNS, untrusted TLS and unavailable paths are reported.
 
 The Tailscale status subprocess sets `TAILSCALE_BE_CLI=1`, the

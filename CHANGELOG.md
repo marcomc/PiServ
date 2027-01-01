@@ -4,6 +4,9 @@
 
 ## [0.8.0] - Unreleased
 
+- Preserve a verified owned LAN route when Tailscale stops, until the address
+  or LAN path changes or the service becomes unavailable.
+
 - Pass the managed policy directory to the WebUI inspector and normalize its
   script output during LAN HTTPS preflight.
 
