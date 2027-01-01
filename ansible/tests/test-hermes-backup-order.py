@@ -236,8 +236,43 @@ class BackupOrderTest(unittest.TestCase):
                 path.write_text("synthetic\n")
                 path.chmod(original)
 
+    def test_existing_account_uses_intended_groups_then_actual_access(self):
+        import grp
+        import pwd
+        self.install_fixture()
+        account = pwd.getpwnam("nobody")
+        backup = grp.getgrnam("backup")
+        self.assertNotIn(backup.gr_gid, os.getgrouplist("nobody", account.pw_gid))
+        self.variables["hermes_agent_backup_group"] = backup.gr_name
+        self.variables["hermes_agent_runtime_user_available"] = True
+        os.chown(self.artifact, 0, backup.gr_gid)
+        self.artifact.chmod(0o640)
+        self.write_play("validate-backup-artifacts-preflight.yml")
+        self.run_play(check=True)
+        self.run_play()
+        self.variables["hermes_agent_backup_identity_pending"] = True
+        self.write_play("backup-finalize.yml")
+        self.assertIn("Backup finalization is deferred", self.run_play(check=True))
+        self.run_play(success=False)
+        self.assertFalse(self.timer.exists())
+        del self.variables["hermes_agent_backup_identity_pending"]
+        self.write_play("validate-backup-artifacts.yml")
+        self.run_play(success=False)
+        subprocess.run(["usermod", "-aG", backup.gr_name, "nobody"], check=True)
+        try:
+            self.run_play()
+            self.variables["hermes_agent_backup_group"] = "nogroup"
+            self.write_play("validate-backup-artifacts-preflight.yml")
+            self.run_play(success=False)
+            os.chown(self.artifact, account.pw_uid, account.pw_gid)
+            self.artifact.chmod(0o600)
+            self.run_play()
+        finally:
+            subprocess.run(["gpasswd", "-d", "nobody", backup.gr_name], check=True)
+
     def test_uncreated_account_rejects_unreadable_artifact(self):
         self.install_fixture()
+        self.variables["hermes_agent_user"] = "fixture-absent-user"
         self.artifact.chmod(0o600)
         tasks = [
             {"name": "Record absent account", "ansible.builtin.set_fact": {

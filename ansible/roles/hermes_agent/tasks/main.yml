@@ -61,12 +61,6 @@
   vars:
     hermes_agent_runtime_user_phase: preflight
 
-- name: Record the existing runtime identity for backup preflight
-  ansible.builtin.set_fact:
-    hermes_agent_runtime_user_available: >-
-      {{ (ansible_facts.getent_passwd | default({})).get(hermes_agent_user) is not none }}
-  when: hermes_agent_manage_backup
-
 - name: Validate external artifacts before runtime identity changes
   ansible.builtin.import_tasks: validate-backup-artifacts-preflight.yml
 
@@ -75,8 +69,15 @@
   vars:
     hermes_agent_runtime_user_phase: mutate
 
+- name: Report pending backup access checks for identity changes
+  ansible.builtin.debug:
+    msg: Actual backup access will be verified after runtime account reconciliation.
+  when: hermes_agent_backup_identity_pending | default(false) | bool
+
 - name: Validate backup access and external artifacts
-  when: not hermes_agent_defer_backup | bool
+  when:
+    - not hermes_agent_defer_backup | bool
+    - not ansible_check_mode or not (hermes_agent_backup_identity_pending | default(false) | bool)
   block:
     - name: Validate Hermes Agent runtime access to backup storage
       ansible.builtin.include_tasks: validate-backup-access.yml
