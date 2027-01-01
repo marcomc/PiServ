@@ -1,4 +1,7 @@
 ---
+- name: Validate Hermes Agent backup policy and unit names
+  ansible.builtin.import_tasks: validate-backup-policy.yml
+
 - name: Determine whether backup verification needs the pending runtime or identity
   ansible.builtin.set_fact:
     hermes_agent_backup_preview_pending: >-

@@ -127,63 +127,8 @@
       - hermes_agent_enabled_toolsets is sequence and hermes_agent_enabled_toolsets is not string
       - hermes_agent_disabled_toolsets is sequence and hermes_agent_disabled_toolsets is not string
       - hermes_agent_enabled_toolsets | intersect(hermes_agent_disabled_toolsets) | length == 0
-      - not hermes_agent_manage_backup or hermes_agent_backup_group | length > 0
       - hermes_agent_dashboard_port >= 1
       - hermes_agent_dashboard_port <= 65535
-      - hermes_agent_dashboard_service_name is match('^[A-Za-z0-9][A-Za-z0-9_.@-]*\.service$')
-      - hermes_agent_backup_service_name is match('^[A-Za-z0-9][A-Za-z0-9_.@-]*\.service$')
-      - hermes_agent_backup_timer_name is match('^[A-Za-z0-9][A-Za-z0-9_.@-]*\.timer$')
-      - hermes_agent_dashboard_service_name != hermes_agent_backup_service_name
-      - hermes_agent_dashboard_service_name != hermes_agent_backup_timer_name
-      - hermes_agent_backup_service_name != hermes_agent_backup_timer_name
-      - hermes_agent_backup_stage_service_name is match('^[A-Za-z0-9][A-Za-z0-9_.@-]*\\.service$')
-      - hermes_agent_backup_stage_service_name != hermes_agent_backup_service_name
-      - hermes_agent_backup_stage_service_name != hermes_agent_dashboard_service_name
-      - >-
-        hermes_agent_backup_stage_service_name not in
-        (hermes_agent_local_models |
-        map(attribute='id') |
-        map('regex_replace', '^(.*)$', 'hermes-local-model-\\1.service') | list)
-      - >-
-        hermes_agent_dashboard_service_managed_state_file !=
-        hermes_agent_backup_service_managed_state_file
-      - >-
-        hermes_agent_dashboard_service_managed_state_file !=
-        hermes_agent_backup_timer_managed_state_file
-      - >-
-        hermes_agent_backup_service_managed_state_file !=
-        hermes_agent_backup_timer_managed_state_file
-      - >-
-        hermes_agent_dashboard_service_name not in
-        (hermes_agent_local_models |
-        map(attribute='id') |
-        map('regex_replace', '^(.*)$', 'hermes-local-model-\\1.service') | list)
-      - >-
-        hermes_agent_backup_service_name not in
-        (hermes_agent_local_models |
-        map(attribute='id') |
-        map('regex_replace', '^(.*)$', 'hermes-local-model-\\1.service') | list)
-      - hermes_agent_backup_retention_days >= 1
-      - hermes_agent_backup_retention_days <= 3650
-      - hermes_agent_backup_randomized_delay is match('^[1-9][0-9]*(us|ms|s|m|h|d|w)$')
-      - >-
-        (
-          hermes_agent_backup_randomized_delay |
-          regex_replace('^([0-9]+).*$','\\1') | int
-        ) * {
-          'us': 0.000001,
-          'ms': 0.001,
-          's': 1,
-          'm': 60,
-          'h': 3600,
-          'd': 86400,
-          'w': 604800
-        }.get(
-          hermes_agent_backup_randomized_delay | regex_replace('^[0-9]+', ''),
-          86401
-        ) <= 86400
-      - hermes_agent_backup_timezone is match('^[A-Za-z_]+(/[A-Za-z_+-]+)*$')
-      - hermes_agent_backup_on_calendar is not search('[\r\n]')
       - >-
         not hermes_agent_manage_home_assistant_mcp or
         hermes_agent_home_assistant_mcp_name is match('^[a-z][a-z0-9-]*$')
@@ -216,9 +161,11 @@
       This role currently supports Debian architectures declared in
       hermes_agent_supported_architectures, a loopback dashboard or an
       authenticated wildcard dashboard,
-      an OpenAI provider, the approved toolsets, an explicit backup
-      group when backups are enabled, and a valid Assist MCP endpoint with a
+      an OpenAI provider, the approved toolsets and a valid Assist MCP endpoint with a
       private token file when Home Assistant access is enabled.
+
+- name: Validate Hermes Agent backup policy and unit names
+  ansible.builtin.import_tasks: validate-backup-policy.yml
 
 - name: Authenticate Hermes dashboard read-only bind sources
   ansible.builtin.include_tasks: validate-dashboard-bind-source.yml

@@ -199,6 +199,28 @@ class BackupOrderTest(unittest.TestCase):
         self.assertEqual(self.service.read_bytes(), before)
         self.assertFalse(Path("/etc/systemd/system/fixture-renamed.service").exists())
 
+    def test_finalizer_enforces_shared_backup_policy_before_publication(self):
+        self.install_fixture()
+        self.variables.update(hermes_agent_backup_retention_days=7,
+                              hermes_agent_backup_randomized_delay="24h")
+        self.write_play("backup-finalize.yml")
+        self.run_play()
+        self.assertIn("--retention-days 7 ", self.service.read_text())
+        self.assertIn("RandomizedDelaySec=24h\n", self.unit.read_text())
+        before = {p: p.read_bytes() for p in (self.unit, self.service, self.stage, self.timer)}
+        valid = self.variables.copy()
+        for key, value in (("retention_days", 0), ("retention_days", 3651),
+                           ("retention_days", True), ("randomized_delay", "25h"),
+                           ("randomized_delay", "0s"), ("timezone", "UTC\nBad"),
+                           ("stage_service_name", self.service.name),
+                           ("timer_managed_state_file", str(self.root / "service-state"))):
+            with self.subTest(key=key, value=value):
+                self.variables = {**valid, "hermes_agent_backup_" + key: value}
+                self.write_play("backup-finalize.yml")
+                output = self.run_play(check=key == "timezone", success=False)
+                self.assertIn("Invalid Hermes backup policy", output)
+                self.assertEqual(before, {p: p.read_bytes() for p in before})
+
     def test_incomplete_install_rejected(self):
         self.home.mkdir()
         (self.home / "installs").mkdir()

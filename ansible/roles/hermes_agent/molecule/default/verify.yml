@@ -1236,7 +1236,7 @@
         - name: Assert excessive backup randomized delay failed target validation
           ansible.builtin.assert:
             that:
-              - ansible_failed_task.name == 'Assert supported Hermes Agent target platform'
+              - ansible_failed_task.name == 'Assert valid Hermes backup policy and distinct units'
 
         - name: Record rejection of excessive backup randomized delay
           ansible.builtin.set_fact:
