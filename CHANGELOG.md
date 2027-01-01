@@ -4,6 +4,9 @@
 
 ## [0.8.0] - Unreleased
 
+- Recognize macOS protocol-specific route flags while retaining explicit
+  static-route ownership checks after Tailscale reconnects.
+
 - Preserve a verified owned LAN route when Tailscale stops, until the address
   or LAN path changes or the service becomes unavailable.
 
