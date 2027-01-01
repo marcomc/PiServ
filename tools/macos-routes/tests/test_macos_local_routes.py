@@ -385,10 +385,23 @@ class RouteTests(unittest.TestCase):
         self.assertFalse(routes.PENDING.exists())
         self.assertEqual(routes.read_state(), {ADDRESS: LAN})
 
-    def test_tailscale_off_releases_owned_override_and_rechecks_system(self):
+    def test_tailscale_off_preserves_verified_owned_lan_route(self):
         routes.save_state({ADDRESS: LAN})
         view = {'address': ADDRESS, 'lan': [LAN], 'tunnel': None, 'tunnel_https': False,
-                'system_https': True, 'selected': 'en1'}
+                'tunnel_state': 'offline', 'system_https': True, 'selected': 'en1'}
+        with patch.object(routes, 'inspect', return_value=view), patch.object(
+                routes, 'route_matches', return_value=True), patch.object(
+                routes, 'route_interface', return_value='en1'), patch.object(
+                routes, 'change_route') as change, patch.object(routes, 'https', return_value=False) as probe:
+            routes.reconcile({'service': 'service.example'})
+        change.assert_not_called()
+        probe.assert_not_called()
+        self.assertEqual(routes.read_state(), {ADDRESS: LAN})
+
+    def test_tailscale_off_releases_owned_route_when_lan_path_changes(self):
+        routes.save_state({ADDRESS: LAN})
+        view = {'address': ADDRESS, 'lan': [], 'tunnel': None, 'tunnel_https': False,
+                'tunnel_state': 'offline', 'system_https': True, 'selected': 'en1'}
         with patch.object(routes, 'inspect', return_value=view), patch.object(
                 routes, 'route_matches', return_value=True), patch.object(
                 routes, 'route_interface', return_value='en1'), patch.object(
@@ -396,6 +409,34 @@ class RouteTests(unittest.TestCase):
             routes.reconcile({'service': 'service.example'})
         change.assert_called_once_with('delete', ADDRESS, LAN)
         probe.assert_called_once_with('service.example', ADDRESS)
+        self.assertFalse(routes.STATE.exists())
+
+    def test_tailscale_off_releases_unhealthy_owned_route_and_checks_fallback(self):
+        routes.save_state({ADDRESS: LAN})
+        view = {'address': ADDRESS, 'lan': [LAN], 'tunnel': None, 'tunnel_https': False,
+                'tunnel_state': 'offline', 'system_https': False, 'selected': 'en1'}
+        with patch.object(routes, 'inspect', return_value=view), patch.object(
+                routes, 'route_matches', return_value=True), patch.object(
+                routes, 'route_interface', return_value='en1'), patch.object(
+                routes, 'change_route') as change, patch.object(routes, 'https', return_value=False) as probe:
+            with self.assertRaisesRegex(RuntimeError, 'System HTTPS failed'):
+                routes.reconcile({'service': 'service.example'})
+        change.assert_called_once_with('delete', ADDRESS, LAN)
+        probe.assert_called_once_with('service.example', ADDRESS)
+        self.assertFalse(routes.STATE.exists())
+
+    def test_tailscale_off_releases_owned_route_after_dns_address_changes(self):
+        routes.save_state({ADDRESS: LAN})
+        new_address = '198.51.100.8'
+        view = {'address': new_address, 'lan': [LAN], 'tunnel': None, 'tunnel_https': False,
+                'tunnel_state': 'offline', 'system_https': True, 'selected': 'en1'}
+        with patch.object(routes, 'inspect', return_value=view), patch.object(
+                routes, 'route_matches', return_value=True), patch.object(
+                routes, 'route_interface', return_value='en1'), patch.object(
+                routes, 'change_route') as change, patch.object(routes, 'https', return_value=True) as probe:
+            routes.reconcile({'service': 'service.example'})
+        change.assert_called_once_with('delete', ADDRESS, LAN)
+        probe.assert_called_once_with('service.example', new_address)
         self.assertFalse(routes.STATE.exists())
 
     def test_replaced_route_never_deleted_and_remove_preflight_rejects(self):

@@ -453,7 +453,7 @@ def reconcile(config):
             save_state(state)
         elif (view.get('tunnel_state', 'ready') != 'unknown'
               and (old != address or state[old] not in view['lan']
-                   or not view['system_https'] or not view['tunnel'])):
+                   or not view['system_https'])):
             remove_owned(state, old)
             removed = True
     iface = route_interface(address) if address else None
