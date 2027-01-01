@@ -4,86 +4,58 @@
 
 ## [0.8.0] - Unreleased
 
-- Finalize Hermes backup registration after WebUI credential creation while
-  preserving existing timers during full-install bootstrap.
+### Added
 
-- Allow HTTP and HTTPS from explicitly selected recovery networks while
-  retaining SSH-only access for the others and keeping Docker ingress separate.
+- Configure initial Hermes plugins, including Home Assistant, and reseed
+  them explicitly when needed. Install Faster Whisper on PiServ without
+  switching the selected provider. Local models download separately.
+- Connect Desktop over SSH through a dedicated account with loopback-only
+  forwarding to the existing Hermes home.
+- Serve WebUI on its own authenticated LAN HTTPS hostname alongside the
+  Desktop endpoint. Publish private Tailscale Services through a dedicated
+  Ansible playbook or opt in during full installation.
+- Install, test, inspect and remove the macOS Desktop trust launcher,
+  PiServ CLI and optional LAN routing helper. The helper uses system DNS,
+  verifies HTTPS and prefers a healthy LAN path with Tailscale fallback.
+- Allow host HTTP and HTTPS from an explicit subset of recovery networks.
+  Other recovery networks retain SSH-only access. Docker policy is unchanged.
+- Replay the recorded package lock during recovery at the original paths
+  and revision. Verify package inputs before rebuilding dependencies.
 
-- Recognize macOS protocol-specific route flags while retaining explicit
-  static-route ownership checks after Tailscale reconnects.
+### Changed
 
-- Preserve a verified owned LAN route when Tailscale stops, until the address
-  or LAN path changes or the service becomes unavailable.
+- Manage models, providers, plugins, MCP servers, skills and scheduled jobs
+  through Hermes. Ansible preserves user changes after initial setup.
+- Separate the administrator-owned core from user-managed dependencies.
+  Gateway, both dashboards, WebUI and delegation use the selected user
+  environment. Standalone Agent updates refresh an active WebUI.
+- Run user-managed MCP servers with Hermes-provided `uvx`. Retire the
+  UniFi-specific installer while preserving existing installations and
+  credentials for migration.
+- Route SSH delegation through the existing Gateway and simplify workspace
+  guidance for general assistance and authorized device administration.
+- Include user configuration, plugin state, native tool storage and
+  explicitly registered external credentials and artifacts in backups.
+  Exclude regenerable caches and transient locks. Separately stored models
+  and external services need their own recovery sources.
+- Check listener ownership and active or persisted routes before removing
+  services. Require exclusive Tailscale administration for legacy route changes.
 
-- Pass the managed policy directory to the WebUI inspector and normalize its
-  script output during LAN HTTPS preflight.
+### Fixed
 
-- Accept the macOS host-route flags produced by the routing helper while
-  retaining exact interface and gateway ownership checks.
-
-- Ignore user curl configuration during macOS routing HTTPS checks so TLS
-  verification cannot be disabled by a curl configuration file.
-
-- Add macOS routing lifecycle tools that verify service paths and preserve
-  system DNS, with unified client and routing lifecycle commands.
-- Add an optional SSH principal for Hermes Desktop that uses the existing
-  Hermes home and restricts SSH forwarding to loopback.
-- Provide macOS lifecycle commands for the Hermes Desktop trust launcher and
-  PiServ CLI, including status and isolated tests.
-- Validate restored PM inputs through a read-only privileged check so private
-  root-owned plugin records retain their original permissions.
-- Verify WebUI imports with the same managed Python environment used by its
-  systemd service, avoiding a bootstrap re-execution during deployment.
-- Clear inherited legacy MCP configuration binds when applying the managed
-  messaging override, retaining only the configured workspace policy binds.
-- Simplify the PiServ Hermes instructions for autonomous general assistance,
-  including user-authorized device and network administration.
-- Install the Hermes Faster Whisper extra by default on PiServ while preserving
-  the user's speech-to-text provider selection.
-- Refresh an already active WebUI after standalone Agent reconciliation when
-  its Hermes dependency generation changes.
-- Preview pending legacy PM transitions and reject incompatible package stores
-  before replacing the Hermes runtime.
-- Defer delegation import checks while the Agent runtime is pending in check mode.
-
-- Close SQLite snapshot connections after backup and omit transient Hermes downloader locks
-  and native uv and pnpm caches from scheduled backups.
-
-- Route restricted SSH delegation to the existing Hermes Gateway using its effective policy.
-- Seed Hermes preferences and the optional native Home Assistant plugin once.
-  Preserve manual changes, including plugin removal, across deployments; allow
-  explicit reseeding.
-- Separate administrator-owned core dependencies from user packages. Select
-  the active user generation for Gateway, Dashboard, WebUI and delegation.
-- Protect scheduled snapshots from concurrent package publication and replay
-  the recorded dependency lock during an explicit restore at matching paths.
-- Reconcile ownership of user plugin metadata and state for the runtime user.
-
-- Load Debian PyYAML explicitly in the Hermes startup guard when the PM
-  environment does not provide it, without modifying the managed runtime.
-- Run user-configuration migration with system Python and PyYAML; defer its
-  check-mode preview when that dependency is unavailable.
-- Accept disabled plugins in the Hermes tool catalog while rejecting enabled
-  denied plugins and ambiguous names.
-
-- Preserve user-managed Hermes models, plugins, MCP servers, skills and scheduled
-  jobs across Ansible runs and backups. Register external credentials and
-  artifacts explicitly for recovery; separately stored model weights and host
-  services require their own recovery sources.
-- Use Hermes-managed `uvx` for user-owned MCP servers. Preserve its tool store
-  in backups and exclude regenerable standard uv caches.
-- Retire the UniFi-specific MCP installer while retaining existing installations,
-  credentials and user configuration for migration.
-
-- Support a separate authenticated LAN HTTPS hostname for Hermes WebUI,
-  alongside the Desktop backend. Document the external DNS prerequisites.
-- Add an Ansible entry point for the two private Hermes Tailscale Service
-  routes, including authentication and conflict checks before publication.
-- Make full-install Tailnet publication opt-in and guard WebUI retirement
-  against active or persisted LAN routes and all Tailscale Service routes.
-- Check Caddy and LAN HTTPS listener ownership before retirement and require
-  exclusive Tailscale administration for legacy route changes.
+- Finalize backup registration after WebUI credentials exist. Preserve
+  existing timers during setup. Validate planned and effective group access,
+  coordinate snapshots with package updates and WebUI credential rotation,
+  and close SQLite snapshot connections.
+- Reconcile runtime ownership for plugin metadata and preserve private
+  installer records during recovery checks.
+- Use system Python and PyYAML for configuration migration and provide
+  PyYAML to the startup guard. Validate enabled toolsets and ambiguous names
+  while allowing disabled plugins to remain installed.
+- Reject incompatible package stores before runtime replacement. Defer
+  checks that depend on pending runtime installation during previews.
+- Verify WebUI imports in the service environment, check LAN HTTPS with the
+  managed policy directory and remove obsolete messaging configuration binds.
 
 ## [0.7.0] - 2026-12-29
 

@@ -189,6 +189,13 @@ and import probe from the project playbook;
 this does not uninstall an existing copy. Desktop audio routed to this Agent is
 processed on PiServ when Local Whisper is selected.
 
+On 2027-01-01, the selected service interpreter ran
+`_transcribe_local(sample, "tiny", language="it")` with a synthetic Italian
+WAV and cached model in a network-isolated systemd unit. The local backend
+returned the expected keyword in 4.6 seconds with about 292 MiB peak RSS.
+The configuration digest stayed unchanged. Verify microphone capture and
+client forwarding separately when enabling voice input.
+
 The PiServ Agent playbook also reconciles an already active WebUI against the
 selected generation. It leaves an absent or stopped WebUI untouched and
 preserves service enablement and the existing password. When invoking the
@@ -929,6 +936,19 @@ archive using the release helper. The restored `config.yaml` and `state.db`
 matched their archived SHA-256 digests, and SQLite `integrity_check` returned
 `ok`. The private test copy was removed. This verifies archive extraction, not
 an exact-path package-manager replay or a production recovery.
+
+On 2027-01-01, the finalizer above with `--check` predicted one helper
+replacement. Applying it changed only that helper. Repeating the same command
+reported `changed=0` and `failed=0`. Running
+`sudo systemctl start hermes-agent-backup.service` published a new archive
+and left the timer active. A network-isolated systemd unit mounted an empty
+private directory at the original home inside its own mount namespace.
+The installed helper restored the digest-verified copy with 33,038 entries.
+Its `check-recovery` command accepted the home, checkout and revision.
+Configuration, database and recovery metadata matched the manifest, and
+SQLite integrity passed. The live home and Gateway PID stayed unchanged.
+The private copy was removed. Rebuild the recorded package environment and
+test startup on an isolated replacement before retiring rollback data.
 
 Archives include credentials and therefore remain owned by `hermes-agent` in a
 `0700` directory, with files set to `0600`. The timer retains managed archives

@@ -2,12 +2,14 @@
 
 ## Current
 
-- [ ] Validate the Hermes user configuration transition and plugin bootstrap on
-  PiServ after reviewing the live backup and preserving existing preferences.
-  Verify real plugin dependencies, client access and a second convergence.
-  Verify exact-path restoration before retiring the previous installation.
-  A scheduled archive has passed isolated extraction, digest and SQLite checks.
-  Keep Home Assistant messaging checks separate from REST.
+- [ ] Complete the Hermes recovery drill before retiring the rollback copy.
+  Rebuild the recorded package environment on an isolated replacement,
+  verify external connector dependencies, then check plugin startup and jobs
+  with outbound delivery isolated.
+- [ ] Verify a signed-in Desktop conversation on the LAN with Tailscale off.
+- [ ] Complete the Home Assistant acceptance matrix with an approved test
+  entity, sibling-state checks, a reversible dependency failure and separate
+  messaging evidence.
 
 - [ ] **Prepare the standalone Hermes WebUI role for Galaxy publication**
   - Extract the reusable role and add standalone CI for the supported Debian
