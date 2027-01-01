@@ -848,16 +848,40 @@ access redirected to login, UFW limited port `9119` to the trusted LAN, and
 
 ## Backup and Restore
 
-Register external files in the ignored `ansible/vars/hermes-agent.yml` before
-relying on a backup. Set `piserv_hermes_agent_backup_external_files` to the
+The full PiServ installation defers backup reconciliation until after WebUI
+installation. It then registers the WebUI password and environment together
+when WebUI is desired present. Existing backup units and timers remain
+unchanged during the first phase. On a fresh host no timer is enabled until
+the complete inventory passes validation. Explicit connector files are validated before
+Agent changes. If the service account does not yet exist, artifact access is
+checked against the configured groups' mode bits and checked again as the
+actual account before registration.
+
+Register custom external files in the ignored `ansible/vars/hermes-agent.yml`
+before relying on a backup. Set `piserv_hermes_agent_backup_external_files` to the
 exact root-owned private credential files and
 `piserv_hermes_agent_backup_external_artifact_files` to the exact external
 artifact files readable by the Hermes backup identity. Both lists default to
 empty. Review the role's path, ownership, access and file-count requirements
 before applying them.
 
-Register the WebUI password and environment together when WebUI is used, along
-with credential files for every manually configured external connector. Register
+Standalone Agent runs use the same WebUI inventory and require the credentials
+to exist already. Install WebUI first or use the full installation entry point.
+The finalization playbook can reconcile the inventory without rerunning the
+Agent role after a completed WebUI installation.
+
+After installing WebUI or changing the explicit inventory, run the finalizer
+and inspect its result before relying on the next scheduled archive.
+
+```sh
+ansible-playbook ansible/playbooks/hermes-agent-backup.yml --limit piserv
+```
+
+The finalizer requires an installed, verified Agent runtime. In check mode it
+defers validation of credentials that the preceding WebUI installation would
+create. Missing custom files and unsafe existing files still fail validation.
+
+Register credential files for every manually configured external connector. Register
 external artifacts required by skills, plugins or jobs, or maintain a verified
 separate recovery source. The user-owned `config.yaml`, manual MCP settings and
 skills in the Hermes home remain user-managed and are included in the home
@@ -927,6 +951,12 @@ API in one read transaction per database and checked for integrity. This keeps
 a consistent view of committed WAL data across batches on a read-only mount.
 Hermes downloader coordination locks under `cache/partials/.locks` are excluded
 and recreated by Hermes. Other downloader cache files remain in the archive.
+
+External credential staging holds shared locks on their parent directories.
+The WebUI credential publisher holds an exclusive lock on its directory across
+both file publications. A busy publisher fails the backup before publication;
+retry after it completes. Other credential publishers must use the same
+directory-lock convention to obtain a consistent multi-file snapshot.
 
 The writer locks native package publication in upstream order
 (`.install.lock` then `locks/install.lock`) until archive verification.

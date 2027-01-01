@@ -346,6 +346,10 @@ argument_specs:
       hermes_agent_codex_home:
         type: path
         description: Private Codex state directory for the Hermes runtime user.
+      hermes_agent_defer_backup:
+        type: bool
+        default: false
+        description: Defer backup reconciliation without changing existing units.
       hermes_agent_manage_backup:
         type: bool
         default: false

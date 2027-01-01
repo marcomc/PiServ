@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import datetime
 import fcntl
+import grp
 import hashlib
 import json
 import os
@@ -284,6 +285,27 @@ def validate_external_artifacts(home, paths, runtime_uid):
         identities.add(identity(info))
 
 
+def validate_future_artifact_access(paths, groups):
+    """Check mode-bit access for a service account that does not exist yet."""
+    if os.geteuid() != 0:
+        raise ValueError("Future service access requires root preflight")
+    gids = set()
+    for group in groups:
+        try:
+            gids.add(grp.getgrnam(group).gr_gid)
+        except KeyError:
+            continue  # The primary group may be created with the account.
+    for source in paths:
+        for path, group_bit, other_bit in (
+            (source, 0o040, 0o004),
+            *((parent, 0o010, 0o001) for parent in source.parents),
+        ):
+            info = path.lstat()
+            bit = group_bit if info.st_gid in gids else other_bit
+            if not info.st_mode & bit:
+                raise ValueError("External artifact is inaccessible to the future service identity")
+
+
 def write_artifacts(archive, home, paths, entries):
     """Stream registered artifacts as the unprivileged archive writer."""
     if not paths:
@@ -322,8 +344,28 @@ def write_artifacts(archive, home, paths, entries):
 
 
 def stage_external(stage, home, paths):
-    """Copy explicit root-owned credential files into the private staging tree."""
+    """Copy credentials while holding shared locks on their parent directories.
+
+    Cooperating credential publishers lock the same directory exclusively
+    across multi-file publication. A busy publisher aborts this backup.
+    """
     validate_external_sources(home, paths)
+    with contextlib.ExitStack() as locks:
+        for parent in sorted({path.parent for path in paths}):
+            fd = os.open(parent, DIR_FLAGS)
+            locks.callback(os.close, fd)
+            if identity(os.fstat(fd)) != identity(parent.lstat()):
+                raise ValueError("External credential directory changed")
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError("External credential publication is busy") from exc
+        validate_external_sources(home, paths)
+        stage_locked_external(stage, home, paths)
+
+
+def stage_locked_external(stage, home, paths):
+    """Stage credentials after all parent directory locks have been acquired."""
     root = stage / EXTERNAL
     root.mkdir(mode=0o750)
     records = {}
@@ -1024,6 +1066,7 @@ def main():
     check_sources.add_argument("home", type=Path)
     check_sources.add_argument("kind", choices=("credential", "artifact"))
     check_sources.add_argument("paths", type=Path, nargs="+")
+    check_sources.add_argument("--future-group", action="append", default=[])
     recovery = commands.add_parser("check-recovery")
     recovery.add_argument("home", type=Path)
     recovery.add_argument("checkout", type=Path)
@@ -1055,6 +1098,8 @@ def main():
             validate_external_sources(args.home, args.paths)
         else:
             validate_external_artifacts(args.home, args.paths, os.geteuid())
+            if args.future_group:
+                validate_future_artifact_access(args.paths, args.future_group)
             for path in args.paths:
                 descriptor = os.open(path, FILE_FLAGS)
                 os.close(descriptor)

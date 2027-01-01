@@ -1,0 +1,62 @@
+---
+- name: Report pending Agent bootstrap in check mode
+  ansible.builtin.debug:
+    msg: Backup finalization is deferred until the Agent runtime is installed.
+  changed_when: true
+  when: ansible_check_mode and (hermes_agent_runtime_preview_pending | default(false) | bool)
+
+- name: Resolve the installed runtime for backup finalization
+  when: not ansible_check_mode or not (hermes_agent_runtime_preview_pending | default(false) | bool)
+  block:
+    - name: Resolve the installed Agent runtime
+      ansible.builtin.include_tasks: resolve-installed-runtime.yml
+
+    - name: Report a fresh Agent preview
+      ansible.builtin.debug:
+        msg: Backup finalization requires the Agent bootstrap.
+      changed_when: true
+      when: ansible_check_mode and not hermes_agent_installed_python.stat.exists
+
+    - name: Validate and reconcile backup configuration
+      when: not ansible_check_mode or hermes_agent_installed_python.stat.exists
+      block:
+        - name: Inspect the existing runtime account
+          ansible.builtin.getent:
+            database: passwd
+            key: "{{ hermes_agent_user }}"
+            fail_key: false
+          check_mode: false
+
+        - name: Record runtime account availability
+          ansible.builtin.set_fact:
+            hermes_agent_runtime_user_available: >-
+              {{ (ansible_facts.getent_passwd | default({})).get(hermes_agent_user) is not none }}
+
+        - name: Require the existing runtime account and backup management
+          ansible.builtin.assert:
+            that:
+              - hermes_agent_runtime_user_available
+              - hermes_agent_manage_backup | bool
+              - not hermes_agent_defer_backup | bool
+            fail_msg: Install the Agent and enable backup management before finalization.
+
+        - name: Verify the runtime record and selected service PM generation
+          ansible.builtin.include_tasks: validate-service-policy.yml
+
+        - name: Validate backup storage and credential sources
+          ansible.builtin.import_tasks: validate-backup-storage.yml
+
+        - name: Validate backup storage access
+          ansible.builtin.include_tasks: validate-backup-access.yml
+
+        - name: Validate external artifacts as the backup identity
+          ansible.builtin.import_tasks: validate-backup-artifacts.yml
+
+        - name: Validate systemd unit destinations
+          ansible.builtin.import_tasks: validate-systemd-unit-targets.yml
+
+        - name: Validate unit markers and timer schedule
+          ansible.builtin.import_tasks: validate-unit-state.yml
+
+        - name: Reconcile backup units and timer
+          ansible.builtin.import_tasks: backup.yml

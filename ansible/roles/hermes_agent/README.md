@@ -187,6 +187,7 @@ Until then, include the local role by its role directory name:
 | `hermes_agent_codex_binary_path` | `/usr/local/bin/codex` | Active Codex CLI symlink. |
 | `hermes_agent_codex_home` | `{{ hermes_agent_home }}/codex` | Private Codex state directory. |
 | `hermes_agent_manage_backup` | `false` | Install a scheduled Hermes-state backup timer. |
+| `hermes_agent_defer_backup` | `false` | Defer backup reconciliation, preserving existing units and timers. |
 | `hermes_agent_backup_group` | empty | Existing group permitted to access the backup path. |
 | `hermes_agent_backup_dir` | `/var/backups/hermes-agent` | Backup archive directory. |
 | `hermes_agent_backup_service_name` | `hermes-agent-backup.service` | Role-marked backup systemd service target. |
@@ -362,6 +363,10 @@ the home, checkout and revision. The role verifies it before and after native
 the archive until the restored configuration, plugins and services have been
 validated. Package sources must be reachable to rebuild missing dependencies.
 The archive does not include the separate administrator-owned core.
+
+External artifacts must also be visible inside the backup service. Paths under
+`/home`, `/root`, `/run/user`, `/tmp` and `/var/tmp` are rejected because
+`ProtectHome` or `PrivateTmp` hides or replaces them.
 
 External paths are not automatically captured. Register individual external model or other artifact files using
 `hermes_agent_backup_external_artifact_files`. The unprivileged backup service
