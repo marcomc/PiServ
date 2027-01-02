@@ -772,7 +772,9 @@ requires an existing verified installation and preserves the other policy
 settings. It restarts the dashboard and refreshes the active Gateway when the
 managed configuration changes. Update the Desktop client after rotation.
 The playbook retains a root-only recovery journal until the dashboard passes
-its runtime policy check. After an interrupted run, rerun the playbook to
+its runtime policy check and authenticates the new password and session identity.
+A failed login or identity check restores the previous generation. After an
+interrupted run, rerun the playbook to
 restore the previous generation before rotating. If recovery fails, retain
 the journal and repair the reported service or installation issue before retrying.
 Run only one dashboard rotation or Agent deployment at a time.

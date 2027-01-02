@@ -1,0 +1,89 @@
+---
+- name: Verify the new dashboard credential and close its test session
+  no_log: true
+  vars:
+    hermes_agent_rotation_origin_headers: >-
+      {{ {'Host': hermes_agent_dashboard_public_url | urlsplit('netloc'),
+          'Origin': hermes_agent_dashboard_public_url}
+         if hermes_agent_dashboard_public_url | default('') | length > 0 else {} }}
+  block:
+    - name: Require the requested rotation credential
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_dashboard_requested_password | default('') | length > 0
+          - hermes_agent_dashboard_basic_auth_username | length > 0
+
+    - name: Wait for the dashboard to require authentication
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ hermes_agent_dashboard_port }}/api/config"
+        headers: "{{ hermes_agent_rotation_origin_headers }}"
+        status_code: 401
+        follow_redirects: none
+        use_proxy: false
+        use_netrc: false
+        timeout: 5
+      register: hermes_agent_rotation_ready
+      until: hermes_agent_rotation_ready.status | default(0) == 401
+      retries: 15
+      delay: 2
+
+    - name: Authenticate with the rotated dashboard credential
+      ansible.builtin.uri:
+        headers: "{{ hermes_agent_rotation_origin_headers }}"
+        url: "http://127.0.0.1:{{ hermes_agent_dashboard_port }}/auth/password-login"
+        method: POST
+        body_format: json
+        body:
+          provider: basic
+          username: "{{ hermes_agent_dashboard_basic_auth_username }}"
+          password: "{{ hermes_agent_dashboard_requested_password }}"
+        status_code: 200
+        follow_redirects: none
+        use_proxy: false
+        use_netrc: false
+        timeout: 10
+      register: hermes_agent_rotation_login
+
+    - name: Require an authenticated session cookie
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_rotation_login.json.ok | default(false) | bool
+          - hermes_agent_rotation_login.cookies_string | default('') | length > 0
+
+    - name: Read the authenticated dashboard identity
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ hermes_agent_dashboard_port }}/api/auth/me"
+        headers: >-
+          {{ hermes_agent_rotation_origin_headers | combine({'Cookie': hermes_agent_rotation_login.cookies_string}) }}
+        status_code: 200
+        follow_redirects: none
+        use_proxy: false
+        use_netrc: false
+        timeout: 10
+      register: hermes_agent_rotation_identity
+
+    - name: Require the requested dashboard identity
+      ansible.builtin.assert:
+        that:
+          - hermes_agent_rotation_identity.json.provider | default('') == 'basic'
+          - hermes_agent_rotation_identity.json.user_id | default('') == hermes_agent_dashboard_basic_auth_username
+  always:
+    - name: Close the rotation test session
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ hermes_agent_dashboard_port }}/auth/logout"
+        method: POST
+        body_format: json
+        body: {}
+        headers: >-
+          {{ hermes_agent_rotation_origin_headers | combine({'Cookie': hermes_agent_rotation_login.cookies_string}) }}
+        status_code: 302
+        follow_redirects: none
+        use_proxy: false
+        use_netrc: false
+        timeout: 10
+      register: hermes_agent_rotation_logout
+      failed_when: >-
+        hermes_agent_rotation_logout.status != 302 or
+        hermes_agent_rotation_logout.location !=
+        ('http://127.0.0.1:' ~ (hermes_agent_dashboard_port | string) ~ '/login')
+      when: hermes_agent_rotation_login.cookies_string | default('') | length > 0

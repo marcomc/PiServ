@@ -67,6 +67,8 @@
 
     - name: Verify the new dashboard and finish the rotation
       ansible.builtin.include_tasks: finish-dashboard-rotation.yml
+      vars:
+        hermes_agent_dashboard_verify_rotation_login: true
   rescue:
     - name: Inspect the rotation journal after failure
       ansible.builtin.stat:

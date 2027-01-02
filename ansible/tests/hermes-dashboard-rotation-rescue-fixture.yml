@@ -1,0 +1,48 @@
+---
+- name: Exercise the locked rotation with disposable credentials
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_become: false
+    hermes_agent_runtime_user_available: true
+    hermes_agent_dashboard_manage_basic_auth: true
+    hermes_agent_dashboard_rotate_basic_auth: true
+    hermes_agent_manage_dashboard: true
+    hermes_agent_dashboard_basic_auth_username: fixture-admin
+    hermes_agent_dashboard_basic_auth_session_ttl_seconds: 1234
+    hermes_agent_user: root
+    hermes_agent_group: root
+    hermes_agent_install_dir: "{{ fixture_root }}/install"
+    hermes_agent_runtime_venv: "{{ fixture_root }}/venv"
+    hermes_agent_home: "{{ fixture_root }}/home"
+    hermes_agent_managed_config_path: "{{ fixture_root }}/install/config.yaml"
+    hermes_agent_dashboard_basic_auth_state_file: "{{ fixture_root }}/auth.yml"
+    hermes_agent_dashboard_basic_auth_bootstrap_password_file: "{{ fixture_root }}/password"
+    hermes_agent_dashboard_requested_password: fixture-new-password
+    hermes_agent_dashboard_public_url: ""
+    hermes_agent_dashboard_secondary_url: ""
+  tasks:
+    - name: Run the real locked rotation and verify its failure
+      block:
+        - name: Invoke the rotation
+          ansible.builtin.include_tasks: "{{ fixture_role }}/tasks/rotate-dashboard-locked.yml"
+
+        - name: Reject unexpected rotation success
+          ansible.builtin.fail:
+            msg: The fixture expected a failed login.
+      rescue:
+        - name: Verify the rotation reported failure
+          ansible.builtin.assert:
+            that: >-
+              ansible_failed_task.name ==
+              ('Simulate recovery service failure' if fixture_recovery_fails else 'Report the unsuccessful rotation')
+
+  handlers:
+    - name: Restart Hermes Agent dashboard
+      ansible.builtin.set_fact:
+        fixture_dashboard_restarted: true
+
+    - name: Reload active Gateway after Agent configuration changes
+      ansible.builtin.set_fact:
+        fixture_gateway_reloaded: true

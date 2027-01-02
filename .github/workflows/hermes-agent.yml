@@ -127,6 +127,15 @@ jobs:
       - name: Run unit tests
         run: sudo env PYTHONDONTWRITEBYTECODE=1 "$(command -v python)" -m unittest discover -s tests -p 'test_*.py'
 
+      - name: Test dashboard rotation authentication and failure paths
+        working-directory: .
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp --tmpfs /root \
+            --mount "type=bind,src=${GITHUB_WORKSPACE:?},dst=/repo,readonly" \
+            --workdir /repo --env PISERV_ROTATION_LINUX_FIXTURE=1 \
+            geerlingguy/docker-debian13-ansible:latest \
+            python3 -B ansible/tests/test-hermes-dashboard-rotation-login.py
+
       - name: Test Hermes backup inventory and ordering
         working-directory: .
         run: |

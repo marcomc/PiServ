@@ -183,7 +183,7 @@
             that:
               - rotated.results[1].content | b64decode == 'fixture-new-password'
               - rotated.results[0].content != original.results[0].content
-              - rotated.results[3].content == rotated.results[4].content
+              - rotated.results[4].content == original.results[3].content
               - policy.dashboard.basic_auth.session_ttl_seconds == 1234
               - policy.dashboard.basic_auth.custom == 'keep'
               - policy.dashboard.basic_auth.password_hash == ('fixture-new-password' | hash('sha256'))
