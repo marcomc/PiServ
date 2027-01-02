@@ -13,6 +13,20 @@
           - hermes_agent_dashboard_requested_password | default('') | length > 0
           - hermes_agent_dashboard_basic_auth_username | length > 0
 
+    - name: Wait for the dashboard to require authentication
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ hermes_agent_dashboard_port }}/api/config"
+        headers: "{{ hermes_agent_rotation_origin_headers }}"
+        status_code: 401
+        follow_redirects: none
+        use_proxy: false
+        use_netrc: false
+        timeout: 5
+      register: hermes_agent_rotation_ready
+      until: hermes_agent_rotation_ready.status | default(0) == 401
+      retries: 15
+      delay: 2
+
     - name: Authenticate with the rotated dashboard credential
       ansible.builtin.uri:
         headers: "{{ hermes_agent_rotation_origin_headers }}"

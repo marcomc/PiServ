@@ -48,7 +48,9 @@ class RotationLoginTest(unittest.TestCase):
 
                     def do_GET(self):
                         events.append(self.path)
-                        if self.path == "/api/auth/me" and self.headers.get("Cookie") == "session=fixture":
+                        if self.path == "/api/config":
+                            self.reply(503 if case == "success" and events.count("/api/config") == 1 else 401, {})
+                        elif self.path == "/api/auth/me" and self.headers.get("Cookie") == "session=fixture":
                             self.reply(200, {"provider": "basic",
                                              "user_id": "other" if case == "wrong_identity" else "fixture"})
                         else:
@@ -76,7 +78,9 @@ class RotationLoginTest(unittest.TestCase):
                         server.shutdown()
                         worker.join()
                 self.assertEqual(result.returncode == 0, case == "success", result.stdout + result.stderr)
-                expected = ["/auth/password-login"]
+                expected = ["/api/config", "/auth/password-login"]
+                if case == "success":
+                    expected.insert(0, "/api/config")
                 if case in ("success", "wrong_identity", "bad_logout"):
                     expected += ["/api/auth/me", "/auth/logout"]
                 self.assertEqual(events, expected)
@@ -139,6 +143,7 @@ class RotationLoginTest(unittest.TestCase):
             with HTTPServer(("127.0.0.1", 0), type("RejectLogin", (BaseHTTPRequestHandler,), {
                 "log_message": lambda *args: None,
                 "do_POST": lambda handler: (handler.send_response(401), handler.end_headers()),
+                "do_GET": lambda handler: (handler.send_response(401), handler.end_headers()),
             })) as server:
                 worker = threading.Thread(target=server.serve_forever)
                 worker.start()
