@@ -530,6 +530,20 @@ uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/molecule test -s essential
 ```
 
+CI runs the essential verification in five independent groups. Every group
+performs fresh check, convergence, idempotence, and its assigned checks. The
+workflow fails if any selected group fails. This shortens elapsed time with
+parallel runners and increases total runner usage. The default local command
+above runs every group in the original sequence. To run one group locally:
+
+```sh
+HERMES_MOLECULE_GROUP=messaging .venv/bin/molecule test -s essential
+```
+
+The supported groups are `services-backup`, `runtime-preflight`,
+`provenance-lifecycle`, `messaging`, and `runtime-contracts`. Use a separate
+`MOLECULE_EPHEMERAL_DIRECTORY` for each simultaneous local run.
+
 Run the retained exhaustive suite explicitly:
 
 ```sh
