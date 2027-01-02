@@ -10,6 +10,9 @@ name: Hermes Agent Role
       - ansible/playbooks/piserv-install.yml
       - ansible/vars/hermes-backup-policy.yml
       - ansible/tests/test-hermes-backup-*
+      - ansible/tests/test-hermes-dashboard-rotation-login.py
+      - ansible/tests/hermes-dashboard-rotation-login-fixture.yml
+      - ansible/tests/hermes-dashboard-rotation-rescue-fixture.yml
       - ansible/playbooks/hermes-desktop-ssh.yml
       - ansible/playbooks/files/hermes-*
       - ansible/playbooks/templates/hermes-*
@@ -38,6 +41,9 @@ name: Hermes Agent Role
       - ansible/playbooks/piserv-install.yml
       - ansible/vars/hermes-backup-policy.yml
       - ansible/tests/test-hermes-backup-*
+      - ansible/tests/test-hermes-dashboard-rotation-login.py
+      - ansible/tests/hermes-dashboard-rotation-login-fixture.yml
+      - ansible/tests/hermes-dashboard-rotation-rescue-fixture.yml
       - ansible/playbooks/hermes-desktop-ssh.yml
       - ansible/playbooks/files/hermes-*
       - ansible/playbooks/templates/hermes-*
@@ -62,12 +68,10 @@ permissions:
   contents: read
 
 jobs:
-  lint-and-test:
+  scope:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    defaults:
-      run:
-        working-directory: ansible/roles/hermes_agent
+    outputs:
+      run_molecule: ${{ steps.scope.outputs.run_molecule }}
     steps:
       - name: Check out source
         uses: actions/checkout@v5
@@ -110,6 +114,20 @@ jobs:
           echo "run_molecule=$run_molecule" >> "$GITHUB_OUTPUT"
         working-directory: .
 
+  unit-tests:
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: ansible/roles/hermes_agent
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
@@ -151,11 +169,56 @@ jobs:
         working-directory: ansible
 
       - name: Test Desktop SSH lifecycle in Debian
-        if: steps.scope.outputs.run_molecule == 'true'
+        if: needs.scope.outputs.run_molecule == 'true'
         run: |
           docker build -t hermes-desktop-ssh-test tests/fixtures/desktop-ssh
           docker run --rm --network none -v "$GITHUB_WORKSPACE:/workspace:ro" hermes-desktop-ssh-test
 
-      - name: Run essential Molecule scenario
-        if: steps.scope.outputs.run_molecule == 'true'
+  molecule:
+    needs: scope
+    if: needs.scope.outputs.run_molecule == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [services-backup, runtime-preflight, provenance-lifecycle, messaging, runtime-contracts]
+    defaults:
+      run:
+        working-directory: ansible/roles/hermes_agent
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Install Ansible dependencies
+        run: ansible-galaxy collection install -r molecule/essential/collections.yml
+      - name: Run Molecule verification group
+        env:
+          HERMES_MOLECULE_GROUP: ${{ matrix.group }}
         run: molecule test -s essential
+
+  lint-and-test:
+    needs: [scope, unit-tests, molecule]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all selected Molecule groups
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          UNIT_RESULT: ${{ needs.unit-tests.result }}
+          RUN_MOLECULE: ${{ needs.scope.outputs.run_molecule }}
+          MOLECULE_RESULT: ${{ needs.molecule.result }}
+        run: |
+          [[ "$SCOPE_RESULT" == success && "$UNIT_RESULT" == success ]]
+          if [[ "$RUN_MOLECULE" == true ]]; then
+            [[ "$MOLECULE_RESULT" == success ]]
+          else
+            [[ "$RUN_MOLECULE" == false && "$MOLECULE_RESULT" == skipped ]]
+          fi

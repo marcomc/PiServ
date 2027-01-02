@@ -1,0 +1,199 @@
+---
+- name: Create unrelated old-plugin canary before rename
+  ansible.builtin.copy:
+    content: preserve-old-plugin-canary
+    dest: /var/lib/hermes-agent/plugins/inference-provenance/unrelated.canary
+    owner: hermes-agent
+    group: hermes-agent
+    mode: "0600"
+
+- name: Preflight a failing inference provenance rename target
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: validate-inference-provenance-target.yml
+  vars:
+    hermes_agent_manage_inference_provenance: true
+    hermes_agent_inference_provenance_plugin_name: failed-provenance-fixture
+
+- name: Snapshot prior inference provenance artifacts before failed rename
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    checksum_algorithm: sha256
+  loop:
+    - /var/lib/hermes-agent/plugins/inference-provenance/plugin.yaml
+    - /var/lib/hermes-agent/plugins/inference-provenance/__init__.py
+    - /var/lib/hermes-agent/plugins/inference-provenance/unrelated.canary
+    - /usr/local/libexec/hermes-agent-installer.inference-provenance.yml
+  register: hermes_agent_essential_provenance_before_failed_rename
+
+- name: Reject incomplete inference provenance rename publication
+  block:
+    - name: Publish inference provenance with an invalid file owner
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: publish-inference-provenance.yml
+      vars:
+        hermes_agent_inference_provenance_plugin_name: failed-provenance-fixture
+        hermes_agent_inference_provenance_publish_owner: >-
+          hermes-essential-missing-owner
+
+    - name: Fail if incomplete inference provenance publication succeeded
+      ansible.builtin.fail:
+        msg: A failed renamed target publication must roll back.
+  rescue:
+    - name: Assert renamed target failure was reported after rollback
+      ansible.builtin.assert:
+        that:
+          - >-
+            ansible_failed_task.name ==
+            'Report inference provenance plugin publication failure'
+
+- name: Inspect inference provenance artifacts after failed rename
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    checksum_algorithm: sha256
+  loop:
+    - /var/lib/hermes-agent/plugins/inference-provenance/plugin.yaml
+    - /var/lib/hermes-agent/plugins/inference-provenance/__init__.py
+    - /var/lib/hermes-agent/plugins/inference-provenance/unrelated.canary
+    - /usr/local/libexec/hermes-agent-installer.inference-provenance.yml
+    - /var/lib/hermes-agent/plugins/failed-provenance-fixture
+  register: hermes_agent_essential_provenance_after_failed_rename
+
+- name: Assert failed inference provenance rename preserved prior state
+  ansible.builtin.assert:
+    that:
+      - >-
+        hermes_agent_essential_provenance_after_failed_rename.results[:4] |
+        map(attribute='stat.checksum') | list ==
+        hermes_agent_essential_provenance_before_failed_rename.results |
+        map(attribute='stat.checksum') | list
+      - not hermes_agent_essential_provenance_after_failed_rename.results[4].stat.exists
+
+- name: Read the simulated user's configuration before selecting the renamed plugin
+  become: true
+  become_user: hermes-agent
+  ansible.builtin.slurp:
+    src: /var/lib/hermes-agent/config.yaml
+  register: hermes_agent_essential_user_config
+  no_log: true
+
+- name: Simulate the user selecting the renamed provenance plugin
+  become: true
+  become_user: hermes-agent
+  vars:
+    hermes_agent_essential_config: "{{ hermes_agent_essential_user_config.content | b64decode | from_yaml }}"
+    hermes_agent_essential_enabled: >-
+      {{ (hermes_agent_essential_config.plugins.enabled | reject('equalto', 'inference-provenance') | list) +
+         ['renamed-provenance-fixture'] }}
+  ansible.builtin.copy:
+    dest: /var/lib/hermes-agent/config.yaml
+    content: >-
+      {{ hermes_agent_essential_config |
+         combine({'plugins': {'enabled': hermes_agent_essential_enabled}}, recursive=true) | to_nice_yaml }}
+    mode: "0600"
+  no_log: true
+
+- name: Rename the managed inference provenance plugin
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+  vars: &essential_renamed_provenance_vars
+    hermes_agent_supported_architectures:
+      - "{{ ansible_facts['architecture'] }}"
+    hermes_agent_expected_repo_origin: /usr/local/src/hermes-agent-fixture/upstream
+    hermes_agent_repo_version: >-
+      {{ hermes_agent_essential_fixture_revision.content | b64decode | trim }}
+    hermes_agent_installer_url: >-
+      file:///usr/local/src/hermes-agent-fixture/hermes-agent-installer
+    hermes_agent_installer_checksum: >-
+      sha256:{{ hermes_agent_essential_fixture_installer.stat.checksum }}
+    hermes_agent_codex_archive_url: >-
+      file:///usr/local/src/hermes-agent-fixture/codex.tar.gz
+    hermes_agent_codex_archive_checksum: >-
+      sha256:{{ hermes_agent_essential_fixture_codex.stat.checksum }}
+    hermes_agent_manage_backup: true
+    hermes_agent_backup_group: root
+    hermes_agent_backup_dir: /var/backups/hermes-agent
+    hermes_agent_manage_dashboard_chat: true
+    hermes_agent_manage_inference_provenance: true
+    hermes_agent_inference_provenance_plugin_name: renamed-provenance-fixture
+
+- name: Converge the renamed inference provenance plugin again
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+  vars: *essential_renamed_provenance_vars
+
+- name: Inspect inference provenance artifacts after rename
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    checksum_algorithm: sha256
+  loop:
+    - /var/lib/hermes-agent/plugins/inference-provenance/plugin.yaml
+    - /var/lib/hermes-agent/plugins/inference-provenance/__init__.py
+    - /var/lib/hermes-agent/plugins/inference-provenance/unrelated.canary
+    - /var/lib/hermes-agent/plugins/renamed-provenance-fixture/plugin.yaml
+    - /var/lib/hermes-agent/plugins/renamed-provenance-fixture/__init__.py
+    - /usr/local/libexec/hermes-agent-installer.inference-provenance.yml
+  register: hermes_agent_essential_renamed_provenance_artifacts
+
+- name: Read renamed inference provenance marker
+  ansible.builtin.slurp:
+    src: /usr/local/libexec/hermes-agent-installer.inference-provenance.yml
+  register: hermes_agent_essential_renamed_provenance_marker
+
+- name: Assert inference provenance plugin rename converged safely
+  ansible.builtin.assert:
+    that:
+      - not hermes_agent_essential_renamed_provenance_artifacts.results[0].stat.exists
+      - not hermes_agent_essential_renamed_provenance_artifacts.results[1].stat.exists
+      - hermes_agent_essential_renamed_provenance_artifacts.results[2].stat.exists
+      - hermes_agent_essential_renamed_provenance_artifacts.results[3].stat.exists
+      - hermes_agent_essential_renamed_provenance_artifacts.results[4].stat.exists
+      - >-
+        (hermes_agent_essential_renamed_provenance_marker.content |
+        b64decode | from_yaml).plugin_name == 'renamed-provenance-fixture'
+
+- name: Make inference provenance marker foreign before disabled cleanup
+  ansible.builtin.file:
+    path: /usr/local/libexec/hermes-agent-installer.inference-provenance.yml
+    mode: "0644"
+
+- name: Reject disabled cleanup with an unauthenticated provenance marker
+  block:
+    - name: Disable provenance with an unauthenticated marker
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        hermes_agent_supported_architectures:
+          - "{{ ansible_facts['architecture'] }}"
+        hermes_agent_installer_checksum: >-
+          sha256:{{ hermes_agent_essential_fixture_installer.stat.checksum }}
+        hermes_agent_manage_inference_provenance: false
+
+    - name: Fail if unauthenticated provenance cleanup was accepted
+      ansible.builtin.fail:
+        msg: Disabled cleanup must authenticate provenance before deletion.
+  rescue:
+    - name: Assert disabled cleanup failed at marker authentication
+      ansible.builtin.assert:
+        that:
+          - >-
+            ansible_failed_task.name ==
+            'Authenticate inference provenance plugin state marker'
+
+- name: Inspect provenance artifacts after rejected disabled cleanup
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /var/lib/hermes-agent/plugins/renamed-provenance-fixture/plugin.yaml
+    - /var/lib/hermes-agent/plugins/renamed-provenance-fixture/__init__.py
+    - /usr/local/libexec/hermes-agent-installer.inference-provenance.yml
+  register: hermes_agent_essential_rejected_cleanup_artifacts
+
+- name: Assert rejected disabled cleanup preserved managed artifacts
+  ansible.builtin.assert:
+    that:
+      - >-
+        hermes_agent_essential_rejected_cleanup_artifacts.results |
+        rejectattr('stat.exists') | list | length == 0
+      - hermes_agent_essential_rejected_cleanup_artifacts.results[2].stat.mode == '0644'

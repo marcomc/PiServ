@@ -4,7 +4,7 @@ dependency:
 driver:
   name: docker
 platforms:
-  - name: piserv-hermes-upgrade-essential
+  - name: "piserv-hermes-upgrade-${HERMES_MOLECULE_GROUP:-essential}"
     image: "geerlingguy/docker-${MOLECULE_DISTRO:-debian13}-ansible:latest"
     command: ${MOLECULE_DOCKER_COMMAND:-""}
     volumes:
