@@ -4,7 +4,8 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
 
 ## Project Context
 
-- Canonical repository path: `$HOME/Development/RaspberryPi/PiServ`.
+- Canonical repository path: `$HOME/Development/RaspberryPi/PiServ`. Work in
+  the assigned worktree when one is provided.
 - Purpose: configure and reproduce the PiServ Raspberry Pi server.
 - Status: work in progress; backward compatibility is not required yet.
 - Target host: `PiServ.local`.
@@ -13,8 +14,7 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
   `PISERV_IP` and use it directly for both SSH and Ansible fallback commands;
   never hard-code or resolve the fallback address through mDNS.
 - Hardware: Raspberry Pi 5, 4 GB RAM, 128 GB NVMe SSD.
-- Current network: Wi-Fi only.
-- Future network: Ethernet may be added.
+- Network interfaces and routes can change; verify their live state before use.
 - Sudo user: `admin`.
 - Access model: SSH key-based access from this host is allowed.
 
@@ -32,8 +32,8 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
 
 ## Automation Rules
 
-- Ansible should become the authoritative reproduction path once the live setup
-  is understood.
+- Ansible is the authoritative reproduction path once the live setup is
+  understood. Use `scripts/run-piserv-install.sh` for full-host convergence.
 - When integrating an external role, declare its required collections and make
   the privilege-escalation boundary explicit. Validate the integration from a
   clean dependency installation before live application.
@@ -51,9 +51,10 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
 - Shell scripts should wrap repeatable operator commands, preflight checks, or
   narrow tasks that do not fit cleanly in Ansible.
 - Keep automation idempotent where practical.
-- Before rendering a configurable timeout, retry, interval, or escalation value
-  into shell or service configuration, assert its explicit range and every
-  required relationship to related values; cover invalid values and ordering.
+- Before rendering timeout, retry, interval, recovery, or escalation settings,
+  validate values, explicit ranges, and every cross-setting constraint. Check
+  numeric values before applying `int`. Test invalid values, ordering, and
+  aggregate limits.
 - When validating required managed files with `ansible.builtin.stat`, assert
   that the result exists before reading nested metadata; cover an otherwise
   compatible fixture with the required marker absent.
@@ -63,9 +64,29 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
   declare expected runtime registrations explicitly and guard live probes in
   check mode when the service is absent; validate both fresh and converged
   check-mode paths.
-- For fresh-host Ansible check mode, report pending bootstrap prerequisites
-  without executing dependent tasks; reject inconsistent partial installations
-  and state what the preview cannot verify. Exercise fresh and converged paths.
+- In check mode, report pending bootstrap, upgrade, or recovery prerequisites
+  and defer only dependent tasks. Preserve independent safety checks, propagate
+  predicted artifact changes to dependent build decisions, and state what the
+  preview cannot verify. Reject inconsistent partial installations during
+  preview and before mutation. Exercise fresh, incomplete, upgrade, and
+  converged paths.
+- For synchronized managed sources, align recursive fingerprint and transfer
+  exclusions and symlink handling. Verify provenance before recovery and the
+  post-sync digest; cover nested generated files and a second convergence run.
+- For script-backed Ansible checks, compare caller arguments and normalized
+  output with the actual consumer. Exercise fresh, current, stale, and inactive
+  results, including LF and CRLF output where applicable.
+- For partial integration transitions, preserve unrelated settings and restore
+  managed credentials and configuration on failure. Test fresh, converged,
+  disabled, and rollback paths across configuration owners, including absent
+  mappings and service masks.
+- For full, standalone, and check-mode entry points, share prepublication policy
+  checks. Evaluate intended group access before mutation and verify actual user
+  access afterward; exercise group changes in isolated Linux and test invalid
+  settings leave existing units unchanged.
+
+## Network and Recovery
+
 - Keep trusted-network discovery independent of network-controller vendors.
   Derive prefixes from verified host links or explicit operator inputs. Never
   embed controller inventories, site-specific CIDRs, or controller credentials
@@ -80,15 +101,36 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
   Test subnet and supernet overlaps before mutation.
 - Resolve VLAN ancestry from the complete link inventory before filtering by
   address family. Test unnumbered and IPv6-only parent links.
-- When a restricted Hermes deployment uses a deny-list, inspect the complete
-  live tool catalog after upstream updates and assert every non-approved
-  toolset is disabled; new upstream toolsets can otherwise become active by
-  default.
+
+## Hermes Operations
+
+- When a restricted Hermes deployment uses a deny-list, compare the live tool
+  catalog with runtime resolution after upstream updates. Assert every
+  non-approved toolset is disabled, including unlisted opt-in toolsets; test
+  missing catalog rows and ineffective deny rules.
+- Before changing an authorized agent workflow, compare its service-visible
+  instructions, effective toolsets, and actual client entry point. Record policy
+  and capability mismatches; validate the requested workflow end to end through
+  the actual client after authorized deployment, without relaxing existing
+  restrictions by assumption.
+- For delegated turns, verify the owner of the actual tool process against the
+  intended service and test the unavailable-owner path in isolation. Keep
+  separate service and WebUI checks; do not assume shared or isolated ownership.
+- A detached viewer or lost acknowledgement does not prove owner cancellation.
+  When cancellation is authorized, interrupt once and reconcile the reported
+  session and outcome. Test timeout and cancellation through the real transport.
+  For migrations with persisted legacy grants, authenticate retirement separately
+  before deployment.
+- Verify the new dashboard credential and authenticated identity before
+  discarding the rotation rollback journal; restore the prior state on failure.
 - Hermes acceptance tests must prove exact intended entity state, dependency
   reachability, configured target forwarding, and source-scoped tool calls;
   command success or broad tool activity is insufficient. Keep restored-
   workspace and Molecule fixture contracts aligned with role defaults and
   deny-lists, and cover sibling-entity and unreachable-dependency negatives.
+
+## Storage
+
 - Keep reusable storage policy tracked, but source serials, filesystem UUIDs,
   persistent device paths, and other host-specific identities from ignored
   local variables or a secure external source; use tracked placeholders only.
@@ -106,6 +148,9 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
 - Before reinitializing a USB controller to recover storage speed, verify that
   it has no unrelated devices or open handles; sync and unmount the filesystem,
   then verify the expected device identity before remounting.
+
+## Managed Files and Host Lifecycle
+
 - Keep one-off migration cleanup out of steady-state playbooks after the live
   host reaches the new source of truth. Use a bounded migration command or
   temporary playbook for teardown, then remove it and update diagnostics to
@@ -118,9 +163,6 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
   directory before creating it. Create missing private parents, but do not
   change ownership or mode of an existing system directory such as `/tmp` or
   `/etc` unless the role explicitly owns that directory.
-- For numeric role settings rendered into timeout, retry, or recovery logic,
-  validate the uncast value and cross-setting ordering before applying an
-  `int` filter; invalid input must not silently become zero.
 - Before an authorized SDIO Wi-Fi recovery, verify an independent management
   path. If none exists, do not start remotely unless a viable out-of-band or
   on-site recovery path is prepared. Inspect every bound SDIO function and
@@ -138,12 +180,13 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
   interface. Prove that each route is unavailable, and cover the failed
   preferred-route plus healthy alternate-route case in regression tests.
 - Negative Ansible tests that rely on `block`/`rescue` must fail explicitly
-  after an unexpected success and assert that the rescued failure came from
-  the intended validation task. For configurable systemd units, render a
+  after an unexpected success and assert the intended validation task and exact
+  failing condition. When testing a role, load its real defaults and variables,
+  for example with `include_role`. For configurable systemd units, render a
   non-default policy and assert the effective consuming directive, not only
   template source text.
 - Document any intentionally non-idempotent operation in the relevant runbook.
-- Do not commit secrets, private keys, tokens, or host-specific credentials.
+- Keep secrets, private keys, tokens, and host-specific credentials outside Git.
 - Keep real Wi-Fi SSIDs and NetworkManager profile names in ignored local vars;
   tracked playbooks must use generic examples and fail clearly when required
   local values are absent.
@@ -184,6 +227,15 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
   path before mutation. Authenticate parent containment and inode identity,
   publish atomically, and prove the eventual service identity has the required
   access before enabling scheduled consumption.
+- When sealing a service-built artifact with a lock, require a nonblocking
+  exclusive lock and reject unexpected lock metadata on every ownership path.
+  Hold the lock through inode replacement; test held, released, and nonstandard
+  locks.
+- When a generated runtime uses a durable activation marker, update it only
+  after restart and client validation succeed. Test interrupted and unchanged
+  generations and safe retry across the supported configuration entry points.
+
+## Network Discovery
 
 - Before restricting discovery, compare the configured interface with the live
   link and address and verify that the link is up and belongs to the intended
@@ -200,6 +252,10 @@ Follow `$HOME/AGENTS.md` for canonical user-wide policy.
 - Before automating `pcloudcc` mounts for a TOTP-enabled account, validate the
   bootstrap path explicitly. If login fails, inspect then remove
   `/tmp/psync_err.log` because it may contain authentication-derived material.
+- For authorized pCloud recovery, verify authentication, the FUSE mount, and
+  queued uploads separately from process status. Stop the client and retain a
+  private, checksum-verified copy of state and cache before reauthentication;
+  keep it until queued data is reconciled. Verify mount and data after restart.
 - For role tasks that manage FUSE mount roots, detect active mounts first and
   skip root-side directory ownership or creation tasks while the user mount is
   active; validate the mounted state separately.
