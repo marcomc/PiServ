@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- Run independent Hermes Molecule verification groups in parallel while
+  retaining the full essential scenario as a local option.
+
 ## [0.8.1] - Unreleased
 
 ### Fixed
