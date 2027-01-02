@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.8.2] - 2027-01-03
+
 ### Changed
 
 - Refresh PiServ agent instructions with operational lessons and clearer
@@ -9,7 +11,7 @@
 - Run independent Hermes Molecule verification groups in parallel while
   retaining the full essential scenario as a local option.
 
-## [0.8.1] - Unreleased
+## [0.8.1] - 2027-01-02
 
 ### Fixed
 
