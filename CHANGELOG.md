@@ -2,7 +2,15 @@
 
 ## Unreleased
 
-## [0.8.0] - Unreleased
+## [0.8.1] - Unreleased
+
+### Fixed
+
+- Verify the rotated Hermes dashboard credential and authenticated identity
+  before discarding the rollback journal. Restore the previous generation
+  when verification fails.
+
+## [0.8.0] - 2027-01-02
 
 ### Added
 

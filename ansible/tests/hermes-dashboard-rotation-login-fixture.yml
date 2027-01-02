@@ -1,0 +1,8 @@
+---
+- name: Exercise dashboard rotation login against a disposable HTTP fixture
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Verify the rotated login
+      ansible.builtin.include_tasks: ../roles/hermes_agent/tasks/verify-dashboard-rotation-login.yml

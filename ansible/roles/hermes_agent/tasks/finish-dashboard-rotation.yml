@@ -5,6 +5,10 @@
     hermes_agent_policy_unit: "{{ hermes_agent_dashboard_service_name }}"
     hermes_agent_policy_handler: Restart Hermes Agent dashboard
 
+- name: Prove the rotated credential before discarding the journal
+  ansible.builtin.include_tasks: verify-dashboard-rotation-login.yml
+  when: hermes_agent_dashboard_verify_rotation_login | default(false) | bool
+
 - name: Verify the secondary listener before completing rotation or recovery
   ansible.builtin.include_tasks: verify-secondary-dashboard.yml
   when: hermes_agent_dashboard_secondary_url != ''
