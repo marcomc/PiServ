@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Refresh PiServ agent instructions with operational lessons and clearer
+  domain sections.
 - Run independent Hermes Molecule verification groups in parallel while
   retaining the full essential scenario as a local option.
 
